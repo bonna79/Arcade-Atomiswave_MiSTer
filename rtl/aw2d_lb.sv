@@ -32,7 +32,7 @@
 //   - left out: a primitive with a corner beyond 2^23 pixels from the origin, a rectangle or sprite with one beyond
 //     32768, a triangle with no corner within 32768, one without area, one that covers no pixel centre (its bounding
 //     box holds none, or it is a triangle within 2 x 2 pixels covering none of them), one whose record could pass
-//     rec_end, an entry for a tile that holds 1023.
+//     rec_end, an entry for a tile that holds 1535.
 //
 // Numbers: x and y in pixels with 8 fraction bits (24 bits: +-32768 pixels; a far one also as its mantissa at a scale
 // of its own), u and v in texels with 12, the record's first values and steps
@@ -46,7 +46,7 @@ module aw2d_lb (
     input             start,            // one clock: a new picture; the tiles' counts are cleared first
     input             p240,             // the picture is for 240p (held for the whole picture)
     input      [23:0] hdr_base,         // where the picture's lists go, in words of the list memory:
-    input      [23:0] ent_base,         //   300 headers, 300 blocks of 1024 entries, the records up to rec_end
+    input      [23:0] ent_base,         //   300 headers, 300 blocks of 1536 entries, the records up to rec_end
     input      [23:0] rec_base,
     input      [23:0] rec_end,
     input             ta_valid,         // the polygon stream
@@ -619,8 +619,8 @@ module aw2d_lb (
     wire  [2:0]  ak_n = nxt(present, ak + 3'd1);         // A_M5: the attribute after this one
 
     // ------------------------------------------------------------------------------------------------ tiles
-    reg  [19:0]  cram [0:511];          // per tile: {translucent entries, opaque entries}
-    reg  [19:0]  cq;
+    reg  [21:0]  cram [0:511];          // per tile: {translucent entries, opaque entries}
+    reg  [21:0]  cq;
     reg   [8:0]  ci;                    // the tile when clearing and when writing headers
     reg   [4:0]  tx;
     reg   [3:0]  ty;
@@ -629,20 +629,23 @@ module aw2d_lb (
     wire         c_idx = st == M_CLEAR || st == F_RD || st == F_WR || st == F_NEXT;
     wire  [8:0]  ca = c_idx ? ci : tile;
     reg          cwe;
-    reg  [19:0]  cwd;
+    reg  [21:0]  cwd;
     always_ff @(posedge clk) begin
         if (cwe) cram[ca] <= cwd;
         cq <= cram[ca];
     end
-    wire  [9:0]  n_op = cq[9:0], n_tr = cq[19:10];
-    wire         t_full = {1'b0, n_op} + {1'b0, n_tr} >= 11'd1023;
+    // (1535 a tile, 2026-12-06: Dolphin Blue's first stage wants up to 1,116 entries of one tile, its intro picture
+    // drawn last over the stage built under it, and 1023 dropped the picture there: a box of the stage on the left)
+    wire [10:0]  n_op = cq[10:0], n_tr = cq[21:11];
+    wire         t_full = {1'b0, n_op} + {1'b0, n_tr} >= 12'd1535;
+    reg  [19:0]  blk;                   // the tile's block, tile * 1536 (B_RD: the tile is set by then)
     always_comb begin
         cwe = 1'b0;
-        cwd = 20'd0;
+        cwd = 22'd0;
         if (st == M_CLEAR) cwe = 1'b1;
         else if (st == B_CK && !t_full && wr_ok) begin
             cwe = 1'b1;
-            cwd = list_tr ? {n_tr + 10'd1, n_op} : {n_tr, n_op + 10'd1};
+            cwd = list_tr ? {n_tr + 11'd1, n_op} : {n_tr, n_op + 11'd1};
         end
     end
 
@@ -1087,12 +1090,15 @@ module aw2d_lb (
                 st <= B_RD;
             end
             // (a triangle within 2 x 2 pixels that covers none of them: no entries, its record's place not kept)
-            B_RD: st <= (sub_r && cov == 4'd0) ? E_DONE : B_CK;
+            B_RD: begin
+                blk <= {1'b0, tile, 10'd0} + {2'd0, tile, 9'd0};
+                st <= (sub_r && cov == 4'd0) ? E_DONE : B_CK;
+            end
             B_CK: begin
                 if (t_full) begin if (!(&dropped)) dropped <= dropped + 16'd1; st <= B_NEXT; end
                 else if (wr_ok) begin
                     lw_valid <= 1'b1;
-                    lw_addr  <= ent_base + {5'd0, tile, 10'd0} + (list_tr ? {14'd0, 10'd1023 - n_tr} : {14'd0, n_op});
+                    lw_addr  <= ent_base + {4'd0, blk} + (list_tr ? {13'd0, 11'd1535 - n_tr} : {13'd0, n_op});
                     lw_data  <= {3'd0, beats, rec_ptr, depth_r};
                     st       <= B_NEXT;
                 end
@@ -1124,10 +1130,10 @@ module aw2d_lb (
                 end
             end
             // ---------------------------------------------------------------------------------------- headers
-            F_RD: st <= F_WR;
+            F_RD: begin blk <= {1'b0, ci, 10'd0} + {2'd0, ci, 9'd0}; st <= F_WR; end
             F_WR: if (wr_ok) begin
                 lw_valid <= 1'b1; lw_addr <= hdr_base + {15'd0, ci};
-                lw_data  <= {8'd0, ent_base + {5'd0, ci, 10'd0}, 6'd0, n_tr, 6'd0, n_op};
+                lw_data  <= {8'd0, ent_base + {4'd0, blk}, 5'd0, n_tr, 5'd0, n_op};
                 st <= F_NEXT;
             end
             // done once the last header is taken

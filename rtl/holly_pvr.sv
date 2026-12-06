@@ -293,7 +293,7 @@ module holly_pvr
 	wire  [23:0] hb = {2'd0, bb, 20'd0};
 	aw2d_lb u_lb (
 		.clk, .rst, .start(lb_start), .p240(built_p240), .hdr_base(hb), .ent_base(hb + 24'd512),
-		.rec_base(hb + 24'd512 + 24'd307200), .rec_end(hb + 24'h100000), .ta_valid, .ta_ready, .ta_data, .finish(lb_finish), .done(lb_done_raw),
+		.rec_base(hb + 24'd512 + 24'd460800), .rec_end(hb + 24'h100000), .ta_valid, .ta_ready, .ta_data, .finish(lb_finish), .done(lb_done_raw),
 		.lw_valid, .lw_addr, .lw_data, .lw_ready, .lw_ent, .dropped(lb_dropped), .eol(lb_eol), .eol_list(lb_eol_list)
 	);
 	// its words go to DDR3 through aw2d_wcomb, gathered into bursts; the lists count as built (lb_done) when the

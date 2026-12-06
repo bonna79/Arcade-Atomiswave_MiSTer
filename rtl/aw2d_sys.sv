@@ -93,7 +93,7 @@ module aw2d_sys (
 	logic [15:0] lb_dropped;
 	aw2d_lb u_lb (
 		.clk, .rst(hold), .start(lb_start), .p240(built_p240), .hdr_base(24'd0), .ent_base(24'd512),
-		.rec_base(24'd512 + 24'd307200), .rec_end(24'hFFFFFF),
+		.rec_base(24'd512 + 24'd460800), .rec_end(24'hFFFFFF),
 		.ta_valid, .ta_ready, .ta_data, .finish(lb_finish), .done(lb_done),
 		.lw_valid, .lw_addr, .lw_data, .lw_ready, .lw_ent(), .dropped(lb_dropped)
 	);

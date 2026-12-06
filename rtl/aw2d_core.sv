@@ -15,10 +15,10 @@
 // triangle with a depth plane has its texture coordinates perspective-correct (see "perspective" below).
 //
 // List memory, 64-bit words:
-//   header (hdr_base + tile):  [9:0] opaque entries, [25:16] translucent entries, [55:32] address of the tile's
-//                              block of 1024 entries. Opaque entries are stored upwards from the block's start,
+//   header (hdr_base + tile):  [10:0] opaque entries, [26:16] translucent entries, [55:32] address of the tile's
+//                              block of 1536 entries. Opaque entries are stored upwards from the block's start,
 //                              translucent ones downwards from its end, so a list builder can add to either as the
-//                              polygons arrive; a tile has at most 1023 entries (read in bursts of up to 128).
+//                              polygons arrive; a tile has at most 1535 entries (read in bursts of up to 128).
 //   entry:                     [31:0] depth (float bits, positive), [55:32] record address, [60:56] record beats
 //   record:
 //     beat 0  [0] triangle  [1] textured  [2] colour gradients  [3] offset colour  [4] use alpha  [5] ignore texture
@@ -97,10 +97,10 @@ module aw2d_core #(
     wire [10:0]  seg_left = (e < n_op) ? n_op - e : n_all - e;      // entries to read before the next jump
 
     // entries of the tile: [31:0] depth, [55:32] record address, [60:56] beats
-    reg  [60:0]  ent [0:1023];
+    reg  [60:0]  ent [0:2047];
     reg  [60:0]  ent_q;
-    reg   [9:0]  ent_ra;
-    reg   [9:0]  ent_wa;
+    reg  [10:0]  ent_ra;
+    reg  [10:0]  ent_wa;
     reg          ent_we;
     reg  [60:0]  ent_wd;
     always_ff @(posedge clk) begin
@@ -108,10 +108,10 @@ module aw2d_core #(
         ent_q <= ent[ent_ra];
     end
     // a second entry memory for the sort
-    reg  [60:0]  ent2 [0:1023];
+    reg  [60:0]  ent2 [0:2047];
     reg  [60:0]  ent2_q;
-    reg   [9:0]  ent2_ra;
-    reg   [9:0]  ent2_wa;
+    reg  [10:0]  ent2_ra;
+    reg  [10:0]  ent2_wa;
     reg          ent2_we;
     reg  [60:0]  ent2_wd;
     always_ff @(posedge clk) begin
@@ -632,15 +632,15 @@ module aw2d_core #(
     wire  [8:0]  c_ye   = (c_y1 < (ty0 | 9'd31)) ? c_y1 : (ty0 | 9'd31);
     wire         last_x = wx == xe;          // (line_end: the line's last step, a skip included)
     wire         last_y = {1'b0, wy} + LINE_STEP[9:0] > {1'b0, ye};
-    wire [10:0]  n_sum  = {1'b0, lm_data[9:0]} + {1'b0, lm_data[25:16]};
+    wire [11:0]  n_sum  = {1'b0, lm_data[10:0]} + {1'b0, lm_data[26:16]};
 
     // Registered (it heads the codebook tag compare and the texture cache's grants): up from S_SETTLE's second
     // clock, which the settle count covers, and down with the state.
     reg          cb_need_q;
     assign       cb_need = cb_need_q;
     always_comb begin
-        ent_ra  = (m_rd && !msrc) ? m_ra[9:0] : pf_e[9:0];
-        ent2_ra = (m_rd && msrc)  ? m_ra[9:0] : pf_e[9:0];
+        ent_ra  = (m_rd && !msrc) ? m_ra : pf_e;
+        ent2_ra = (m_rd && msrc)  ? m_ra : pf_e;
     end
     wire         pf_sel = sres && pf_e >= n_op;      // the entry being fetched is in the second memory
     // the next primitive takes over: the walker is done with the last one and its pixels are through
@@ -753,11 +753,11 @@ module aw2d_core #(
             S_HDRW: begin
                 if (lm_ack) lm_req <= 1'b0;
                 if (lm_valid) begin
-                    n_op     <= {1'b0, lm_data[9:0]};
+                    n_op     <= lm_data[10:0];
                     tr_uns   <= 1'b0;
-                    n_all    <= n_sum[10] ? 11'd1023 : n_sum;
-                    tr_ptr   <= lm_data[55:32] + 24'd1024 - {14'd0, lm_data[25:16]};
-                    la       <= (lm_data[9:0] == 10'd0) ? lm_data[55:32] + 24'd1024 - {14'd0, lm_data[25:16]} : lm_data[55:32];
+                    n_all    <= (n_sum > 12'd1535) ? 11'd1535 : n_sum[10:0];
+                    tr_ptr   <= lm_data[55:32] + 24'd1536 - {13'd0, lm_data[26:16]};
+                    la       <= (lm_data[10:0] == 11'd0) ? lm_data[55:32] + 24'd1536 - {13'd0, lm_data[26:16]} : lm_data[55:32];
                     e        <= 11'd0;
                     st       <= (n_sum == 11'd0) ? S_TEND : S_LIST;
                 end
@@ -775,7 +775,7 @@ module aw2d_core #(
                 if (lm_valid) begin
                     ent_we <= 1'b1; ent_wd <= lm_data[60:0];
                     if (e >= n_op) begin lastk <= lm_data[31:0]; if (tr_last_uns) tr_uns <= 1'b1; end
-                    ent_wa <= (e < n_op) ? e[9:0] : n_all[9:0] + n_op[9:0] - 10'd1 - e[9:0];
+                    ent_wa <= (e < n_op) ? e : n_all + n_op - 11'd1 - e;
                     e  <= e + 11'd1;
                     la <= (e + 11'd1 == n_op) ? tr_ptr : la + 24'd1;
                     ck <= ck - 8'd1;
@@ -802,8 +802,8 @@ module aw2d_core #(
             end
             // the next entry of the merged run; then the next pair, the next pass, or the drawing
             S_MO: begin
-                if (msrc) begin ent_we <= 1'b1; ent_wa <= mo[9:0]; ent_wd <= takeA ? ha : hb; end
-                else begin ent2_we <= 1'b1; ent2_wa <= mo[9:0]; ent2_wd <= takeA ? ha : hb; end
+                if (msrc) begin ent_we <= 1'b1; ent_wa <= mo; ent_wd <= takeA ? ha : hb; end
+                else begin ent2_we <= 1'b1; ent2_wa <= mo; ent2_wd <= takeA ? ha : hb; end
                 mo <= mo + 11'd1;
                 if (takeA) begin ma_ <= ma_ + 11'd1; md <= 2'd2; end
                 else begin mb_ <= mb_ + 11'd1; md <= 2'd3; end

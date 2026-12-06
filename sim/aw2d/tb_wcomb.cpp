@@ -32,7 +32,7 @@ int main(int argc, char **argv) {
     auto rnd = [&](int n) { return (int)(rng() % (unsigned)n); };
 
     // the words, in the list builder's order
-    const uint32_t HDR = 0, ENT = 512, REC = 512 + 307200;
+    const uint32_t HDR = 0, ENT = 512, REC = 512 + 460800;
     std::vector<W> words;
     std::vector<int> n_op(300, 0), n_tr(300, 0);
     uint32_t rec = REC;
@@ -60,7 +60,7 @@ int main(int argc, char **argv) {
             if ((int)recent.size() > tiles_active) recent.erase(recent.begin());
             int &n = tr ? n_tr[t] : n_op[t];
             if (n_op[t] + n_tr[t] >= 1023) continue;
-            uint32_t a = ENT + (uint32_t)t * 1024 + (tr ? 1023 - n : n);
+            uint32_t a = ENT + (uint32_t)t * 1536 + (tr ? 1535 - n : n);
             n++;
             words.push_back({a, (tag++ << 20) ^ a, true});
         }

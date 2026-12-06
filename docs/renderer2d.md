@@ -111,11 +111,12 @@ what the tile core reads: a record per primitive, an entry per primitive and til
 - **Arithmetic:** all fixed point. Positions in 1/256 pixel, texture coordinates in 1/4096 texel, the record's
   steps and first values with 16 fraction bits. One multiplier and one divider do a primitive's sums in turn: per
   attribute four products and two 25-clock divisions for the steps, two more products for the first value.
-- **Lists:** every tile has a block of 1024 entries in the list memory (128 at first). Opaque entries fill it
+- **Lists:** every tile has a block of 1536 entries in the list memory (128 at first). Opaque entries fill it
   upwards and translucent ones downwards, so both can grow as the polygons arrive; the counts sit in a small memory
-  and become the headers at the picture's end. A tile holds at most 1023 entries; the longest list in the 2D games'
-  captured frames is 113 (Maximum Speed), in the 3D ones 836 (Demolish Fist's intro, after leaving out the
-  triangles within 2 x 2 pixels that cover none of their centres: 1,349 with them).
+  and become the headers at the picture's end. A tile holds at most 1535 entries; the longest list in the 2D games'
+  captured frames is 113 (Maximum Speed), in the 3D ones 1,116 (Dolphin Blue's intro and first stage; Demolish
+  Fist's intro 836, after leaving out the triangles within 2 x 2 pixels that cover none of their centres: 1,349 with
+  them).
 - **Not in it:** the cull modes' small-area test and user clipping (culling by orientation is done since 2026-12-02:
   the last section), the punch-through list's
   alpha test (the list is drawn as opaque; the games leave it empty), the background plane (the bench gives the
@@ -572,6 +573,13 @@ says which textures and polygons it leaves out and why. What was wrong, in the o
    bounding box is within 2 x 2 pixels and covers none of their centres gets no entries, its record's place taken by
    the next (the list builder tests the four pixels with the edge values it writes, the tile core's own test, so no
    pixel changes). The busiest tile of those frames then wants 836 at most.
+   The owner then saw a see-through box come and go on the left of Dolphin Blue's intro (2026-12-06). Captured from
+   the start (`~/awprof/dumps_dolstart`), the busiest tiles want up to 1,116 entries; the translucent intro picture,
+   drawn last, was what 1023 dropped (frame 919: the box at pixels 32-63, 256-287, against Flycast's picture).
+   **Fixed**: **1535 entries a tile**, in blocks of 1536 (the counts 11 bits each), and the tile core's two entry memories
+   2,048 deep (were 1,024). The entries take 3.7 MB of an 8 MB list buffer, the records the rest (about
+   22,000 primitives of 24 beats). Frame 919 then matches Flycast's picture, and the pictures of every captured 3D
+   frame whose tiles stayed within 1023 are unchanged.
 5. One depth a triangle (its first vertex's) and texture coordinates without perspective: floors and large ground
    polygons warp, some overlaps are wrong (Demolish Fist: the trees' trunks cut off where they meet the ground, the
    water drawn over the grass in strips). **Depth fixed**: a polygon triangle whose corners' depths differ gets a

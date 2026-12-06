@@ -347,19 +347,19 @@ static void buildLists()
     }
     std::vector<uint64_t> hdr(TW * TH);
     for (int t = 0; t < TW * TH; t++) {
-        // a tile's block holds 1024 entries and the core takes at most 1023
+        // a tile's block holds 1536 entries and the core takes at most 1535
         maxEntries = std::max(maxEntries, (int)(op[t].size() + tr[t].size()));
-        while (op[t].size() + tr[t].size() > 1023) {
+        while (op[t].size() + tr[t].size() > 1535) {
             droppedEntries++;
             if (!tr[t].empty()) tr[t].pop_back(); else op[t].pop_back();
         }
         tileInstances += (int)(op[t].size() + tr[t].size());
         const size_t block = lm.size();
         hdr[t] = (uint64_t)op[t].size() | (uint64_t)tr[t].size() << 16 | (uint64_t)block << 32;
-        lm.resize(block + 1024);
-        for (size_t i = 0; i < 1024; i++) lm[block + i] = (uint64_t)rnd() << 32 | rnd();   // unused places hold anything
+        lm.resize(block + 1536);
+        for (size_t i = 0; i < 1536; i++) lm[block + i] = (uint64_t)rnd() << 32 | rnd();   // unused places hold anything
         for (size_t i = 0; i < op[t].size(); i++) lm[block + i] = op[t][i];
-        for (size_t i = 0; i < tr[t].size(); i++) lm[block + 1023 - i] = tr[t][i];
+        for (size_t i = 0; i < tr[t].size(); i++) lm[block + 1535 - i] = tr[t][i];
     }
     hdrBase = (uint32_t)lm.size();
     for (auto h : hdr) lm.push_back(h);
@@ -374,10 +374,10 @@ static void renderModel(int field, std::vector<uint32_t>& img)
     vqSeq.clear();
     for (int t = 0; t < TW * TH; t++) {
         uint64_t h = lm[hdrBase + t];
-        int nop = h & 1023, ntr = (h >> 16) & 1023;
+        int nop = h & 2047, ntr = (h >> 16) & 2047;
         uint32_t ptr = (uint32_t)(h >> 32) & 0xffffff;
         std::vector<uint64_t> ents(lm.begin() + ptr, lm.begin() + ptr + nop);
-        for (int i = 0; i < ntr; i++) ents.push_back(lm[ptr + 1023 - i]);
+        for (int i = 0; i < ntr; i++) ents.push_back(lm[ptr + 1535 - i]);
         std::stable_sort(ents.begin() + nop, ents.end(), [](uint64_t a, uint64_t b) { return (uint32_t)a < (uint32_t)b; });
         Px tile[32][32];
         memset(tile, 0, sizeof(tile));
@@ -704,7 +704,7 @@ static bool loadLists(const char *path)
     nRect = nTri = nNotFlat = nUnsupTex = nClampedStep = nSkipped = 0;
     tileInstances = maxEntries = droppedEntries = 0;
     for (int t = 0; t < TW * TH && hdrBase + t < lm.size(); t++) {
-        const int n = (int)(lm[hdrBase + t] & 1023) + (int)((lm[hdrBase + t] >> 16) & 1023);
+        const int n = (int)(lm[hdrBase + t] & 2047) + (int)((lm[hdrBase + t] >> 16) & 2047);
         tileInstances += n; maxEntries = std::max(maxEntries, n);
     }
     bgArgb = bgPlaneArgb; bgDepth = bgPlaneDepth;
