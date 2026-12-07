@@ -3,7 +3,7 @@
   <setname>sushibar</setname>
   <rbf>AtomiswaveDV1</rbf>
   <mameversion>0289</mameversion>
-  <buttons names="A,B,C,D,E,Start,Coin,Test,Service" default="A,B,X,Y,R,Start,Select,-,-" count="5"/>
+  <buttons names="Rotate Left,Rotate Right,Drop,-,-,Start,Coin,Test,Service" default="A,B,X,Start,Select,-,-" count="3"/>
   <!-- made by tools/aw_rom/mkmra.py: the BIOS and the cartridge into DDR3, then the header, which starts the
        machine; your own ROM sets in games/mame (sushibar.zip and awbios.zip) -->
   <rom index="2" zip="awbios.zip|sushibar.zip" md5="none" address="0x24020000">
