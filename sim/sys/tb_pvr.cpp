@@ -22,6 +22,7 @@ static Ddr3Port ddr;
 static u64 clocks;
 static const u64 VRAM = 0x39100000, FB = 0x3A000000;
 static u32 evSeen[22];
+static u64 evAt[22];                    // the clock each event was last seen in
 static std::vector<u32> pendSeq;
 static u32 parFields, parPic[2], parDrawn[2], parApart;
 
@@ -32,7 +33,7 @@ static void tick()
 	t->clk = 0; t->eval();
 	ddr.after(t->ddr_rd, t->ddr_we, t->ddr_addr, t->ddr_burst, t->ddr_din, t->ddr_be);
 	t->clk = 1; t->eval();
-	for (int b = 0; b < 22; b++) if ((t->nrm_ev >> b) & 1) evSeen[b]++;
+	for (int b = 0; b < 22; b++) if ((t->nrm_ev >> b) & 1) { evSeen[b]++; evAt[b] = clocks; }
 	// the buffers pictures are shown from, in turn (dbg[1]: have_shown bit 3, shown bits 13:12)
 	if ((t->dbg[1] >> 3) & 1)
 	{
@@ -148,6 +149,7 @@ int main(int argc, char **argv)
 	if (argc < 3) { printf("usage: tb_pvr dump.bin out.ppm [-ref ref.ppm] [-cpu] [-p240]\n"); return 2; }
 	const char *ref = nullptr;
 	bool viaCpu = false, p240 = false, again = false, idle = false, palAfter = false, srLate = false, rtt = false;
+	int elasticT = 0;
 	int loopN = 0, loopHalf = 0, aheadN = 0;
 	for (int i = 3; i < argc; i++)
 	{
@@ -162,6 +164,8 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-loop2")) { loopN = atoi(argv[++i]); loopHalf = 1; }
 		else if (!strcmp(argv[i], "-cpu")) viaCpu = true;
 		else if (!strcmp(argv[i], "-p240")) p240 = true;
+		else if (!strcmp(argv[i], "-elastic")) elasticT = 1;
+		else if (!strcmp(argv[i], "-elastic0")) elasticT = 2;
 		else if (!strcmp(argv[i], "-busy")) ddr.busyPct = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-lat")) ddr.lat = atoi(argv[++i]);
 	}
@@ -220,7 +224,45 @@ int main(int argc, char **argv)
 		t->tw_valid = 0; t->c2_valid = 0;
 		return clocks - t0;
 	};
-	const u64 streamClocks = stream();
+	int elasticBad = 0;
+	if (elasticT)
+	{
+		// -elastic: the elastic vblank. The scene is sent a block at a time from 1,000,000 clocks after a vblank-in
+		// interrupt, so that it is still being sent at the next vblank-in line: the interrupt must wait for the scene's
+		// end (and no more than the 32,768 clocks of quiet and the list builder's last words after it), the vblank-out
+		// after it (on its own line if that comes later, else 16,383 clocks behind). -elastic0: the same with the option off: the interrupt on its line, a field after the last.
+		t->elastic = (elasticT == 1);
+		const u32 v0 = evSeen[3];
+		while (evSeen[3] < v0 + 3) tick();        // the third: the counter is in step with the scan-out by then
+		const u64 tv = clocks;
+		for (int i = 0; i < 1000000; i++) tick();
+		const u32 v1 = evSeen[3], o1 = evSeen[4];
+		u32 gap = 700000 / (nw / 8 + 1); if (gap > 20000) gap = 20000;
+		u32 sent = 0;
+		while (sent < nw)
+		{
+			const u32 w = rd32(taAt + 4 * sent);
+			t->tw_valid = 1; t->tw_data = w; t->tw_last = ((sent & 7) == 7) || sent + 1 == nw; t->c2_valid = 0;
+			t->clk = 0; t->eval();
+			const bool took = t->tw_ready;
+			tick();
+			if (took) { sent++; if ((sent & 7) == 0) { t->tw_valid = 0; for (u32 i = 0; i < gap; i++) tick(); } }
+		}
+		t->tw_valid = 0;
+		const u64 te = clocks;
+		const u32 during = evSeen[3] - v1;
+		while (evSeen[3] == v1 && clocks - te < 3000000) tick();
+		const u64 ti = evAt[3];
+		while (evSeen[4] == o1 && clocks - te < 3000000) tick();
+		printf("  elastic %s: scene sent from %llu to %llu clocks after a vblank-in; the next vblank-in at %llu (%lld after the scene's end), "
+			"vblank-out %lld after it, %u while it was sent\n", elasticT == 1 ? "on" : "off", (unsigned long long)1000000,
+			(unsigned long long)(te - tv), (unsigned long long)(ti - tv), (long long)(ti - te), (long long)(evAt[4] - ti), during);
+		if (elasticT == 1) elasticBad = !(during == 0 && ti > te && ti - te < 200000 && evAt[4] > ti);
+		else elasticBad = !(during == 1 && ti - tv > 1300000 && ti - tv < 1400000);
+		printf("  elastic: %s\n", elasticBad ? "WRONG" : "ok");
+		for (int i = 0; i < 1000; i++) tick();
+	}
+	const u64 streamClocks = elasticT ? 0 : stream();
 	for (int i = 0; i < 1000; i++) tick();
 	auto eols = [] { return evSeen[7] + evSeen[8] + evSeen[9] + evSeen[10] + evSeen[21]; };
 	u32 eolSeen = eols();
@@ -525,5 +567,5 @@ int main(int argc, char **argv)
 	}
 	printf(" (background from the dump %08X)\n", wantBg);
 	delete t;
-	return rc;
+	return (rc || elasticBad) ? 1 : 0;
 }

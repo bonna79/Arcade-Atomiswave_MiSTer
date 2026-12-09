@@ -63,7 +63,8 @@ module aw2d_lb (
     output reg        lw_ent,           // the word is a tile's entry (aw2d_wcomb gathers those apart)
     output reg [15:0] dropped,          // entries left out because their tile was full (stops at 65535)
     output reg        eol,              // one clock: an end-of-list word was read, for the list `eol_list` (the
-    output reg  [2:0] eol_list          //   current list, else the word's own type: Flycast's ta_handle_cmd)
+    output reg  [2:0] eol_list,         //   current list, else the word's own type: Flycast's ta_handle_cmd)
+    output            lopen             // a list is open (a global parameter read, its end-of-list word not yet)
 );
     // ------------------------------------------------------------------------------------------------ states
     typedef enum logic [5:0] {
@@ -93,6 +94,7 @@ module aw2d_lb (
     reg   [2:0]  half, nhalf;
     reg  [31:0]  pcw;
     reg          in_list, list_tr, list_skip;
+    assign lopen = in_list;
     reg   [2:0]  list_r;
     reg   [1:0]  kind;
     reg   [2:0]  cur;

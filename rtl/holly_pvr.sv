@@ -44,6 +44,7 @@ module holly_pvr
 	input  logic        swap,
 	input  logic        filt,
 	input  logic        flip,               // the picture turned 180 degrees (aw2d_scanout.sv)
+	input  logic        elastic,            // the vblank-in interrupt waits for a scene still being sent (below)
 	input  logic        spg_fast,       // simulation only: the sync generator's lines two pixels long (the BIOS's waits pass)
 
 	// registers
@@ -88,6 +89,7 @@ module holly_pvr
 	input  logic [63:0]       m_rdata,
 
 	output logic [127:0] dbg,
+	output logic [1:0]   dbg_tw,        // debug: the TA's input waits this clock: the FIFO full, the picture's hand-off
 	output logic [39:0]  dbg_ta         // simulation: {list start, end of list, its list, CPU word, CH2 word, sink, word}
 );
 	// ---------------------------------------------------------------- registers
@@ -243,6 +245,22 @@ module holly_pvr
 	wire  [10:0] line_len = spg_fast ? 11'd2 : (spg_control[4] || fb_r_ctrl[23]) ? {1'b0, spg_load[9:1]} + 11'd1
 		: {1'b0, spg_load[9:0]} + 11'd1;
 	logic [9:0]  nxt, dvb;
+	// The elastic vblank (the OSD's option, 2026-12-09). The games write STARTRENDER in their vblank-in interrupt, for
+	// the scene whose lists were complete by then (Dolphin Blue's register log): a scene that takes the CPU 1.4 fields
+	// is complete 0.4 fields after a vblank, and the game idles 0.6 fields to the next one, so 1.01 fields of work
+	// cost 2. With the option the vblank-in interrupt (and a vblank-out due behind it) waits while a scene is being
+	// sent: a list open in the list builder, words in the FIFO or at the input, or any of those within the last
+	// 32,768 clocks (0.4 ms: the gap between two lists). It is raised when that ends, so the game's frame takes what
+	// its work takes; the scan-out and the counter (SPG_STATUS) keep the screen's time. A vblank-in line reached while
+	// one waits is merged into it; at the third the waiting one is raised anyway and nothing more waits until the
+	// tile accelerator has been quiet once (a game that leaves a list open runs as without the option).
+	logic        lb_open;
+	logic [15:0] ev_q;                  // clocks until the tile accelerator counts as quiet
+	logic        vbi_pend, vbo_pend, ev_off;
+	logic [1:0]  vbi_n;
+	logic [13:0] vbo_q;                 // a vblank-out held behind the vblank-in: clocks until it follows
+	wire  ev_quiet = (ev_q == '0);
+	wire  ev_open;
 	always_comb nxt = (scanline == spg_load[25:16]) ? 10'd0 : scanline + 10'd1;
 	// how far the counter is past SPG_VBLANK.vstart (modulo the lines)
 	always_comb dvb = (scanline >= spg_vblank[9:0]) ? scanline - spg_vblank[9:0] : scanline + spg_load[25:16] + 10'd1 - spg_vblank[9:0];
@@ -264,8 +282,21 @@ module holly_pvr
 			begin
 				spx <= '0;
 				scanline <= nxt;
-				if (nxt == spg_vblank_int[9:0]) ev_spg[0] <= 1'b1;
-				if (nxt == spg_vblank_int[25:16]) ev_spg[1] <= 1'b1;
+				if (nxt == spg_vblank_int[9:0])
+				begin
+					if (vbi_pend)
+					begin
+						vbi_n <= vbi_n + 2'd1;
+						if (vbi_n == 2'd2) begin ev_spg[0] <= 1'b1; vbi_pend <= 1'b0; ev_off <= 1'b1; if (vbo_pend) vbo_q <= '1; end
+					end
+					else if (elastic && !ev_quiet && !ev_off) begin vbi_pend <= 1'b1; vbi_n <= 2'd0; end
+					else ev_spg[0] <= 1'b1;
+				end
+				if (nxt == spg_vblank_int[25:16])
+				begin
+					if (vbi_pend) vbo_pend <= 1'b1;
+					else begin ev_spg[1] <= 1'b1; vbo_q <= '0; vbo_pend <= 1'b0; end
+				end
 				if (nxt == spg_vblank[9:0]) vflag <= 1'b1;
 				if (nxt == spg_vblank[25:16]) vflag <= 1'b0;
 				if (spg_hblank_int[13:12] == 2'd2 || (spg_hblank_int[13:12] == 2'd0 && nxt == spg_hblank_int[9:0]))
@@ -275,7 +306,23 @@ module holly_pvr
 			else
 				spx <= spx + 11'd1;
 		end
-		if (rst) begin scanline <= '0; spx <= '0; fieldnum <= 1'b0; vflag <= 1'b0; end
+		ev_q <= ev_open ? 16'h8000 : ev_quiet ? 16'd0 : ev_q - 16'd1;
+		if (ev_quiet) ev_off <= 1'b0;
+		if (vbi_pend && (ev_quiet || !elastic))
+		begin
+			ev_spg[0] <= 1'b1; vbi_pend <= 1'b0;
+			if (vbo_pend) vbo_q <= '1;
+		end
+		if (vbo_q != '0)
+		begin
+			vbo_q <= vbo_q - 14'd1;
+			if (vbo_q == 14'd1) begin ev_spg[1] <= 1'b1; vbo_pend <= 1'b0; end
+		end
+		if (rst)
+		begin
+			scanline <= '0; spx <= '0; fieldnum <= 1'b0; vflag <= 1'b0;
+			ev_q <= '0; vbi_pend <= 1'b0; vbo_pend <= 1'b0; ev_off <= 1'b0; vbi_n <= '0; vbo_q <= '0;
+		end
 	end
 
 	// ---------------------------------------------------------------- the TA stream into the list builder
@@ -298,7 +345,7 @@ module holly_pvr
 	aw2d_lb u_lb (
 		.clk, .rst, .start(lb_start), .p240(built_p240), .hdr_base(hb), .ent_base(hb + 24'd512),
 		.rec_base(hb + 24'd512 + 24'd460800), .rec_end(hb + 24'h100000), .ta_valid, .ta_ready, .ta_data, .finish(lb_finish), .done(lb_done_raw),
-		.lw_valid, .lw_addr, .lw_data, .lw_ready, .lw_ent, .dropped(lb_dropped), .eol(lb_eol), .eol_list(lb_eol_list)
+		.lw_valid, .lw_addr, .lw_data, .lw_ready, .lw_ent, .dropped(lb_dropped), .eol(lb_eol), .eol_list(lb_eol_list), .lopen(lb_open)
 	);
 	// its words go to DDR3 through aw2d_wcomb, gathered into bursts; the lists count as built (lb_done) when the
 	// last of them has gone
@@ -334,6 +381,7 @@ module holly_pvr
 	wire  tf_ok = tf_room && !lbf_req;
 	wire  take = in_v && !hold && (sink ? tf_ok : 1'b1);
 	assign tw_ready = !sel_c2 && !hold && (sink ? tf_ok : 1'b1);
+	assign dbg_tw = {in_v && (hold || (sink && lbf_req)), in_v && !hold && sink && !lbf_req && !tf_room};
 	assign c2_ready = sel_c2 && !hold && (sink ? tf_ok : 1'b1);
 
 	// The picture's words reach the list builder through a FIFO of 4,096 (2026-12-09; 1,024 first). The list builder takes a word only
@@ -356,6 +404,7 @@ module holly_pvr
 	assign ta_valid = tf_qv;
 	assign tf_room = tf_n < (TFB+1)'((1 << TFB) - 2);  // (tf_n a register: 2 of slack for the clock it trails)
 	assign tf_empty = (tf_n == '0) && !tf_mv && !tf_qv;
+	assign ev_open = lb_open || !tf_empty || (in_v && sink);
 	always_ff @(posedge clk)
 	begin
 		if (tf_w) begin tf_mem[tf_wp] <= ti_data; tf_wp <= tf_wp + 1'd1; end

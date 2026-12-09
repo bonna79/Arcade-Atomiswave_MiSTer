@@ -35,6 +35,7 @@ module aw_sys
 	input  logic        swap,
 	input  logic        filt,
 	input  logic        flip,               // the picture turned 180 degrees (aw2d_scanout.sv)
+	input  logic        elastic,            // the elastic vblank (holly_pvr.sv)
 	input  logic        spg_fast,       // simulation only (holly_pvr.sv); 0 on the board
 	input  logic        l2_dis,         // the second-level cache off (aw_bus.sv)
 	output logic        ce_pix,
@@ -152,6 +153,7 @@ module aw_sys
 	logic [31:0] ch2_moved;
 	logic [4:0]  l2_ev;
 	logic [3:0]  snd_ev;
+	logic [1:0]  pvr_tw;                // debug: the TA's input waits (holly_pvr.sv dbg_tw)
 	logic [31:0] pc_c, pc_s1, pc_s2;     // the CPU's last retired PC (below)
 	logic [127:0] pvr_dbg;              // the renderer's state (holly_pvr dbg)
 	logic [23:0] snap_dbg;               // the texture copy's state (vram_snap dbg)
@@ -268,8 +270,15 @@ module aw_sys
 		else if (dsx != 5'd0 && !r_ack) dsx <= (dsx == 5'd23) ? 5'd0 : dsx + 5'd1;
 		if (snd_ev[0]) dn_smp <= dn_smp + 32'd1;
 		if (snd_ev[1]) dn_pass <= dn_pass + 32'd1;
+`ifdef AW_DBGTAW
+		// a TA wait build: FFFF16 and FFFF17 count the clocks the TA's input waited with its FIFO full and for a
+		// picture's hand-off (TA_LIST_INIT or the end of the lists), instead of the ARM's accesses
+		if (pvr_tw[0]) dn_aacc <= dn_aacc + 32'd1;
+		if (pvr_tw[1]) dn_await <= dn_await + 32'd1;
+`else
 		if (snd_ev[2]) dn_aacc <= dn_aacc + 32'd1;
 		if (snd_ev[3]) dn_await <= dn_await + 32'd1;
+`endif
 		if (rst_core) begin dsx <= 5'd0; dn_smp <= '0; dn_pass <= '0; dn_aacc <= '0; dn_await <= '0; end
 	end
 	wire         dl_st = (dsx != 5'd0) && !r_ack;
@@ -347,12 +356,12 @@ module aw_sys
 	logic [6:0][63:0]  p_wdata;
 	logic        snap_req, snap_busy, snap_hold, snap_merge;
 	holly_pvr #(.TEX_BASE(SNAP_BASE)) u_pvr (
-		.clk, .rst(rst_core), .rst_video(rst_mem), .p240, .swap, .filt, .flip, .spg_fast,
+		.clk, .rst(rst_core), .rst_video(rst_mem), .p240, .swap, .filt, .flip, .elastic, .spg_fast,
 		.r_req(r_req[2]), .r_we, .r_addr(r_addr[12:0]), .r_wdata, .r_ack(ack[2]), .r_rdata(rd[2]),
 		.tw_valid, .tw_ready, .tw_data, .tw_last, .c2_valid, .c2_ready, .c2_data,
 		.nrm_ev(pvr_ev), .snap_req, .snap_busy, .snap_merge, .snap_hold, .ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
 		.m_rd(p_rd), .m_we(p_we), .m_addr(p_addr), .m_burst(p_burst), .m_wdata(p_wdata), .m_be(p_be), .m_busy(p_busy),
-		.m_rvalid(p_rvalid), .m_rdata, .dbg(pvr_dbg), .dbg_ta
+		.m_rvalid(p_rvalid), .m_rdata, .dbg(pvr_dbg), .dbg_tw(pvr_tw), .dbg_ta
 	);
 	// pvr masters 0 scan-out, 1 fbw, 2 tex, 3 list writes, 4 list reads, 5 background -> arbiter 0, 3, 4, 6, 5, 7
 	`define PVRM(k, a) 		assign m_rd[a] = p_rd[k]; assign m_we[a] = p_we[k]; assign m_addr[a] = p_addr[k]; assign m_burst[a] = p_burst[k]; 		assign m_wdata[a] = p_wdata[k]; assign m_be[a] = p_be[k]; assign p_busy[k] = m_busy[a]; assign p_rvalid[k] = m_rvalid[a];
