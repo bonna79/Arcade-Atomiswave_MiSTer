@@ -335,12 +335,12 @@ module holly_pvr
 	assign tw_ready = !sel_c2 && !hold && (sink ? tf_ok : 1'b1);
 	assign c2_ready = sel_c2 && !hold && (sink ? tf_ok : 1'b1);
 
-	// The picture's words reach the list builder through a FIFO of 1,024 (2026-12-09). The list builder takes a word only
+	// The picture's words reach the list builder through a FIFO of 4,096 (2026-12-09; 1,024 first). The list builder takes a word only
 	// between primitives (in M_RX): while it set one up (about 130 clocks in Dolphin Blue's stream) the CPU's next store
 	// to the tile accelerator waited. On the board (a debug build counting the CPU bus's waits, 101 MHz) Dolphin Blue's
 	// CPU waited 320,000 clocks of a field's 1.69 million for the tile accelerator, against 400,000 system clocks the
 	// list builder needs for the whole stream: its average rate is ample, the two only took turns.
-	localparam int TFB = 10;
+	localparam int TFB = 12;
 	// The RAM's read word (tf_mq) goes to a register (ta_data) before the list builder: its decode of ta_data is deep,
 	// and the RAM's output alone cost the system clock 1.3 ns (build 20261209d).
 	(* ramstyle = "M10K, no_rw_check" *) logic [31:0] tf_mem [0:(1 << TFB) - 1];
