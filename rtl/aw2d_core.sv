@@ -584,7 +584,15 @@ module aw2d_core #(
     // the copy's row read for the next clock: the walker's next line, but in S_ENT and S_SETTLE the line it would start
     // on whether or not it starts (where it stays, nothing reads the row), so the settle's and switch's conditions
     // (cb_need_q, the next record's) stay off the memory's address (build 20261209a seed 6 missed the system clock there)
-    wire [8:0]    ez_ra = st == S_ENT ? s_ys : st == S_SETTLE ? ys : wy_n;
+    // While it walks, the row is the one the walker goes to if it steps, and the word is kept when it does not (fen
+    // low: the texture unit holds it): the hold was in the address before (wy_n), the texture cache's hit through
+    // four more levels of logic to 32 block memories, build 20261209f3's miss of the system clock in every seed
+    // (seed 7: -0.32 ns). A kept word misses the codes written meanwhile: codes only rise, so it fails no pixel that
+    // would pass.
+    wire          ez_fsw = line_end && last_y && nx_ok && nsame && !s_empty;    // fastsw, were the walker to step
+    wire [8:0]    ez_ra = st == S_ENT ? s_ys : st == S_SETTLE ? ys :
+                          (st != S_WALK || !line_end) ? wy : ez_fsw ? s_ys : wy + LINE_STEP[8:0];
+    wire          ez_re = !(st == S_WALK && !fen);
     reg  [31:0][EZB-1:0] ezm [0:(1 << ROWB) - 1];
     reg  [31:0][EZB-1:0] ezq;
     wire          ez_we = ezc_busy || p9_we;
@@ -594,7 +602,7 @@ module aw2d_core #(
     always_ff @(posedge clk) begin
         for (el = 0; el < 32; el = el + 1)
             if (ez_we && (ezc_busy || p9_a[4:0] == el)) ezm[ez_wa][el] <= ez_wd;
-        ezq <= ezm[ez_ra[ROWB + LINE_STEP - 2 : LINE_STEP - 1]];
+        if (ez_re) ezq <= ezm[ez_ra[ROWB + LINE_STEP - 2 : LINE_STEP - 1]];
     end
     reg  [31:0]   ez_f;
     always_comb for (el = 0; el < 32; el = el + 1) ez_f[el] = ez_zm <= {1'b0, ezq[el]};
