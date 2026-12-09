@@ -1,6 +1,7 @@
 // tb_pvr_top: holly_pvr behind the DDR3 arbiter (its six masters, the window at byte 0x20000000), for tb_pvr.cpp.
 `default_nettype none
 module tb_pvr_top #(
+	parameter logic TA_LATE = 1'b0,       // the end-of-list interrupts from the list builder
 	parameter logic [6:0] URGW = 7'd0      // the arbiter's urgent writers (aw_sys.sv: the list builder's, master 3 here)
 ) (
 	input  logic        clk,
@@ -38,7 +39,7 @@ module tb_pvr_top #(
 	logic [6:0][7:0] m_burst, m_be;
 	logic [6:0][63:0] m_wdata;
 	logic [63:0] m_rdata;
-	holly_pvr u_pvr (.clk, .rst, .rst_video(rst), .p240, .swap, .filt, .flip(1'b0), .elastic, .spg_fast(1'b0), .r_req, .r_we, .r_addr, .r_wdata, .r_ack, .r_rdata,
+	holly_pvr u_pvr (.clk, .rst, .rst_video(rst), .p240, .swap, .filt, .flip(1'b0), .elastic, .ta_late(TA_LATE), .spg_fast(1'b0), .r_req, .r_we, .r_addr, .r_wdata, .r_ack, .r_rdata,
 		.tw_valid, .tw_ready, .tw_data, .tw_last, .c2_valid, .c2_ready, .c2_data, .nrm_ev, .snap_req(), .snap_busy(1'b0), .snap_merge(1'b0), .snap_hold(),
 		.ce_pix(), .hblank(), .vblank, .hsync(), .vsync(), .field, .rgb(),
 		.m_rd, .m_we, .m_addr, .m_burst, .m_wdata, .m_be, .m_busy, .m_rvalid, .m_rdata, .dbg);

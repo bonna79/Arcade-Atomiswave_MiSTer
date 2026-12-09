@@ -86,7 +86,7 @@ connected in this build.
   2026-12-09, status bit 15, off by default): the games start a picture's drawing (STARTRENDER) in their vertical
   blank interrupt, for the scene whose lists were complete by then, so a scene that takes the CPU 1.1 fields waits
   0.9 fields for the next interrupt and the game runs at half speed. With the option the vblank-in interrupt waits
-  while a scene is being sent to the tile accelerator (a list open, words in its FIFO, or either within the last
+  while a scene is being sent to the tile accelerator (a list open at its input, a word waiting, or either within the last
   32,768 clocks) and is raised when that ends, at the third vblank at the latest; the picture, SPG_STATUS and the
   scan-out keep the screen's time (`holly_pvr.sv`). Not for the light-gun games. The DV1 / CRT build (the releases, `_DV1`) has no HDMI scaler, so it also leaves out what only the
   scaler uses: the **HDMI deinterlace**, **Aspect ratio** and **Scale** lines, and the scandoubler (31 kHz VGA output).

@@ -45,6 +45,7 @@ module holly_pvr
 	input  logic        filt,
 	input  logic        flip,               // the picture turned 180 degrees (aw2d_scanout.sv)
 	input  logic        elastic,            // the vblank-in interrupt waits for a scene still being sent (below)
+	input  logic        ta_late,            // the end-of-list interrupts as before 2026-12-10 (below; a debug switch)
 	input  logic        spg_fast,       // simulation only: the sync generator's lines two pixels long (the BIOS's waits pass)
 
 	// registers
@@ -402,7 +403,71 @@ module holly_pvr
 		.active(tf_active), .grant(!fc_wr),
 		.m_rd(tf_mrd), .m_we(tf_mwe), .m_addr(tf_maddr), .m_burst(), .m_wdata(tf_mwdata),
 		.m_busy(m_busy[6]), .m_rvalid(m_rvalid[6]), .m_rdata);
-	assign ev_open = lb_open || !tf_empty || (in_v && sink);
+	// The end-of-list interrupts are raised as the game's end-of-list word is taken, as the chip does, not when the
+	// list builder reaches it, a picture's digestion later (up to a field and more with the FIFO above: a game that
+	// waits for them before it goes on would have waited for the list builder all the same). So the parameters'
+	// lengths are followed here too, as aw2d_lb's M_PCW does: 32 bytes, or 64 for a polygon's global parameter with
+	// two volumes' or a textured offset intensity face (pc_g64), and for the vertices of sprites, modifier volumes and
+	// textured polygons with float colours or two volumes. A simulation check below compares the two.
+	logic [2:0]  ei_wi;                 // word of the 32 bytes
+	logic        ei_second, ei_64;      // in a parameter's second half; the parameter has one
+	logic        ei_in, ei_none, ei_v64; // a list is open; no global parameter yet in it; its vertices are 64 bytes
+	logic [2:0]  ei_list;
+	logic        ei_eol;
+	logic [2:0]  ei_eol_list;
+	wire  [2:0]  ei_para = ti_data[31:29];
+	wire  [2:0]  ei_pl = ei_in ? ei_list : ti_data[26:24];
+	wire         ei_g64 = ti_data[5:4] == 2'd2 && (ti_data[6] || (ti_data[3] && ti_data[2]));
+	wire         ei_first = tf_w && !ei_second && ei_wi == 3'd0;
+	always_ff @(posedge clk)
+	begin
+		ei_eol <= 1'b0;
+		if (tf_w)
+		begin
+			ei_wi <= ei_wi + 3'd1;
+			if (ei_wi == 3'd7) ei_second <= !ei_second && ei_64;
+			if (ei_first)
+			begin
+				ei_64 <= 1'b0;
+				case (ei_para)
+					3'd0: begin ei_in <= 1'b0; ei_none <= 1'b1; ei_eol <= 1'b1; ei_eol_list <= ei_pl; end
+					3'd4, 3'd5:
+					begin
+						ei_in <= 1'b1; ei_list <= ei_pl; ei_none <= 1'b0;
+						if (ei_pl == 3'd1 || ei_pl == 3'd3 || ei_para == 3'd5) ei_v64 <= 1'b1;
+						else
+						begin
+							ei_v64 <= ti_data[3] && (ti_data[5:4] == 2'd1 || ti_data[6]);
+							ei_64 <= ei_g64;
+						end
+					end
+					3'd7: ei_64 <= !ei_none && ei_v64;
+					default: ;
+				endcase
+			end
+		end
+		if (rst || lb_start) begin ei_wi <= 3'd0; ei_second <= 1'b0; ei_64 <= 1'b0; ei_in <= 1'b0; ei_none <= 1'b1; ei_v64 <= 1'b0; end
+	end
+	wire         ta_eol = ta_late ? lb_eol : ei_eol;
+	wire  [2:0]  ta_eol_list = ta_late ? lb_eol_list : ei_eol_list;
+	assign ev_open = (ta_late ? lb_open || !tf_empty : ei_in) || (in_v && sink);
+`ifdef VERILATOR
+	// the list builder's own end-of-list words must be the same ones, in order
+	logic [2:0] ec_q [0:63];
+	logic [5:0] ec_w, ec_r;
+	always_ff @(posedge clk)
+	begin
+		if (ei_eol) begin ec_q[ec_w] <= ei_eol_list; ec_w <= ec_w + 6'd1; end
+		if (lb_eol)
+		begin
+			if (ec_w == ec_r) $display("holly_pvr: the list builder's end of list %0d with none seen at the input", lb_eol_list);
+			else if (ec_q[ec_r] != lb_eol_list) $display("holly_pvr: end of list %0d at the input, %0d in the list builder", ec_q[ec_r], lb_eol_list);
+			ec_r <= ec_r + 6'd1;
+		end
+		if (lb_finish && ec_w != ec_r) $display("holly_pvr: %0d ends of list at the input the list builder has not seen", ec_w - ec_r);
+		if (rst || lb_start) begin ec_w <= 6'd0; ec_r <= 6'd0; end
+	end
+`endif
 	always_ff @(posedge clk)
 	begin
 		if (take)
@@ -496,8 +561,8 @@ module holly_pvr
 		snap_req <= 1'b0;
 		if (startrender && (tst != T_IDLE || ifin)) begin sr_pend <= 1'b1; sr_pend_tex <= fb_w_tex; sr_pend_cfg <= sr_cfg_now; end
 		rtt_new <= 1'b0;
-		if (lb_eol)
-			case (lb_eol_list)
+		if (ta_eol)
+			case (ta_eol_list)
 				3'd0: ev_ta[7] <= 1'b1;
 				3'd1: ev_ta[8] <= 1'b1;
 				3'd2: ev_ta[9] <= 1'b1;
