@@ -485,8 +485,10 @@ module aw2d_lb (
         end
     endfunction
     wire [31:0]  zc0 = vz[0][31] ? 32'd0 : vz[0], zc1 = vz[1][31] ? 32'd0 : vz[1], zc2 = vz[2][31] ? 32'd0 : vz[2];
-    wire [31:0]  zc01 = zc0 > zc1 ? zc0 : zc1;
-    wire [31:0]  zcmax = zc01 > zc2 ? zc01 : zc2;
+    // the largest of three: the three compares side by side, then one choice (two compares in a row were the system
+    // clock's worst path in build 20261209c)
+    wire         zg01 = zc0 > zc1, zg02 = zc0 > zc2, zg12 = zc1 > zc2;
+    wire [31:0]  zcmax = (zg01 && zg02) ? zc0 : (!zg01 && zg12) ? zc1 : zc2;
     wire         zg_now = !rect_r && !sprite && !(vz[1] == vz[0] && vz[2] == vz[0]);     // a sprite keeps one depth
 
     // the edges of the triangle: edge k runs from vertex k to the next and is positive on the triangle's side. Their
