@@ -216,19 +216,22 @@ module aw_sys
 `ifdef AW_DBGLOG
 	// at each vertical blank the CPU side's counters (its clocks, instructions retired, the second-level cache's
 	// events) are taken over and logged as seven records at addresses FFFF01 to FFFF07, written as writes
-	logic [31:0] dc [0:16];             // 7: exceptions taken, 8: the last one's PC, 9: EXPEVT, 10: its access address,
-	logic [31:0] dh [0:16];             // 11-13: instruction fills, operand fills, write-backs, 14-16: clocks the CPU's
-	                                    // bus waited (a request not taken, or a read not yet answered: its first beat)
-	                                    // for main RAM, the TA's area (10000000-13FFFFFF), anything else
+	logic [31:0] dc [0:13];             // 7: exceptions taken, 8: the last one's PC, 9: EXPEVT, 10: its access address,
+	logic [31:0] dh [0:13];             // 11-13: instruction fills, operand fills, write-backs
+`ifdef AW_DBGWAIT
+	// a wait build (AW_DBGWAIT, with AW_DBGLOG): 8-10 count the clocks the CPU's bus waited (a request not taken, or a
+	// read's first beat not back) for main RAM, the TA's area (10000000-13FFFFFF) and the rest, instead of the last
+	// exception's PC, EXPEVT and address (no room for more registers in a debug build: tools/board/awstat.py -w)
 	logic        dw_rd;                 // a read taken on the CPU's bus, its first beat not yet back
 	logic [1:0]  dw_rg, dw_rq;          // its area; the waiting request's (0 main RAM, 1 the TA's, 2 the rest)
-	assign dw_rq = (CC.req_addr[28:26] == 3'd3) ? 2'd0 : (CC.req_addr[28:26] == 3'd4) ? 2'd1 : 2'd2;
 	logic [2:0]  dw_w;                  // this clock waits, by area (one-hot)
+	assign dw_rq = (CC.req_addr[28:26] == 3'd3) ? 2'd0 : (CC.req_addr[28:26] == 3'd4) ? 2'd1 : 2'd2;
 	always_comb begin
 		dw_w = '0;
 		if (CC.req_valid && !CC.req_ready) dw_w[dw_rq] = 1'b1;
 		else if (dw_rd && !CC.rsp_valid) dw_w[dw_rg] = 1'b1;
 	end
+`endif
 	logic        ds_t, ds_c1, ds_c2, ds_c3, da_t, da_s1, da_s2, da_s3, dvb_q;
 	logic [4:0]  dsx;
 	logic [31:0] dn_smp, dn_pass;       // FFFF08, FFFF09: the sound chip's sample ticks and its voice passes done
@@ -239,17 +242,21 @@ module aw_sys
 		if (ret_valid) dc[1] <= dc[1] + 32'd1;
 		for (int i = 0; i < 5; i++) if (l2_ev[i]) dc[2 + i] <= dc[2 + i] + 32'd1;
 		ds_c1 <= ds_t; ds_c2 <= ds_c1; ds_c3 <= ds_c2;
-		if (exc_v) begin dc[7] <= dc[7] + 32'd1; dc[8] <= exc_pc; dc[10] <= exc_aa; end
-		dc[9] <= exc_ev;
-		for (int i = 0; i < 3; i++) if (fill_ev[i]) dc[11 + i] <= dc[11 + i] + 32'd1;
-		// (each counter its own enable: an indexed increment made a mux over them, about 400 ALMs more)
-		if (dw_w[0]) dc[14] <= dc[14] + 32'd1;
-		if (dw_w[1]) dc[15] <= dc[15] + 32'd1;
-		if (dw_w[2]) dc[16] <= dc[16] + 32'd1;
+`ifdef AW_DBGWAIT
+		if (exc_v) dc[7] <= dc[7] + 32'd1;
+		if (dw_w[0]) dc[8] <= dc[8] + 32'd1;
+		if (dw_w[1]) dc[9] <= dc[9] + 32'd1;
+		if (dw_w[2]) dc[10] <= dc[10] + 32'd1;
 		if (CC.req_valid && CC.req_ready && !CC.req_write) begin dw_rd <= 1'b1; dw_rg <= dw_rq; end
 		else if (CC.rsp_valid) dw_rd <= 1'b0;
-		if (ds_c2 != ds_c3) begin for (int i = 0; i < 17; i++) dh[i] <= dc[i]; da_t <= !da_t; end
-		if (!rst_cpu_n) begin for (int i = 0; i < 17; i++) dc[i] <= '0; dw_rd <= 1'b0; end
+		if (!rst_cpu_n) dw_rd <= 1'b0;
+`else
+		if (exc_v) begin dc[7] <= dc[7] + 32'd1; dc[8] <= exc_pc; dc[10] <= exc_aa; end
+		dc[9] <= exc_ev;
+`endif
+		for (int i = 0; i < 3; i++) if (fill_ev[i]) dc[11 + i] <= dc[11 + i] + 32'd1;
+		if (ds_c2 != ds_c3) begin for (int i = 0; i < 14; i++) dh[i] <= dc[i]; da_t <= !da_t; end
+		if (!rst_cpu_n) begin for (int i = 0; i < 14; i++) dc[i] <= '0; end
 	end
 	always_ff @(posedge clk)
 	begin
@@ -257,7 +264,7 @@ module aw_sys
 		if (vblank && !dvb_q) ds_t <= !ds_t;
 		da_s1 <= da_t; da_s2 <= da_s1; da_s3 <= da_s2;
 		if (da_s2 != da_s3) dsx <= 5'd1;
-		else if (dsx != 5'd0 && !r_ack) dsx <= (dsx == 5'd26) ? 5'd0 : dsx + 5'd1;
+		else if (dsx != 5'd0 && !r_ack) dsx <= (dsx == 5'd23) ? 5'd0 : dsx + 5'd1;
 		if (snd_ev[0]) dn_smp <= dn_smp + 32'd1;
 		if (snd_ev[1]) dn_pass <= dn_pass + 32'd1;
 		if (snd_ev[2]) dn_aacc <= dn_aacc + 32'd1;
@@ -276,9 +283,8 @@ module aw_sys
 		else if (pcs_st) pcs_due <= 1'b0;
 		if (rst_core) pcs_due <= 1'b0;
 	end
-	// FFFF11..FFFF14: the renderer's state word (holly_pvr dbg, high first), FFFF15: the texture copy's (vram_snap dbg),
-	// FFFF18..FFFF1A: the CPU's bus waits (dh 14-16)
-	wire  [31:0] dl_d = (dsx >= 5'd24) ? dh[5'(dsx - 5'd10)] : (dsx == 5'd8) ? dn_smp : (dsx == 5'd9) ? dn_pass : (dsx == 5'd22) ? dn_aacc :
+	// FFFF11..FFFF14: the renderer's state word (holly_pvr dbg, high first), FFFF15: the texture copy's (vram_snap dbg)
+	wire  [31:0] dl_d = (dsx == 5'd8) ? dn_smp : (dsx == 5'd9) ? dn_pass : (dsx == 5'd22) ? dn_aacc :
 		(dsx == 5'd23) ? dn_await : (dsx == 5'd17) ? pvr_dbg[127:96] :
 		(dsx == 5'd18) ? pvr_dbg[95:64] : (dsx == 5'd19) ? pvr_dbg[63:32] : (dsx == 5'd20) ? pvr_dbg[31:0] :
 		(dsx == 5'd21) ? {8'd0, snap_dbg} : (dsx >= 5'd10) ? dh[4'(dsx - 5'd3)] : dh[dsx[2:0] - 3'd1];
