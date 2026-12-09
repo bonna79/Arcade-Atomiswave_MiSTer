@@ -581,6 +581,10 @@ module aw2d_core #(
     function automatic [EZB-1:0] zcode(input [31:0] z);
         zcode = z[31] ? '0 : z[30:31-EZB];
     endfunction
+    // the copy's row read for the next clock: the walker's next line, but in S_ENT and S_SETTLE the line it would start
+    // on whether or not it starts (where it stays, nothing reads the row), so the settle's and switch's conditions
+    // (cb_need_q, the next record's) stay off the memory's address (build 20261209a seed 6 missed the system clock there)
+    wire [8:0]    ez_ra = st == S_ENT ? s_ys : st == S_SETTLE ? ys : wy_n;
     reg  [31:0][EZB-1:0] ezm [0:(1 << ROWB) - 1];
     reg  [31:0][EZB-1:0] ezq;
     wire          ez_we = ezc_busy || p9_we;
@@ -590,7 +594,7 @@ module aw2d_core #(
     always_ff @(posedge clk) begin
         for (el = 0; el < 32; el = el + 1)
             if (ez_we && (ezc_busy || p9_a[4:0] == el)) ezm[ez_wa][el] <= ez_wd;
-        ezq <= ezm[wy_n[ROWB + LINE_STEP - 2 : LINE_STEP - 1]];
+        ezq <= ezm[ez_ra[ROWB + LINE_STEP - 2 : LINE_STEP - 1]];
     end
     reg  [31:0]   ez_f;
     always_comb for (el = 0; el < 32; el = el + 1) ez_f[el] = ez_zm <= {1'b0, ezq[el]};
