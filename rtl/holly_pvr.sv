@@ -341,22 +341,29 @@ module holly_pvr
 	// CPU waited 320,000 clocks of a field's 1.69 million for the tile accelerator, against 400,000 system clocks the
 	// list builder needs for the whole stream: its average rate is ample, the two only took turns.
 	localparam int TFB = 10;
-	logic [31:0]  tf_mem [0:(1 << TFB) - 1];
+	// The RAM's read word (tf_mq) goes to a register (ta_data) before the list builder: its decode of ta_data is deep,
+	// and the RAM's output alone cost the system clock 1.3 ns (build 20261209d).
+	(* ramstyle = "M10K, no_rw_check" *) logic [31:0] tf_mem [0:(1 << TFB) - 1];
 	logic [TFB-1:0] tf_wp, tf_rp;
-	logic [TFB:0] tf_n;                 // words in the RAM (not the one held for the list builder)
+	logic [TFB:0] tf_n;                 // words in the RAM (not the ones read out of it)
+	logic [31:0]  tf_mq;                // the RAM's read word
+	logic         tf_mv;                // tf_mq holds a word
 	logic         tf_qv;                // ta_data holds a word for the list builder
 	wire          tf_w = take && sink;
-	wire          tf_rd = (tf_n != '0) && (!tf_qv || ta_ready);
+	wire          tf_mt = tf_mv && (!tf_qv || ta_ready);       // tf_mq to ta_data
+	wire          tf_rd = (tf_n != '0) && (!tf_mv || tf_mt);
 	assign ta_valid = tf_qv;
 	assign tf_room = tf_n < (TFB+1)'((1 << TFB) - 2);  // (tf_n a register: 2 of slack for the clock it trails)
-	assign tf_empty = (tf_n == '0) && !tf_qv;
+	assign tf_empty = (tf_n == '0) && !tf_mv && !tf_qv;
 	always_ff @(posedge clk)
 	begin
 		if (tf_w) begin tf_mem[tf_wp] <= ti_data; tf_wp <= tf_wp + 1'd1; end
-		if (tf_rd) begin ta_data <= tf_mem[tf_rp]; tf_rp <= tf_rp + 1'd1; end
+		if (tf_rd) begin tf_mq <= tf_mem[tf_rp]; tf_rp <= tf_rp + 1'd1; end
+		if (tf_mt) ta_data <= tf_mq;
 		tf_n <= tf_n + (TFB+1)'(tf_w) - (TFB+1)'(tf_rd);
-		tf_qv <= tf_rd || (tf_qv && !ta_ready);
-		if (rst) begin tf_wp <= '0; tf_rp <= '0; tf_n <= '0; tf_qv <= 1'b0; end
+		tf_mv <= tf_rd || (tf_mv && !tf_mt);
+		tf_qv <= tf_mt || (tf_qv && !ta_ready);
+		if (rst) begin tf_wp <= '0; tf_rp <= '0; tf_n <= '0; tf_mv <= 1'b0; tf_qv <= 1'b0; end
 	end
 	always_ff @(posedge clk)
 	begin
