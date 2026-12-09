@@ -14,7 +14,7 @@
 // for a pipeline that throws the instruction away (an exception or interrupt ahead of it). The unit latches its
 // operands and op in every idle clock and works from the latch: after start it begins a clock later, after go (the
 // operands and op of this operation presented in the clock before as well, the unit idle in both) at once. Clocks from
-// go to done: compares and FTRC 1; mul and float 2; add and sub 4; fmac 5; div 17 (two bits a clock); sqrt 30; from
+// go to done: compares and FTRC 1; mul and float 2; add and sub 4; fmac 4, or 5 when the exponents leave the order open; div 17 (two bits a clock); sqrt 30; from
 // start one more. go is for the scalar operations (FIPR and FTRV take start) and may come with a cancel. The steps after the
 // arithmetic: the leading zeros counted and shifted out in one clock, the rounding in the next (the first two were a
 // clock each, and a clock before them did nothing but for the square root, when this was to close at 90 MHz alone).
@@ -28,7 +28,7 @@
 // FIPR FVm,FVn (fvn . fvm) and FTRV XMTRX,FVn (xmtrx x fvn; xmtrx the other bank, column-major, XF0-3 the first column)
 // go to sh4_fvec.sv, which computes them as the chip does, bit for bit (2026-11-29; they followed Flycast's double
 // precision sums before, 26 and 89 clocks): FIPR's result is res, FTRV's four res4 (FR n+0 in bits 31:0), kept until the
-// next FTRV. Clocks, at most: fsrra 47, fipr 11, ftrv 14; division takes two quotient bits a clock (sim/sh4/tb_fpu.cpp
+// next FTRV. Clocks, at most: fsrra 47, fipr 10, ftrv 13; division takes two quotient bits a clock (sim/sh4/tb_fpu.cpp
 // checks them all).
 // DIVU (2026-12-05): a unit for FDIV, FSQRT and FSRRA only (int_pipe.sv's divider, beside the main unit, which then
 // leaves those three out): the other operations' work is not built in it.
@@ -196,6 +196,8 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 								nx = S_LZ;
 							end else begin
 								// c * a + b: the product exact, then the sum, rounded once
+								logic signed [10:0] pe;
+								logic [50:0] pm;
 								if (A.nan || B.nan || C.nan || (A.inf && C.zero) || (C.inf && A.zero) ||
 								    ((A.inf || C.inf) && B.inf && ps != B.s)) begin sp <= 1'b1; spec <= QNAN; end
 								else if (A.inf || C.inf) begin sp <= 1'b1; spec <= {ps, 8'hff, 23'd0}; end
@@ -205,11 +207,20 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 								// the product with its leading one at bit 49, as b's: the two then compare by exponent
 								// and magnitude, and the sum's carry fits
 								pr = 48'(C.m) * 48'(A.m);
-								xs <= ps;
-								if (pr[47]) begin xe <= 11'(C.e) + 11'(A.e) - 11'sd126; xm <= {1'b0, pr, 2'd0}; end
-								else        begin xe <= 11'(C.e) + 11'(A.e) - 11'sd127; xm <= {1'b0, pr[46:0], 3'd0}; end
-								ys <= B.s; ye <= B.zero ? -11'sd512 : 11'(B.e); ym <= {1'b0, B.m, 26'd0};
-								nx = S_SUM;    // order the two terms first (S_SUM swaps if need be)
+								pe = (pr[47] ? 11'(C.e) + 11'(A.e) - 11'sd126 : 11'(C.e) + 11'(A.e) - 11'sd127);
+								pm = pr[47] ? {1'b0, pr, 2'd0} : {1'b0, pr[46:0], 3'd0};
+								// where the exponents already say which term is larger, ordered here (no S_SUM: 2026-12-09, from
+								// 12-06's speed set): the product's exponent is c's + a's - 127 or one more
+								if (!B.zero && $signed(11'(B.e)) > $signed(11'(C.e) + 11'(A.e) - 11'sd126)) begin
+									xs <= B.s; xe <= 11'(B.e); xm <= {1'b0, B.m, 26'd0};
+									ys <= ps; ye <= pe; ym <= pm;
+									nx = S_ALIGN;
+								end else begin
+									xs <= ps; xe <= pe; xm <= pm;
+									ys <= B.s; ye <= B.zero ? -11'sd512 : 11'(B.e); ym <= {1'b0, B.m, 26'd0};
+									if (B.zero || $signed(11'(C.e) + 11'(A.e) - 11'sd127) > $signed(11'(B.e))) nx = S_ALIGN;
+									else nx = S_SUM;    // order the two terms first (S_SUM swaps if need be)
+								end
 							end
 						end
 						FDIV: begin

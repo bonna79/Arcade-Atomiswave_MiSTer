@@ -1139,3 +1139,25 @@ KOF XI 0.8-1.5%, the rest about 1% or less (Block Pong-Pong's logo and Demolish 
 idle in a 16-instruction loop for half of it) gains 0.1%; a recording of its play (`dirtypig_p3800`: the profile run's
 input script from frame 2100, 2 million instructions from frame 3839, about 13,500 triangles a picture) 4.5% in all and
 7.3% in its busy code (2,110,844 -> 1,956,146 clocks; the idle loop's 1,292,212 the same).
+
+## Speed work: WB's moves wait in MA; FMAC's order from the exponents; FIPR and FTRV a clock shorter (2026-12-09)
+
+Dolphin Blue's vertex loop (0x8C31B7C0-0x8C31B870: FTRV, FIPR, FMAC chains, each result moved or stored) spent most
+of its clocks with an FMOV FRm,FRn, FLDI or FNEG waiting in ID for a background result: 7-8 clocks behind an FMAC.
+Those moves (FOP_INT) read and write the file in WB, so they no longer wait in ID (`fpu_wbmv`): they go on to MA and
+wait there while a background result of either unit names one of their registers (`ma_mv_hold`, by register and
+either bank; a pair where FPSCR.SZ makes FMOV one or PR makes FNEG / FABS one, as it is or as WB's commit leaves it).
+Every older arithmetic has left MA by then, so the background state is all there is to compare; no new one can start
+while the move holds MA. The hold leaves MA in the clock after the write, and WB reads the file a clock after that.
+A first version compared whole pairs and made FLDI1 FR1 wait for a division into FR0 (Dolphin Blue 0.5% slower).
+
+With it, three changes of the 12-06 speed set that met timing then (build 20261206b): FMAC orders its two terms in
+the start clock where the exponents already decide it (`sh4_fpu.sv`: no S_SUM, 5 -> 4 clocks mostly); FIPR and FTRV
+a clock shorter (`sh4_fvec.sv`: the products and their alignment in one stage); and a store or load naming a
+background result does not wait in the clock that result is written (it reads the file, or writes its register, a
+clock later at the soonest).
+
+Measured (the 31 recordings end as before: 27 match, the same four stop; HS3's bench passes, 122 tests; the FPU bench
+0 differences), clocks against main before: Dolphin Blue -2.4%, Knights of Valour -2.5% (summon -1.8%), Block
+Pong-Pong -1.9%, The Rumble Fish -0.7%, The Rumble Fish 2 -0.7%, Demolish Fist -0.7%, Dirty Pigskin's play -0.3%, Metal Slug 6 -0.1 to -0.6%,
+the rest about 0.1% or less.

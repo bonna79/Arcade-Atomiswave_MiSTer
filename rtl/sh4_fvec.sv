@@ -21,8 +21,9 @@
 // A row (one inner product) enters a clock; FIPR is one row, FTRV four (row r = XF[r + 4j] * FV[j], j = 0..3, XF in
 // column-major order). The pipeline: S1 the operands taken apart, the Booth rows' lost bits added in pairs; S2 the DSP
 // products, the largest exponent; S3 E summed; S4 the 28-bit products; S5 aligned; S6 added; S7 magnitude and leading
-// one; S8 shifted to 24 bits with the rounding's facts; S9 rounded and the specials chosen. done comes with the last
-// row's result: FIPR 10 clocks after start, FTRV 13.
+// one; S8 shifted to 24 bits with the rounding's facts; S9 rounded and the specials chosen. S5 and S6 are one stage
+// since 2026-12-09 (from the 12-06 speed set: the products and their alignment in one clock). done comes with the last
+// row's result: FIPR 9 clocks after start, FTRV 12.
 `default_nettype none
 module sh4_fvec (
 	input  logic        clk,
@@ -38,7 +39,7 @@ module sh4_fvec (
 	output logic [31:0] res,            // FIPR's result, FTRV's last row
 	output logic [127:0] res4           // FTRV's four results (FR n+0 in bits 31:0), held until the next FTRV
 );
-	localparam int NS = 9;              // stages after the issue
+	localparam int NS = 8;              // stages after the issue (S5 and S6 in one)
 
 	// ---------------------------------------------------------------- issue: a row a clock
 	logic        isu;                   // rows still to issue
@@ -258,10 +259,12 @@ module sh4_fvec (
 			s4_d[j]  <= s3_emax - s3_pe[j];
 		end
 		ex_max[4] <= s3_emax;
-		// S5: the 28-bit products
-		for (int j = 0; j < 4; j++) s5_p[j] <= s4_hi[j] + {{26{s4_c[j][1]}}, s4_c[j]};
-		// S6: aligned by truncation (a product 28 or more below the largest is gone)
-		for (int j = 0; j < 4; j++) s6_x[j] <= (s4_dq[j] >= 9'd28) ? 28'd0 : s5_p[j] >> s4_dq[j][4:0];
+		// S5+S6, one stage: the 28-bit products, aligned by truncation (28 or more below the largest: gone)
+		for (int j = 0; j < 4; j++) begin
+			logic [27:0] p;
+			p = s4_hi[j] + {{26{s4_c[j][1]}}, s4_c[j]};
+			s6_x[j] <= (s4_d[j] >= 9'd28) ? 28'd0 : p >> s4_d[j][4:0];
+		end
 		// S7: the sum
 		s7_S <= (s6_sgq[0] ? -$signed({3'd0, s6_x[0]}) : $signed({3'd0, s6_x[0]})) +
 		        (s6_sgq[1] ? -$signed({3'd0, s6_x[1]}) : $signed({3'd0, s6_x[1]})) +
@@ -271,7 +274,7 @@ module sh4_fvec (
 		s8_M <= absS[29:0]; s8_top <= topS; s8_sign <= s7_S[30]; s8_zero <= s7_S == 31'sd0;
 		// S9: exponent = top + emax - 280 + 127
 		s9_q <= q8; s9_gt <= gt8; s9_eq <= eq8;
-		s9_e <= $signed({6'd0, s8_top}) + $signed({2'd0, ex_max[8]}) - 11'sd153;
+		s9_e <= $signed({6'd0, s8_top}) + $signed({2'd0, ex_max[NS - 1]}) - 11'sd153;
 		s9_sign <= s8_sign; s9_zero <= s8_zero;
 		for (int s = 4; s <= NS; s++) begin sp_nan[s] <= sp_nan[s - 1]; sp_inf[s] <= sp_inf[s - 1]; end
 		for (int s = 5; s <= NS; s++) ex_max[s] <= ex_max[s - 1];
@@ -293,12 +296,12 @@ module sh4_fvec (
 	always_ff @(posedge clk)
 		for (int j = 0; j < 4; j++) begin
 			s4_dq[j] <= s4_d[j];
-			sg4[j] <= s3_sg[j]; sg5[j] <= sg4[j]; s6_sgq[j] <= sg5[j];
+			sg4[j] <= s3_sg[j]; s6_sgq[j] <= sg4[j];
 		end
 	// FTRV's rows land in res4; the operation's kind, held for its rows
 	logic        iftrv_o;
 	always_ff @(posedge clk) if (start) iftrv_o <= ftrv;
 
-	assign busy = isu || v[1] || v[2] || v[3] || v[4] || v[5] || v[6] || v[7] || v[8] || v[9];
+	assign busy = isu || v[1] || v[2] || v[3] || v[4] || v[5] || v[6] || v[7] || v[8];
 endmodule
 `default_nettype wire

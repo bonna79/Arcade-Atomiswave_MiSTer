@@ -1760,6 +1760,7 @@ end
 
 logic           ma_complete;
 logic           ma_cpl_now;       //completes with no response (early registered products)
+logic           ma_mv_hold;       //a WB move waits in MA for a result in the background (below, fpu_bg_hz)
 logic           ma_cpl_on_rsp;    //completes when the D response arrives (early product)
 logic           ma_cpl_on_frsp;   //aborts on a FAULTING D response - MAC/RMW (early product)
 logic           wb_valid;         //registered WB packet commits on this i_CLK_p edge
@@ -1851,7 +1852,7 @@ always_comb begin
     ma_cpl_now    = !exma.valid || exma.fault ||
                     (exma.mem_op == MEM_RMW && exma.byte_op == BYTE_TST && ma_second_access) ||
                     (exma.mem_op != MEM_RMW && exma.mem_op != MEM_MAC && mac_dsp_operation) ||
-                    (exma.mem_op != MEM_RMW && !mac_dsp_operation && exma.fpu_op != FOP_ARITH &&
+                    (exma.mem_op != MEM_RMW && !mac_dsp_operation && exma.fpu_op != FOP_ARITH && !ma_mv_hold &&
                      (exma.mem_op == MEM_NONE || exma.mem_op == MEM_STORE)) ||
                     //SH-4 port: FPU arithmetic, done, or one for the background starting
                     (exma.fpu_op == FOP_ARITH && ((fpu_started && fpu_done) || fv_last ||
@@ -1884,14 +1885,38 @@ function automatic logic fbg_names(input pd_route_t pd, input logic [15:0] inst,
                 (pd.fbg_m && inst[7:6] == r[3:2] && (grp || (inst[5] == r[1] && (sz || pd.fbg_pair || inst[4] == r[0]))));
 endfunction
 wire            fbg_any   = ifid.pd.fbg_n || ifid.pd.fbg_m;
-wire            fpu_bg_hz = (bgf_busy && fbg_names(ifid.pd, ifid.inst, fpscr_r[20], bgf_dst[3:0], bgf_dst[5]) && !st_fwd_f) ||
-                            (bgd_busy && fbg_names(ifid.pd, ifid.inst, fpscr_r[20], bgd_dst[3:0], 1'b0) && !st_fwd_d) ||
+//WB's moves (FMOV FRm,FRn; FSTS, FLDS, FNEG, FABS, FLDI0/1: FOP_INT) do not wait here (2026-12-09): they read and write
+//the file in WB, so they wait in MA instead while a result in the background names their registers (ma_mv_hold, below),
+//two clocks nearer to it. Every older arithmetic has left MA by the time they are there.
+function automatic logic fpu_wbmv(input logic [15:0] inst);
+    fpu_wbmv = inst[15:12] == 4'hF && (inst[3:0] == 4'hC ||
+                                       (inst[3:0] == 4'hD && (inst[7:5] == 3'b000 || inst[7:5] == 3'b010 || inst[7:5] == 3'b100)));
+endfunction
+wire            id_wbmv   = fpu_wbmv(ifid.inst);
+//a WB move in MA against a result in the background, by register (either bank): FMOV FRm,FRn names two, the F.D moves
+//FRn; a pair where SZ (FMOV) or PR (FNEG, FABS) makes it one, either as now or as WB's commit leaves it (fw_sz,
+//fw_pr: an FSCHG in WB); a group of four (FTRV's) by its pairs
+function automatic logic mv_names(input logic [15:0] inst, input logic [3:0] r, input logic grp, input logic pairs);
+    logic whole;
+    whole = pairs;
+    mv_names = (inst[11:10] == r[3:2] && (grp || (inst[9] == r[1] && (whole || inst[8] == r[0])))) ||
+               (inst[3:0] == 4'hC && inst[7:6] == r[3:2] && (grp || (inst[5] == r[1] && (whole || inst[4] == r[0]))));
+endfunction
+wire            mv_pairs = exma.inst[3:0] == 4'hC ? (wb_sz || fw_sz) : (exma.inst[7:5] == 3'b010 && (wb_pr || fw_pr));
+assign          ma_mv_hold = exma.valid && exma.fpu_op == FOP_INT && fpu_wbmv(exma.inst) &&
+                             ((bgf_busy && mv_names(exma.inst, bgf_dst[3:0], bgf_dst[5], mv_pairs)) ||
+                              (bgd_busy && mv_names(exma.inst, bgd_dst[3:0], 1'b0, mv_pairs)));
+//A single result written in this clock holds nothing (12-06's speed set): the reader reads the file a clock on at the
+//soonest, or writes its register later.
+wire            fpu_bg_hz = !id_wbmv && ((bgf_busy && fbg_names(ifid.pd, ifid.inst, fpscr_r[20], bgf_dst[3:0], bgf_dst[5]) && !st_fwd_f &&
+                                          !(bgf_wr && !bgf_dst[5])) ||
+                            (bgd_busy && fbg_names(ifid.pd, ifid.inst, fpscr_r[20], bgd_dst[3:0], 1'b0) && !st_fwd_d && !bgd_wr) ||
                             (idex.valid && idex.fpu_op == FOP_ARITH &&
                              ((fbg_any && idex.fpu_dst[5:4] == 2'b11) ||
                               fbg_names(ifid.pd, ifid.inst, fpscr_r[20], idex.fpu_dst[3:0], 1'b0))) ||
                             (exma.valid && exma.fpu_op == FOP_ARITH &&
                              ((fbg_any && exma.fpu_dst[5:4] == 2'b11) ||
-                              fbg_names(ifid.pd, ifid.inst, fpscr_r[20], exma.fpu_dst[3:0], 1'b0)));
+                              fbg_names(ifid.pd, ifid.inst, fpscr_r[20], exma.fpu_dst[3:0], 1'b0))));
 
 //SH-4 port: the FPU value interlock (2026-12-05: register-exact; it was any FPU packet). A packet in EX, MA or WB
 //that writes what the ID reader reads (pd.frd_pairs, pd.frd_ul): an FR pair (fpu_dst [3:1], either bank), FTRV's
