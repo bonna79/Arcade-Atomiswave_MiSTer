@@ -257,6 +257,9 @@ static Prim makePrim(int n)
         p.ref[9] = rndi(0, 9) == 0 ? rndi(-(1 << 26), 1 << 26) : rndi(1 << 26, 1 << 28);
         p.ddx[9] = rndi(-(1 << 20), 1 << 20);
         p.ddy[9] = rndi(-(1 << 20), 1 << 20);
+        // the nearest depth (the list builder's: the corners'): the plane's largest value at the box's corners
+        for (int cy : { 0, bh - 1 }) for (int cx : { 0, bw - 1 })
+            p.zmax = std::max(p.zmax, zfloat(p.zexp, (int32_t)((uint32_t)p.ref[9] + (uint32_t)cx * (uint32_t)p.ddx[9] + (uint32_t)cy * (uint32_t)p.ddy[9])));
         // half of those textured in perspective: u / w and v / w planes around the depth plane's size, scaled
         if (p.tex && rndi(0, 1)) {
             p.persp = true; p.shu = rndi(0, 12); p.shv = rndi(0, 12);
@@ -286,11 +289,11 @@ static std::pair<uint32_t, int> writeRecord(const Prim& p)
        | (uint64_t)p.persp << 58 | (uint64_t)p.vcl << 59;
     lm.push_back(c);
     // the v range's bits are noise when it is not used (the core must not care)
-    lm.push_back((uint64_t)p.texaddr | (uint64_t)(p.vcl ? p.vspan : rnd() & 2047) << 21 | (uint64_t)p.depth << 32);
+    lm.push_back((uint64_t)p.texaddr | (uint64_t)(p.vcl ? p.vspan : rnd() & 2047) << 21 | (uint64_t)(p.zg ? p.zmax : p.depth) << 32);
     lm.push_back((uint64_t)p.x0 | (uint64_t)p.x1 << 10 | (uint64_t)p.y0 << 20 | (uint64_t)p.y1 << 29 | (uint64_t)p.ofsrgb << 38);
     lm.push_back(p.flat | (uint64_t)p.zexp << 32 | (uint64_t)p.shu << 40 | (uint64_t)p.shv << 46 | (uint64_t)((p.vcl ? p.vlo : (int)rnd()) & 0xfff) << 52);
     auto attr = [&](int k) {
-        lm.push_back((uint32_t)p.ref[k] | ((uint64_t)(p.ddx[k] & 0x3ffffff) << 32) | ((uint64_t)(rnd() & 63) << 58));
+        lm.push_back((uint32_t)p.ref[k] | ((uint64_t)(p.ddx[k] & 0x3ffffff) << 32) | (k == 9 ? (uint64_t)p.zsat << 58 | (uint64_t)(rnd() & 31) << 59 : (uint64_t)(rnd() & 63) << 58));
         lm.push_back((uint64_t)(p.ddy[k] & 0x3ffffff) | ((uint64_t)rnd() << 26));
     };
     if (p.tex) { attr(0); attr(1); }
@@ -561,7 +564,10 @@ static void addPrim(const DStrip& s, const DVert *v, bool rect, int list)
             const double sc = ldexp(1.0, 150 - E) / 4096.0;
             auto zv = [&](float z) { return z > 0 ? z * sc : 0.0; };
             p.zg = true; p.zexp = E;
+            for (int k = 0; k < 3; k++) if (v[k].z > 0) { uint32_t b; memcpy(&b, &v[k].z, 4); p.zmax = std::max(p.zmax, b); }
+            const int nc = nClampedStep;
             plane(9, zv(v[0].z), zv(v[1].z), zv(v[2].z), 0);
+            p.zsat = nClampedStep != nc;    // its steps saturated: the plane is not the corners'
         }
         nTri++;
     } else nRect++;

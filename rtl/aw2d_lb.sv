@@ -17,7 +17,9 @@
 //     and A C D. D's texture coordinates are not sent: A + C - B.
 //   - a primitive takes the depth of its first vertex (its entries are sorted by it); a triangle whose corners'
 //     depths differ also gets a depth plane (block floating point: the corners' depths as integers on the scale
-//     of the largest, whose 24-bit mantissa they become; its exponent in the record) and is tested per pixel.
+//     of the largest, whose 24-bit mantissa they become; its exponent in the record) and is tested per pixel. Its
+//     record's depth (beat 1) is then its nearest corner's, for the tile core's early depth check, which skips it
+//     when its depth's steps saturated (bit 58 of the depth's first word).
 //     Culling by orientation is done (the ISP word's cull modes 2 and 3; not the "small" test); user clipping is not.
 //   - with p240 the picture is for 240p: the tile core draws the even lines only, every frame, so each is sampled
 //     one line further down than its centre, in the middle of the line pair it stands for, and every texture is
@@ -313,6 +315,8 @@ module aw2d_lb (
     reg          rect_r, grad_r, bad_r, empty_r, sdet, zg_r;
     reg   [7:0]  zexp_r;
     reg  [31:0]  flat_r, depth_r;
+    reg          zsat_r;                 // its steps saturated (no rescale left): bit 58 of the depth's first word
+    reg  [31:0]  zmx_r;                  // a depth plane's nearest corner (beat 1 holds it: the tile core's early depth check)
     reg  [23:0]  ofs_r;
     reg signed [24:0] dx1, dy1, dx2, dy2, ex, ey;
     reg signed [23:0] xl, xh, yl, yh;
@@ -480,6 +484,9 @@ module aw2d_lb (
             zfx = (e == 8'd0 || sh >= 8'd24) ? 24'd0 : {1'b1, z[22:0]} >> sh[4:0];
         end
     endfunction
+    wire [31:0]  zc0 = vz[0][31] ? 32'd0 : vz[0], zc1 = vz[1][31] ? 32'd0 : vz[1], zc2 = vz[2][31] ? 32'd0 : vz[2];
+    wire [31:0]  zc01 = zc0 > zc1 ? zc0 : zc1;
+    wire [31:0]  zcmax = zc01 > zc2 ? zc01 : zc2;
     wire         zg_now = !rect_r && !sprite && !(vz[1] == vz[0] && vz[2] == vz[0]);     // a sprite keeps one depth
 
     // the edges of the triangle: edge k runs from vertex k to the next and is positive on the triangle's side. Their
@@ -590,7 +597,7 @@ module aw2d_lb (
                           14'd0, tsp_r[7:6], isp_r[31:29], isp_r[26],
                           list_tr ? tsp_r[28:26] : 3'd0, list_tr ? tsp_r[31:29] : 3'd1,
                           tsp_r[19], tsp_r[20], g_tex && g_ofs, grad_r, g_tex, !rect_r};
-    wire [63:0]  beat1 = {depth_r, vspan_r, tex_addr};
+    wire [63:0]  beat1 = {zg_r ? zmx_r : depth_r, vspan_r, tex_addr};
     wire [63:0]  beat2 = {2'd0, ofs_r, y1p, y0p, x1p, x0p};
 
     // which attributes the record holds: u v, a r g b, depth (after the edges)
@@ -929,6 +936,7 @@ module aw2d_lb (
                     depth_r <= vz[0][31] ? 32'd0 : vz[0];
                 end
                 zg_r    <= zg_now;
+                zmx_r   <= zcmax;
                 pz_r    <= zg_now && g_tex;
                 shu_r   <= 6'd0; shv_r <= 6'd0;
                 zexp_r  <= zg_now ? zE : 8'd0;
@@ -1037,7 +1045,7 @@ module aw2d_lb (
                     if (pz_r) begin shu_r <= shu_r - 6'd1; shv_r <= shv_r - 6'd1; end
                     zrs <= 1'b1; dv_go <= 1'b1;
                 end else begin
-                    ddx_r <= dvx_res; ddy_r <= dvy_res; rk <= dk;
+                    ddx_r <= dvx_res; ddy_r <= dvy_res; rk <= dk; zsat_r <= dvx_sat || dvy_sat;
                     if (pn_v) begin dvx_n <= pnx; dvy_n <= pny; dv_go <= 1'b1; dk <= pn_k; pn_v <= 1'b0; end
                     else dv_inf <= 1'b0;
                     st <= A_D2;
@@ -1059,7 +1067,7 @@ module aw2d_lb (
                 st <= A_W0;
             end
             A_W0: if (wr_ok) begin
-                lw_valid <= 1'b1; lw_addr <= rec_ptr + {19'd0, beats}; lw_data <= {6'd0, ddx_r, ref_r};
+                lw_valid <= 1'b1; lw_addr <= rec_ptr + {19'd0, beats}; lw_data <= {5'd0, rk == 3'd6 && zsat_r, ddx_r, ref_r};
                 beats <= beats + 5'd2; st <= (rk == 3'd6 && zrs) ? Z_W3 : disp(ak, pn_v, dv_inf, dk, ek, rect_r);
             end
             // the depth went on a coarser scale: beat 3 again (zexp_r, shu_r, shv_r)

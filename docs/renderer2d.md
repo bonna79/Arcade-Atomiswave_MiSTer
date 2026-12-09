@@ -303,8 +303,35 @@ over a field's 1,350k instead of 48; walking is now 85% of their time. The 2D ga
 requests while earlier ones' words are still coming, as the board's arbiter does. The tile core alone: 5,126 ALMs
 (204 more), 81 MHz with 1.08 ns to spare at the slow corners.
 
-What is left is mostly the design's floor: one clock for every pixel of every primitive, also the pixels hidden
-behind something opaque. Samurai Shodown VI and KOF NeoWave walk six screens' worth in a field, about 80% of their
+**Early depth check (2026-12-09).** Dolphin Blue's heaviest frames still walked about 600,000 hidden pixels a field,
+a clock each (the worst: 1.57M pixels inside their primitives, 310k opaque and 290k translucent ones failing the
+depth test). The walker now keeps a copy of the tile's depths, 16 bits a pixel (rounded down), a row of 32 read at
+a time, and passes a run of 8 or 4 pixels in one clock when every pixel's depth there is at least the primitive's
+nearest one: the record's depth, which for a triangle with a depth plane is now its nearest corner's (the list
+builder's; the sort still uses the first corner's, in the entry). Only for the tests "greater" and "greater or
+equal", the ones that can only raise a depth, so a copy a few clocks old is never too high. A triangle whose depth
+steps saturated (a sliver; its plane goes past its corners) is flagged by the list builder and not checked: the
+first version skipped 1 to 30 pixels in 22 of the 59 frames there. Through the list builder's path the stage's 59
+frames (memory delay 24) take 962k clocks a field on average instead of 1,220k, the worst 1,773k instead of 2,194k,
+6 over a field's 1,350k instead of 21, every pixel as before. What was tried on the way:
+
+| Version | Mean | Worst | Over a field | Why not |
+|---|---|---|---|---|
+| 8 pixels a read, 16-bit, the read in the walker's own clock | 912k | 1,688k | 6 | Quartus 17 builds an unclocked read from registers (4,300 ALMs, 52 MHz); clocked at the next place, 69 MHz |
+| A row a read, compared in the walker's clock | 948k | 1,750k | 6 | 65 MHz |
+| A row a read, 10-bit codes (bits 29-20), registered | 1,016k | 1,852k | 8 | coarse: 12.5% steps |
+| A row a read, 10-bit (6 exponent, 4 mantissa bits) | 985k | 1,793k | 7 | (compared in the walker's clock) |
+| **A row a read, 16-bit, the runs registered** | **962k** | **1,773k** | **6** | |
+
+A model in the bench (not kept) put what a deferred design would save, the chip's way (each pixel's last opaque
+primitive found first, at 8 pixels a clock, then only those shaded): little more here (worst 1.38M walker steps
+against the early check's 1.31M at its best), because most of the work left is translucent. The tile core alone:
+5,628 ALMs (494 more), 32 more block memories (one a lane: Quartus makes no 32-lane memory with lane enables of
+this), 83.1 MHz at the cold corner.
+
+What is left is mostly the design's floor: one clock for every pixel of every primitive that is drawn, and for the
+hidden ones the check does not pass (a row's first clock, runs shorter than 4, runs at a line's end).
+Samurai Shodown VI and KOF NeoWave walk six screens' worth in a field, about 80% of their
 time now. The rest is the end of each primitive, where the core waits for the queue to empty before the next
 primitive's settings replace the current ones (143k clocks a field in Samurai Shodown VI).
 

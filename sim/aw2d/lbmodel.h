@@ -34,6 +34,8 @@ struct Prim {
     int32_t ref[10], ddx[10], ddy[10];  // u v a r g b e0 e1 e2 z
     bool translucent;
     bool zg = false;                    // a triangle's depth per pixel: plane z, exponent zexp
+    uint32_t zmax = 0;                  // with zg: the nearest of its corners' depths (beat 1 then holds it)
+    bool zsat = false;                  // its depth steps saturated: the plane is not the corners' (depth word bit 58)
     int zexp = 0;
     bool persp = false;                 // u and v planes are u / w and v / w (scaled down by shu, shv bits)
     int shu = 0, shv = 0;
@@ -54,12 +56,12 @@ static inline void packRecord(const Prim& p, std::vector<uint64_t>& b)
        | (uint64_t)p.bilv << 54 | (uint64_t)p.fill << 55 | (uint64_t)p.vqmip << 56 | (uint64_t)p.zg << 57
        | (uint64_t)p.persp << 58 | (uint64_t)p.vcl << 59;
     b.push_back(c);
-    b.push_back((uint64_t)p.texaddr | (uint64_t)p.vspan << 21 | (uint64_t)p.depth << 32);
+    b.push_back((uint64_t)p.texaddr | (uint64_t)p.vspan << 21 | (uint64_t)(p.zg ? p.zmax : p.depth) << 32);
     b.push_back((uint64_t)p.x0 | (uint64_t)p.x1 << 10 | (uint64_t)p.y0 << 20 | (uint64_t)p.y1 << 29 | (uint64_t)p.ofsrgb << 38);
     b.push_back(p.flat | (uint64_t)p.zexp << 32 | (uint64_t)p.shu << 40 | (uint64_t)p.shv << 46
               | (uint64_t)(p.vlo & 0xfff) << 52);
     auto attr = [&](int k) {
-        b.push_back((uint32_t)p.ref[k] | ((uint64_t)(p.ddx[k] & 0x3ffffff) << 32));
+        b.push_back((uint32_t)p.ref[k] | ((uint64_t)(p.ddx[k] & 0x3ffffff) << 32) | (uint64_t)(k == 9 && p.zsat) << 58);
         b.push_back((uint64_t)(p.ddy[k] & 0x3ffffff));
     };
     if (p.tex) { attr(0); attr(1); }
@@ -661,6 +663,7 @@ struct LbModel {
             // not past a divisor of 2^49, a scale of 255 or a shift of 0. The list builder then writes beat 3 again.
             if (zgp) {
                 p.zg = true; p.zexp = E;
+                for (int k = 0; k < 3; k++) if (!(q[k].z >> 31)) p.zmax = std::max(p.zmax, (uint32_t)q[k].z);
                 const int nc = nClamped;
                 plane(9, zf[0], zf[1], zf[2], 0);
                 if (nClamped != nc) {
@@ -681,6 +684,7 @@ struct LbModel {
                         sat = nClamped != nc1;
                     }
                     p.zexp = E + s;
+                    p.zsat = sat;
                     zRescaled = s != 0;
                     nZscaled += zRescaled;
                 }
