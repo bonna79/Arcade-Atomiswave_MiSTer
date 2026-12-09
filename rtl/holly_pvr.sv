@@ -281,6 +281,9 @@ module holly_pvr
 	logic        lb_start, lb_finish, lb_done, lb_done_raw, ta_valid, ta_ready, lb_eol;
 	logic [2:0]  lb_eol_list;
 	logic [31:0] ta_data;
+	logic        lbf_req;               // the picture's end asked for: given to the list builder (lb_finish) once the
+	                                    // FIFO below is empty, no word taken for the picture meanwhile
+	logic        tf_room, tf_empty;
 	logic        lw_valid, lw_ready, lw_ent;
 	logic [23:0] lw_addr;
 	logic [63:0] lw_data;
@@ -326,11 +329,35 @@ module holly_pvr
 	wire  sel_c2 = locked ? src_c2 : (!tw_valid && c2_valid);
 	wire  in_v = sel_c2 ? c2_valid : tw_valid;
 	wire  sink = building && !hold;
-	assign ta_valid = sink && in_v;
-	assign ta_data = sel_c2 ? c2_data : tw_data;
-	wire  take = in_v && !hold && (sink ? ta_ready : 1'b1);
-	assign tw_ready = !sel_c2 && !hold && (sink ? ta_ready : 1'b1);
-	assign c2_ready = sel_c2 && !hold && (sink ? ta_ready : 1'b1);
+	wire  [31:0] ti_data = sel_c2 ? c2_data : tw_data;
+	wire  tf_ok = tf_room && !lbf_req;
+	wire  take = in_v && !hold && (sink ? tf_ok : 1'b1);
+	assign tw_ready = !sel_c2 && !hold && (sink ? tf_ok : 1'b1);
+	assign c2_ready = sel_c2 && !hold && (sink ? tf_ok : 1'b1);
+
+	// The picture's words reach the list builder through a FIFO of 1,024 (2026-12-09). The list builder takes a word only
+	// between primitives (in M_RX): while it set one up (about 130 clocks in Dolphin Blue's stream) the CPU's next store
+	// to the tile accelerator waited. On the board (a debug build counting the CPU bus's waits, 101 MHz) Dolphin Blue's
+	// CPU waited 320,000 clocks of a field's 1.69 million for the tile accelerator, against 400,000 system clocks the
+	// list builder needs for the whole stream: its average rate is ample, the two only took turns.
+	localparam int TFB = 10;
+	logic [31:0]  tf_mem [0:(1 << TFB) - 1];
+	logic [TFB-1:0] tf_wp, tf_rp;
+	logic [TFB:0] tf_n;                 // words in the RAM (not the one held for the list builder)
+	logic         tf_qv;                // ta_data holds a word for the list builder
+	wire          tf_w = take && sink;
+	wire          tf_rd = (tf_n != '0) && (!tf_qv || ta_ready);
+	assign ta_valid = tf_qv;
+	assign tf_room = tf_n < (TFB+1)'((1 << TFB) - 2);  // (tf_n a register: 2 of slack for the clock it trails)
+	assign tf_empty = (tf_n == '0) && !tf_qv;
+	always_ff @(posedge clk)
+	begin
+		if (tf_w) begin tf_mem[tf_wp] <= ti_data; tf_wp <= tf_wp + 1'd1; end
+		if (tf_rd) begin ta_data <= tf_mem[tf_rp]; tf_rp <= tf_rp + 1'd1; end
+		tf_n <= tf_n + (TFB+1)'(tf_w) - (TFB+1)'(tf_rd);
+		tf_qv <= tf_rd || (tf_qv && !ta_ready);
+		if (rst) begin tf_wp <= '0; tf_rp <= '0; tf_n <= '0; tf_qv <= 1'b0; end
+	end
 	always_ff @(posedge clk)
 	begin
 		if (take)
@@ -419,6 +446,7 @@ module holly_pvr
 		logic [1:0] f;
 		lb_start <= 1'b0;
 		lb_finish <= 1'b0;
+		if (lbf_req && tf_empty) begin lb_finish <= 1'b1; lbf_req <= 1'b0; end
 		ev_ta <= '0;
 		snap_req <= 1'b0;
 		if (startrender && (tst != T_IDLE || ifin)) begin sr_pend <= 1'b1; sr_pend_tex <= fb_w_tex; sr_pend_cfg <= sr_cfg_now; end
@@ -443,7 +471,7 @@ module holly_pvr
 		begin
 			if (building)
 			begin
-				lb_finish <= 1'b1;
+				lbf_req <= 1'b1;
 				bufwords[bb] <= words; bufdel[bb] <= rdelay(words);
 				ifin <= 1'b1;
 				init_wait <= 1'b1;
@@ -500,7 +528,7 @@ module holly_pvr
 				if (!rb_ok) tst <= T_IDLE;
 				else if (building && bb == rb)
 				begin
-					lb_finish <= 1'b1;
+					lbf_req <= 1'b1;
 					bufwords[rb] <= words; bufdel[rb] <= rdelay(words);
 					tst <= T_FINW;
 				end
@@ -580,7 +608,7 @@ module holly_pvr
 		end
 		if (rst)
 		begin
-			tst <= T_IDLE; building <= 1'b0; ready <= '0; rd_run <= 1'b0; init_wait <= 1'b0; have_pend <= 1'b0;
+			tst <= T_IDLE; building <= 1'b0; ready <= '0; rd_run <= 1'b0; init_wait <= 1'b0; have_pend <= 1'b0; lbf_req <= 1'b0;
 			have_shown <= 1'b0; shown <= 2'd0; sr_pend <= 1'b0; ifin <= 1'b0;
 			bb <= 2'd0;
 			for (int b = 0; b < 4; b++) begin key[b] <= 4'hF; bg_argb[b] <= '0; bg_depth[b] <= '0; end
@@ -918,7 +946,7 @@ module holly_pvr
 		if (rst) fs <= F_IDLE;
 	end
 
-	assign dbg_ta = {lb_start, lb_eol, lb_eol_list, take && !sel_c2, take && sel_c2, sink, ta_data};
+	assign dbg_ta = {lb_start, lb_eol, lb_eol_list, take && !sel_c2, take && sel_c2, sink, ti_data};
 	assign dbg = {fields, lates, rclk_last, words[23:0], lb_dropped, 2'd0, shown, 2'd0, pend, ready, have_shown,
 		have_pend, building, rendering, tst, rtts, scanline, fieldnum, vflag, sc_late, 2'd0, c_field, pic};
 endmodule
