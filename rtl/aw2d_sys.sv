@@ -154,7 +154,7 @@ module aw2d_sys (
 	assign m_be[1] = 8'hff;
 
 	aw2d_scanout u_scan (
-		.clk, .rst, .fb_base(FB), .p240(built_p240), .swap, .filt, .dpar, .vbl_start, .fld, .late(sc_late), .flt(sc_flt),
+		.clk, .rst, .fb_base(FB), .p240(built_p240), .swap, .filt, .flip(1'b0), .dpar, .vbl_start, .fld, .late(sc_late), .flt(sc_flt),
 		.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
 		.mem_rd(m_rd[0]), .mem_addr(m_addr[0]), .mem_burst(m_burst[0]), .mem_busy(m_busy[0]), .mem_rvalid(m_rvalid[0]),
 		.mem_rdata(m_rdata)

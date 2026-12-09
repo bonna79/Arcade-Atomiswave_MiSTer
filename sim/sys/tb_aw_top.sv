@@ -39,7 +39,7 @@ module tb_aw_top (
 	logic [15:0] pads [0:3];
 	assign pads[0] = pad0; assign pads[1] = pad1; assign pads[2] = pad2; assign pads[3] = pad3;
 	aw_sys u_sys (.clk_cpu, .clk, .rst_mem, .rst, .hdr_ok, .pad(pads), .pad_present(4'b0011), .coin,
-		.p240(1'b0), .swap(1'b0), .filt(1'b0), .spg_fast, .l2_dis(1'b0), .ce_pix(), .hblank(), .vblank, .hsync(), .vsync(), .field, .rgb(),
+		.p240(1'b0), .swap(1'b0), .filt(1'b0), .flip(1'b0), .spg_fast, .l2_dis(1'b0), .ce_pix(), .hblank(), .vblank, .hsync(), .vsync(), .field, .rgb(),
 		.audio_l, .audio_r, .ld_we(1'b0), .ld_addr('0), .ld_data('0), .ld_be('0), .ld_busy(),
 		.nv_clr(1'b0), .nv_dl(1'b0), .nv_wr(1'b0), .nv_ul(1'b0), .nv_addr('0), .nv_wdata('0), .nv_rdata(), .nv_stall(), .sram_wr(),
 		.ddr_busy, .ddr_burst, .ddr_addr, .ddr_dout, .ddr_dout_ready, .ddr_rd, .ddr_din, .ddr_be, .ddr_we, .dbg, .dbg2(), .dbg_reg, .dbg_reg_we, .dbg_reg_addr,

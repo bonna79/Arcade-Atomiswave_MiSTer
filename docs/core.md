@@ -79,7 +79,10 @@ connected in this build.
 ## The menu
 
 - **Video:** 480i (default) or 240p, for a 15 kHz CRT; **480i fields**, **480i flicker filter** (on: the games' own
-  vertical filter), both greyed out while 240p is chosen (they do nothing there). The DV1 / CRT build (the releases, `_DV1`) has no HDMI scaler, so it also leaves out what only the
+  vertical filter), both greyed out while 240p is chosen (they do nothing there). **Flip screen** (Off / On, since
+  2026-12-09, asked for Animal Basket and the other vertical games: Block Pong-Pong, WaiWai Drive): the picture turned
+  180 degrees in the scan-out (`aw2d_scanout.sv`), for a cabinet whose monitor hangs the other way up.
+  Status bit 14 (13 was the 125 MHz test clock, taken out). The DV1 / CRT build (the releases, `_DV1`) has no HDMI scaler, so it also leaves out what only the
   scaler uses: the **HDMI deinterlace**, **Aspect ratio** and **Scale** lines, and the scandoubler (31 kHz VGA output).
   An HDMI build, later, keeps them.
 - **CPU clock (overclock)**, a page of its own (since 2026-11-30, the owner's wording): **Clock** with `73.6 MHz: No OC

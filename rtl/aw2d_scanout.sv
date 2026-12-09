@@ -12,6 +12,11 @@
 // buffer, as in gaelco3d-mister's g3d_scanout.sv (the same owner): a stall of the DDR3 port (shared with the ARM and
 // MiSTer's scaler) up to about three lines long is absorbed. `late` pulses when a line starts to be shown before its
 // fetch is complete. The filter reads the line buffer three times a pixel, so CDIV must be at least 6.
+// Flip (flip = 1, taken at a frame's start; for the vertical games, whose cabinets may hang the monitor either way up):
+// the picture turned 180 degrees. Line n of a field fetches row 479 - (its row) in 480i (so field f shows the rows of
+// parity !(f ^ swap): holly_pvr.sv's cpar is told), and row 2 * (239 - n) + dpar in 240p (the parity the renderer
+// is not drawing into); each line is read from its last pixel back. The filter's rows below and above swap places,
+// which its blend does not mind.
 `default_nettype none
 module aw2d_scanout #(
 	parameter int CDIV = 6              // clocks a pixel
@@ -23,6 +28,7 @@ module aw2d_scanout #(
 	input  logic        swap,           // 480i: show the fields' rows the other way round
 	input  logic        filt,           // 480i: the flicker filter; taken at a frame's start
 	input  logic        dpar,           // 240p: the row parity to show; taken at a frame's start
+	input  logic        flip,           // the picture turned 180 degrees; taken at a frame's start
 	output logic        vbl_start,      // one clock, at a field's first vblank line
 	output logic        fld,            // the field shown now (480i), 0 in 240p
 	output logic        flt,            // the field shown now is filtered
@@ -53,6 +59,7 @@ module aw2d_scanout #(
 	logic        par;                   // 240p: the parity shown this frame
 	logic        n_il, n_fld, n_par;    // the next field's, settled on the last but one line (its first lines are
 	logic        n_flt;
+	logic        fl, n_fl, rfl;         // flipped: the field shown, the next one, the lines being fetched
 	logic        rpar, rflt;            // fetched on the last one); the row parity of the lines being fetched, and
 	                                    // whether their rows below and above are fetched too
 	logic [24:0] base;
@@ -74,7 +81,7 @@ module aw2d_scanout #(
 	logic [9:0]  fetch_line, nf, ndone;
 	typedef enum logic [1:0] { F_IDLE, F_REQ, F_DATA } fst_t;
 	fst_t fst;
-	wire  [9:0]  rcur = {fetch_line[8:0], rpar};
+	wire  [9:0]  rcur = rfl ? {9'd239 - fetch_line[8:0], rpar} : {fetch_line[8:0], rpar};
 	wire  [9:0]  row = (fpart == 2'd1) ? ((rcur == 10'd479) ? rcur : rcur + 10'd1) :
 	                   (fpart == 2'd2) ? ((rcur == 10'd0) ? rcur : rcur - 10'd1) : rcur;
 	wire  [9:0]  poff = (fpart == 2'd1) ? 10'd320 : (fpart == 2'd2) ? 10'd640 : 10'd0;
@@ -99,6 +106,7 @@ module aw2d_scanout #(
 					fld <= n_fld;
 					par <= n_par;
 					flt <= n_flt;
+					fl <= n_fl;
 				end
 				else
 					vc <= vc + 10'd1;
@@ -114,14 +122,16 @@ module aw2d_scanout #(
 					if (!il || fld)
 					begin
 						n_il <= !p240; n_fld <= 1'b0; n_par <= dpar;
-						rpar <= p240 ? dpar : swap;
+						rpar <= p240 ? dpar : swap ^ flip;
 						n_flt <= !p240 && filt; rflt <= !p240 && filt;
+						n_fl <= flip; rfl <= flip;
 					end
 					else
 					begin
 						n_il <= il; n_fld <= 1'b1; n_par <= par;
-						rpar <= !swap;
+						rpar <= !swap ^ fl;
 						n_flt <= flt; rflt <= flt;
+						n_fl <= fl; rfl <= fl;
 					end
 				end
 				// the line about to be shown: all there?
@@ -178,6 +188,7 @@ module aw2d_scanout #(
 			par <= 1'b0;
 			n_il <= 1'b1; n_fld <= 1'b0; n_par <= 1'b0; rpar <= 1'b0;
 			flt <= 1'b0; n_flt <= 1'b0; rflt <= 1'b0;
+			fl <= 1'b0; n_fl <= 1'b0; rfl <= 1'b0;
 			fst <= F_IDLE;
 			nf <= 10'(VACT);
 			ndone <= 10'(VACT);
@@ -204,13 +215,15 @@ module aw2d_scanout #(
 	// pixel out, registered on the same edge that advances the counters (the outputs describe the pixel just counted).
 	// The line buffer is read every clock: the pixel's own row (the read the unfiltered output uses, two clocks before
 	// the tick) and, in the first three clocks after a tick, its row, the row below and the row above for the filter.
+	// Flipped, pixel hc is the row's pixel 639 - hc: beat 319 - hc / 2, its other half.
 	logic [63:0] cur_q, bel_q, abv_q;
+	wire  [9:0]  hx = fl ? 10'd639 - hc : hc;
 	always_ff @(posedge clk)
 	begin
 		case (cdiv)
-			3'd1:    raddr <= {vc[1:0], 10'd320 + {1'b0, hc[9:1]}};
-			3'd2:    raddr <= {vc[1:0], 10'd640 + {1'b0, hc[9:1]}};
-			default: raddr <= {vc[1:0], 1'b0, hc[9:1]};
+			3'd1:    raddr <= {vc[1:0], 10'd320 + {1'b0, hx[9:1]}};
+			3'd2:    raddr <= {vc[1:0], 10'd640 + {1'b0, hx[9:1]}};
+			default: raddr <= {vc[1:0], 1'b0, hx[9:1]};
 		endcase
 		if (cdiv == 3'd2) cur_q <= rq;
 		if (cdiv == 3'd3) bel_q <= rq;
@@ -220,10 +233,10 @@ module aw2d_scanout #(
 		begin
 			logic [31:0] p;
 			logic        vs;
-			p = hc[0] ? rq[63:32] : rq[31:0];
+			p = hx[0] ? rq[63:32] : rq[31:0];
 			if (flt)
-				p[23:0] = blend(hc[0] ? abv_q[55:32] : abv_q[23:0], hc[0] ? cur_q[55:32] : cur_q[23:0],
-				                hc[0] ? bel_q[55:32] : bel_q[23:0]);
+				p[23:0] = blend(hx[0] ? abv_q[55:32] : abv_q[23:0], hx[0] ? cur_q[55:32] : cur_q[23:0],
+				                hx[0] ? bel_q[55:32] : bel_q[23:0]);
 			hblank <= hc >= 10'(HACT);
 			vblank <= vc >= 10'(VACT);
 			hsync <= (hc >= 10'(HS0)) && (hc < 10'(HS1));
