@@ -1,3 +1,10 @@
+// (the SDRAM module's pins are driven with main RAM there, AW_MAIN_SDRAM, or sound RAM, AW_SND_SDRAM: one of the two)
+`ifdef AW_MAIN_SDRAM
+`define AW_SDRAM_PINS
+`endif
+`ifdef AW_SND_SDRAM
+`define AW_SDRAM_PINS
+`endif
 // aw_sys.sv: the Atomiswave for the 2D core, everything but the MiSTer framework: the SH-4 (rtl/sh4/sh4_cpu.sv) on its own
 // clock behind cpu_bridge.sv, and on the system clock its bus (aw_bus.sv), Holly's system block, DMA engines and
 // interrupts (holly_sb, holly_ch2, holly_maple, holly_g2dma), the cartridge board (aw_cart), the I/O registers (aw_io),
@@ -78,8 +85,8 @@ module aw_sys
 	output logic [7:0]  ddr_be,
 	output logic        ddr_we,
 
-`ifdef AW_MAIN_SDRAM
-	// main RAM in the SDRAM module (sdram_main.sv): its pins as the top level drives them
+`ifdef AW_SDRAM_PINS
+	// main RAM (sdram_main.sv) or sound RAM (aica_sdram.sv) in the SDRAM module: its pins as the top level drives them
 	output logic [12:0] sd_a,
 	output logic [1:0]  sd_ba,
 	output logic [3:0]  sd_cmd,             // {nCS, nRAS, nCAS, nWE}
@@ -188,7 +195,12 @@ module aw_sys
 	// the bus's second-level cache: each beat's DDR3 word
 	logic [25:0] fw_addr;
 	logic [7:0]  fw_left;
+`ifdef AW_SND_SDRAM
+	logic [N-1:0] to_sn;                // a master's access is sound RAM's: the SDRAM module's, not DDR3's (below)
+	wire  [2:0]  fw_t = m_we[11:9] & ~m_busy[11:9] & ~to_sn[11:9];
+`else
 	wire  [2:0]  fw_t = m_we[11:9] & ~m_busy[11:9];
+`endif
 	wire         fw_take = |fw_t;
 	wire  [25:0] fw_a0 = fw_t[0] ? m_addr[9] : fw_t[1] ? m_addr[10] : m_addr[11];
 	wire  [7:0]  fw_b0 = fw_t[0] ? m_burst[9] : fw_t[1] ? m_burst[10] : m_burst[11];
@@ -419,13 +431,28 @@ module aw_sys
 
 	// the AICA
 	logic [63:0] aica_dbg;
+`ifdef AW_SND_SDRAM
+	logic        sn_vreq, sn_vbyte, sn_vack, sn_areq, sn_awe, sn_an4, sn_aack;
+	logic [20:0] sn_vaddr;
+	logic [15:0] sn_vdata;
+	logic [20:2] sn_aaddr;
+	logic [31:0] sn_awdata;
+	logic [3:0]  sn_abe;
+	logic [63:0] sn_ardata;
+`endif
 	aica_top #(.CLK_HZ(CLK_HZ)) u_aica (
 		.clk, .rst,
 		.r_req(r_req[4]), .r_we, .r_addr(r_addr[14:0]), .r_wdata, .r_be, .r_ack(ack[4]), .r_rdata(rd[4]),
 		.t_req(r_req[5]), .t_we(r_we), .t_addr(r_addr[3:0]), .t_wdata(r_wdata), .t_ack(ack[5]), .t_rdata(rd[5]),
 		.sh4_irq(aica_irq), .audio_l, .audio_r, .audio_tick, .snd_wr(sw_q), .snd_wr_word(sw_w[17:0]), .dbg_snd(snd_ev),
 		.m_rd(m_rd[2]), .m_we(m_we[2]), .m_addr(m_addr[2]), .m_burst(m_burst[2]), .m_wdata(m_wdata[2]), .m_be(m_be[2]),
-		.m_busy(m_busy[2]), .m_rvalid(m_rvalid[2]), .m_rdata, .dbg(aica_dbg)
+		.m_busy(m_busy[2]), .m_rvalid(m_rvalid[2]), .m_rdata,
+`ifdef AW_SND_SDRAM
+		.s_vreq(sn_vreq), .s_vaddr(sn_vaddr), .s_vbyte(sn_vbyte), .s_vack(sn_vack), .s_vdata(sn_vdata),
+		.s_areq(sn_areq), .s_awe(sn_awe), .s_an4(sn_an4), .s_aaddr(sn_aaddr), .s_awdata(sn_awdata), .s_abe(sn_abe),
+		.s_aack(sn_aack), .s_ardata(sn_ardata),
+`endif
+		.dbg(aica_dbg)
 	);
 
 	// FSCA
@@ -567,6 +594,55 @@ module aw_sys
 	assign sd_inv = s_wev && !s_wport[0];                   // (the CPU's own writes: its cache has them)
 	assign sd_inv_word = MAIN_BASE + {5'd0, s_wword};
 	assign sd_quiet_all = &s_quiet && s_ready;
+`elsif AW_SND_SDRAM
+	// Sound RAM in the SDRAM module (aica_sdram.sv, AW_SND_SDRAM): the CPU's bus and the G2 DMA send what is sound
+	// RAM's there, by address (a burst never leaves sound RAM), the rest to DDR3 as before; neither has both
+	// outstanding. The AICA's voices and its ARM have ports of their own there (aica_top.sv), so no DDR3 access is
+	// sound's any more: the AICA's DDR3 master (2) is idle, and nothing follows sound RAM's writes.
+	localparam logic [1:0][3:0] SS = {4'd11, 4'd1};         // port k's master (the CPU's bus first)
+	logic [1:0]       sq_rd, sq_we, sq_busy, sq_rvalid, sq_quiet;
+	logic [1:0][17:0] sq_addr;
+	logic [1:0][7:0]  sq_burst, sq_be;
+	logic [1:0][63:0] sq_wdata;
+	logic [63:0]      sq_rdata;
+	logic             sq_ready;
+	always_comb
+	begin
+		a_rd = m_rd; a_we = m_we; m_busy = a_busy; m_rvalid = a_rvalid; to_sn = '0;
+		for (int k = 0; k < 2; k++)
+		begin
+			logic [25:0] o;
+			o = m_addr[SS[k]] - SND_BASE;
+			to_sn[SS[k]] = o[25:18] == 8'd0;
+			sq_rd[k] = m_rd[SS[k]] && to_sn[SS[k]];
+			sq_we[k] = m_we[SS[k]] && to_sn[SS[k]];
+			sq_addr[k] = o[17:0];
+			sq_burst[k] = m_burst[SS[k]];
+			sq_wdata[k] = m_wdata[SS[k]];
+			sq_be[k] = m_be[SS[k]];
+			a_rd[SS[k]] = m_rd[SS[k]] && !to_sn[SS[k]];
+			a_we[SS[k]] = m_we[SS[k]] && !to_sn[SS[k]];
+			m_busy[SS[k]] = to_sn[SS[k]] ? sq_busy[k] : a_busy[SS[k]];
+			m_rvalid[SS[k]] = a_rvalid[SS[k]] || sq_rvalid[k];
+		end
+	end
+	aica_sdram u_sndram (
+		.clk, .rst(rst_mem),
+		.v_req(sn_vreq), .v_addr(sn_vaddr), .v_byte(sn_vbyte), .v_ack(sn_vack), .v_data(sn_vdata),
+		.a_req(sn_areq), .a_we(sn_awe), .a_n4(sn_an4), .a_addr(sn_aaddr), .a_wdata(sn_awdata), .a_be(sn_abe),
+		.a_ack(sn_aack), .a_rdata(sn_ardata),
+		.p_rd(sq_rd), .p_we(sq_we), .p_addr(sq_addr), .p_burst(sq_burst), .p_wdata(sq_wdata), .p_be(sq_be), .p_busy(sq_busy),
+		.p_rvalid(sq_rvalid), .p_rdata(sq_rdata), .p_flush({2{rst_core}}), .p_quiet(sq_quiet), .ready(sq_ready),
+		.sd_a, .sd_ba, .sd_cmd, .sd_dq_o, .sd_dq_oe, .sd_dq_i, .dbg()
+	);
+	assign r_bus = sq_rvalid[0] ? sq_rdata : m_rdata;
+	assign r_ch2 = m_rdata;
+	assign r_cart = m_rdata;
+	assign r_g2 = sq_rvalid[1] ? sq_rdata : m_rdata;
+	assign r_maple = m_rdata;
+	assign sd_inv = fw_take;
+	assign sd_inv_word = fw_cur;
+	assign sd_quiet_all = &sq_quiet && sq_ready;
 `else
 	assign a_rd = m_rd;
 	assign a_we = m_we;
@@ -591,11 +667,16 @@ module aw_sys
 	);
 `ifndef AW_MAIN_SDRAM
 	// synthesis translate_off
+`ifdef AW_SND_SDRAM
+	wire [N-1:0] m_wtk = m_we & ~m_busy & ~to_sn;           // (DDR3's write beats: not the ones the SDRAM takes)
+`else
+	wire [N-1:0] m_wtk = m_we & ~m_busy;
+`endif
 	// the video memory copy's write follower (vw_take, above): the same beats as the masters' busy says, but for a
 	// flushed master's closing ones
 	always_ff @(posedge clk)
-		if (!rst_mem && (|(m_we & ~m_busy) && !vw_take || |(m_we & ~m_busy) && (m_we & ~m_busy) != a_wown ||
-		                 vw_take && !(|(m_we & ~m_busy)) && !(|(arb_flush & a_wown))))
+		if (!rst_mem && (|m_wtk && !vw_take || |m_wtk && m_wtk != a_wown ||
+		                 vw_take && !(|m_wtk) && !(|(arb_flush & a_wown))))
 			$fatal(1, "aw_sys: the arbiter's w_take / w_own differ from the write beats the masters see taken");
 	// synthesis translate_on
 `endif

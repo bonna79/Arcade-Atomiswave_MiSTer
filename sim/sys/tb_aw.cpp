@@ -8,9 +8,10 @@
 #include "Vtb_aw_top.h"
 #include "verilated.h"
 #include "ddr3port.h"
-#ifdef AW_MAIN_SDRAM
+#if defined(AW_MAIN_SDRAM) || defined(AW_SND_SDRAM)
 #include "sdram_model.h"
-static SdramModel sdm;                  // main RAM (rtl/sdram_main.sv)
+static SdramModel sdm;                  // main RAM (rtl/sdram_main.sv) or sound RAM (rtl/aica_sdram.sv)
+#define AW_SDRAM_PINS
 #endif
 #include <cstdio>
 #include <cstring>
@@ -39,7 +40,7 @@ static void sysEdge()
 	t->clk = 0; t->eval();
 	ddr.after(t->ddr_rd, t->ddr_we, t->ddr_addr, t->ddr_burst, t->ddr_din, t->ddr_be);
 	t->clk = 1; t->eval();
-#ifdef AW_MAIN_SDRAM
+#ifdef AW_SDRAM_PINS
 	t->sd_dq_i = sdm.edge(t->sd_cmd, t->sd_ba, t->sd_a, t->sd_dq_o, t->sd_dq_oe);
 #endif
 	sysClocks++;
@@ -73,6 +74,9 @@ static void writePpm(const std::string &name)
 int main(int argc, char **argv)
 {
 	Verilated::commandArgs(argc, argv);
+#ifdef AW_SND_SDRAM
+	sdm.bl = 1; sdm.clear();            // (sound RAM starts as zeros, as the DDR3 model's does)
+#endif
 	if (argc < 2) { printf("usage: tb_aw game.aw [options]\n"); return 2; }
 	int fields = 600, every = 0, pcs = 30, coinAt = -1, startAt = -1; int trail = 0;
 	u64 maxClocks = ~0ull, tick = 0;
@@ -268,7 +272,7 @@ int main(int argc, char **argv)
 	}
 	printf("done: %d fields, %llu system clocks, DDR3 %llu beats read, %llu written\n", field,
 		(unsigned long long)sysClocks, (unsigned long long)ddr.rdBeats, (unsigned long long)ddr.wrBeats);
-#ifdef AW_MAIN_SDRAM
+#ifdef AW_SDRAM_PINS
 	printf("SDRAM: ACTIVE %llu, READ %llu, WRITE %llu, REFRESH %llu, %llu timing errors%s%s\n", (unsigned long long)sdm.nAct,
 		(unsigned long long)sdm.nRd, (unsigned long long)sdm.nWr, (unsigned long long)sdm.nRef, (unsigned long long)sdm.errors,
 		sdm.errors ? ", the first: " : "", sdm.errors ? sdm.firstErr.c_str() : "");

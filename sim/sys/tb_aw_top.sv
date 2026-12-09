@@ -1,3 +1,9 @@
+`ifdef AW_MAIN_SDRAM
+`define AW_SDRAM_PINS
+`endif
+`ifdef AW_SND_SDRAM
+`define AW_SDRAM_PINS
+`endif
 // tb_aw_top: aw_sys with plain ports, for tb_aw.cpp (the whole machine from the BIOS).
 `default_nettype none
 module tb_aw_top (
@@ -26,7 +32,7 @@ module tb_aw_top (
 	output logic [63:0] ddr_din,
 	output logic [7:0]  ddr_be,
 	output logic        ddr_we
-`ifdef AW_MAIN_SDRAM
+`ifdef AW_SDRAM_PINS
 	,
 	output logic [12:0] sd_a,
 	output logic [1:0]  sd_ba,
@@ -44,7 +50,7 @@ module tb_aw_top (
 		.nv_clr(1'b0), .nv_dl(1'b0), .nv_wr(1'b0), .nv_ul(1'b0), .nv_addr('0), .nv_wdata('0), .nv_rdata(), .nv_stall(), .sram_wr(),
 		.ddr_busy, .ddr_burst, .ddr_addr, .ddr_dout, .ddr_dout_ready, .ddr_rd, .ddr_din, .ddr_be, .ddr_we, .dbg, .dbg2(), .dbg_reg, .dbg_reg_we, .dbg_reg_addr,
 		.dbg_reg_wdata, .dbg_ta
-`ifdef AW_MAIN_SDRAM
+`ifdef AW_SDRAM_PINS
 		, .sd_a, .sd_ba, .sd_cmd, .sd_dq_o, .sd_dq_oe, .sd_dq_i
 `endif
 		);

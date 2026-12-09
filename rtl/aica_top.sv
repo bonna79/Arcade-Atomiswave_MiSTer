@@ -66,6 +66,22 @@ module aica_top
 	input  logic        m_busy,
 	input  logic        m_rvalid,
 	input  logic [63:0] m_rdata,
+`ifdef AW_SND_SDRAM
+	// sound RAM in the SDRAM module (aica_sdram.sv): the voices' port and the ARM's there; the DDR3 port is not used
+	output logic        s_vreq,
+	output logic [20:0] s_vaddr,
+	output logic        s_vbyte,
+	input  logic        s_vack,
+	input  logic [15:0] s_vdata,
+	output logic        s_areq,
+	output logic        s_awe,
+	output logic        s_an4,
+	output logic [20:2] s_aaddr,
+	output logic [31:0] s_awdata,
+	output logic [3:0]  s_abe,
+	input  logic        s_aack,
+	input  logic [63:0] s_ardata,
+`endif
 
 	output logic [63:0] dbg
 );
@@ -246,6 +262,105 @@ module aica_top
 		if (rst) begin rtc <= RTC_INIT; rsec <= '0; rtc_en <= 1'b0; end
 	end
 
+`ifdef AW_SND_SDRAM
+	// ---------------------------------------------------------------- sound RAM in SDRAM: the voices, the ARM
+	// The voices read the chip itself (aica_sdram.sv: a word is in 6 clocks after its access starts, and theirs start
+	// first). So does the ARM, but for its instruction fetches, which keep their 2 KB direct-mapped cache of 32-byte
+	// lines (a line is four 64-bit reads), emptied while ARMRST is set (the SH-4 loads the driver then); an ARM store
+	// to a cached line drops it. No wave cache and no data cache: nothing is queued behind the renderer here.
+	assign m_rd = 1'b0;
+	assign m_we = 1'b0;
+	assign m_addr = '0;
+	assign m_burst = 8'd1;
+	assign m_wdata = '0;
+	assign m_be = '0;
+	assign s_vreq = w_req;
+	assign s_vaddr = w_addr;
+	assign s_vbyte = w_byte;
+	assign w_ack = s_vack;
+	assign w_data = s_vdata;
+	(* ramstyle = "M10K, no_rw_check" *) logic [63:0] ic_d [0:255];   // a 64-bit beat an entry
+	(* ramstyle = "MLAB, no_rw_check" *) logic [9:0] ic_tag [0:63];   // address bits 20:11
+	logic [63:0] ic_v;
+	logic [63:0] ic_q;
+	wire  [5:0]  a_line = a_addr[10:5];
+	wire  [7:0]  a_beat = a_addr[10:3];
+	wire  [9:0]  ic_tq = ic_tag[a_line];
+	typedef enum logic [3:0] { M_IDLE, M_HIT, M_ARD, M_AWR, M_FILL } mst_t;
+	mst_t ms;
+	logic [1:0]  fb;                    // fill beats in
+	logic [7:0]  ic_wa;
+	logic [63:0] ic_wd;
+	logic        ic_we;
+	logic [31:0] arm_rd;
+	logic        arm_mack;              // the ARM's memory access answered
+	always_ff @(posedge clk)
+	begin
+		ic_q <= ic_d[ic_we ? ic_wa : a_beat];
+		if (ic_we) ic_d[ic_wa] <= ic_wd;
+	end
+	always_ff @(posedge clk)
+		if (ms == M_FILL && s_aack && fb == 2'd3) ic_tag[a_line] <= a_addr[20:11];
+	always_comb
+	begin
+		s_areq = 1'b0; s_awe = 1'b0; s_an4 = 1'b0; s_aaddr = a_addr[20:2]; s_awdata = a_wdata; s_abe = 4'hF;
+		case (ms)
+			M_ARD: s_areq = 1'b1;
+			M_AWR:
+			begin
+				s_areq = 1'b1; s_awe = 1'b1;
+				if (a_byte) s_abe = 4'd1 << a_addr[1:0];
+			end
+			M_FILL: begin s_areq = 1'b1; s_an4 = 1'b1; s_aaddr = {a_addr[20:5], fb, 1'b0}; end
+			default: ;
+		endcase
+	end
+	always_ff @(posedge clk)
+	begin
+		arm_mack <= 1'b0;
+		ic_we <= 1'b0;
+		case (ms)
+			M_IDLE:
+				if (a_req && !arm_reg && !a_ack && !arm_mack)
+				begin
+					if (a_fetch) ms <= M_HIT;
+					else if (a_we) ms <= M_AWR;
+					else ms <= M_ARD;
+				end
+			M_HIT:                                       // ic_q holds the word now
+				if (ic_v[a_line] && ic_tq == a_addr[20:11])
+				begin
+					arm_rd <= a_addr[2] ? ic_q[63:32] : ic_q[31:0]; arm_mack <= 1'b1; ms <= M_IDLE;
+				end
+				else begin fb <= 2'd0; ms <= M_FILL; end
+			M_ARD:
+				if (s_aack) begin arm_rd <= s_ardata[31:0]; arm_mack <= 1'b1; ms <= M_IDLE; end
+			M_AWR:                                       // (answered as the write's access starts)
+				if (s_aack)
+				begin
+					if (ic_tq == a_addr[20:11]) ic_v[a_line] <= 1'b0;
+					arm_mack <= 1'b1;
+					ms <= M_IDLE;
+				end
+			M_FILL:
+				if (s_aack)
+				begin
+					ic_we <= 1'b1; ic_wa <= {a_line, fb}; ic_wd <= s_ardata;
+					if (fb == a_addr[4:3]) arm_rd <= a_addr[2] ? s_ardata[63:32] : s_ardata[31:0];
+					fb <= fb + 2'd1;
+					if (fb == 2'd3)
+					begin
+						ic_v[a_line] <= 1'b1;
+						arm_mack <= 1'b1;
+						ms <= M_IDLE;
+					end
+				end
+			default: ms <= M_IDLE;
+		endcase
+		if (armrst) ic_v <= '0;
+		if (rst) begin ms <= M_IDLE; ic_v <= '0; end
+	end
+`else
 	// ---------------------------------------------------------------- sound RAM: the voices, the ARM and its caches
 	// The voices' wave reads go through aica_wcache (a cache of its own that reads ahead of them), the ARM's through the
 	// engine below. They share the AICA's DDR3 port: the wave cache's reads first, the engine's accesses when it has
@@ -408,6 +523,7 @@ module aica_top
 		if (snd_wr) dc_v[snd_wr_word[5:0]] <= 1'b0;
 		if (rst) begin ms <= M_IDLE; ic_v <= '0; dc_v <= '0; end
 	end
+`endif
 	assign a_ack = arm_mack || a_rack;
 	assign a_rdata = a_rack ? {16'd0, g_rd} : arm_rd;
 

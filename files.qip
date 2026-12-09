@@ -17,6 +17,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/aw_cart.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/aw_io.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/aw2d_ddrarb.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sdram_main.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/aica_sdram.sv
 
 # the SH-4 (HS3-derived, BSD-2-Clause: rtl/sh4/LICENSE.HS3)
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/cache_pkg.sv

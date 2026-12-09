@@ -23,12 +23,26 @@
 #include <cstdint>
 #include <vector>
 #include <deque>
+#ifdef AW_SND_SDRAM
+// sound RAM in the SDRAM module (rtl/aica_sdram.sv behind rtl/aica_top.sv: sim/aica/aica_sd_top.sv, the chip in
+// sim/common/sdram_model.h): the same phases, but that there is no cache to hold a stale word, so phase 2's writes
+// land at any clock in the PCM voices' loops, and -busy / -lat do nothing
+#include "Vaica_sd_top.h"
+#include "Vaica_sd_top___024root.h"
+#include "sdram_model.h"
+typedef Vaica_sd_top Top;
+#define P(x) aica_sd_top__DOT__u_aica__DOT__##x
+static SdramModel sdm;
+#else
 #include "Vaica_top.h"
 #include "Vaica_top___024root.h"
+typedef Vaica_top Top;
+#define P(x) aica_top__DOT__##x
+#endif
 #include "verilated.h"
 #include "voice.h"
 
-static Vaica_top *t;
+static Top *t;
 static uint64_t rs = 0x9e3779b97f4a7c15ull;
 static uint32_t rnd() { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return (uint32_t)rs; }
 static const uint32_t SND_BASE = 0x3320000;            // aw_pkg: sound RAM's first 64-bit word in DDR3
@@ -42,6 +56,7 @@ static uint64_t ddrReads, clk;
 static aicav::Chip model;
 // every pass the engine makes (audio_tick) steps the model, wherever the bench is: the two stay in step
 static long passes, compared, bad, skipped;
+static uint64_t passT0, passLen, passMax, passN;      // a pass of the voices: its clocks from the sample's tick
 static int skip;                                        // passes not compared (after a collision)
 static long lastCollide = -1000000;                     // the pass of the last collision write
 static int32_t rtlL[64], rtlR[64], rtlA[64];          // each voice's output this pass, as the engine added it
@@ -90,6 +105,42 @@ static void memWrite(uint32_t w, uint64_t v, uint32_t be)
 static bool foreignWrite(uint32_t w, uint64_t v, uint32_t be);
 static int fwW = -1; static uint64_t fwV; static uint32_t fwBe;
 
+#ifdef AW_SND_SDRAM
+static int fwSt;                        // the other master's write: 0 none, 1 offered, 2 taken (until the port is quiet)
+static void tick()
+{
+	t->p_rd = 0; t->p_burst = 1; t->p_be = 0xff;
+	if (fwW >= 0 && fwSt == 0) fwSt = 1;
+	t->p_we = fwSt == 1; t->p_addr = fwW >= 0 ? (uint32_t)fwW : 0; t->p_wdata = fwV; t->p_be = fwBe;
+	t->clk = 0; t->eval();
+	const bool took = fwSt == 1 && !t->p_busy;
+	t->clk = 1; t->eval();
+	// the chip: its writes go into the model's RAM as they are made
+	if (!(t->sd_cmd & 8) && (t->sd_cmd & 7) == 4) {
+		const uint32_t hw = (uint32_t)sdm.bank[t->sd_ba].row << 9 | (t->sd_a & 511);
+		if (hw >= (1u << 20) || t->sd_ba) { printf("write outside sound RAM: bank %d halfword %x\n", t->sd_ba, hw); exit(1); }
+		if (!(t->sd_a >> 11 & 1)) model.ram[2 * hw] = (uint8_t)t->sd_dq_o;
+		if (!(t->sd_a >> 12 & 1)) model.ram[2 * hw + 1] = (uint8_t)(t->sd_dq_o >> 8);
+	}
+	t->sd_dq_i = sdm.edge(t->sd_cmd, t->sd_ba, t->sd_a, t->sd_dq_o, t->sd_dq_oe);
+	if (took) fwSt = 2;
+	else if (fwSt == 2 && t->p_quiet) { fwSt = 0; fwW = -1; }
+	if (t->sd_dbg & 1) ddrReads++;
+	{   // a voice's output as the engine adds it into the mix (Q_DPW with d_done)
+		const auto *r = t->rootp;
+		if (r->P(u_voices__DOT__qs) == 10 && r->P(u_voices__DOT__d_done)) {
+			const int v = r->P(u_voices__DOT__v);
+			int32_t ol = (int32_t)r->P(u_voices__DOT__d_ol), orr = (int32_t)r->P(u_voices__DOT__d_or);
+			if (ol + orr == 0) ol = orr = (int32_t)r->P(u_voices__DOT__d_od) >> 4;
+			rtlL[v] = ol; rtlR[v] = orr; rtlA[v] = r->P(u_voices__DOT__aegs);
+		}
+		if (r->P(sample)) passT0 = clk;
+		if (r->P(v_done)) { const uint64_t l = clk - passT0; passLen += l; passN++; if (l > passMax) passMax = l; }
+	}
+	if (t->audio_tick) onPass();
+	clk++;
+}
+#else
 static void tick()
 {
 	t->snd_wr = sndPending >= 0; t->snd_wr_word = sndPending >= 0 ? (uint32_t)sndPending : 0;
@@ -122,16 +173,19 @@ static void tick()
 	t->clk = 1; t->eval();
 	{   // a voice's output as the engine adds it into the mix (Q_DPW with d_done)
 		const auto *r = t->rootp;
-		if (r->aica_top__DOT__u_voices__DOT__qs == 10 && r->aica_top__DOT__u_voices__DOT__d_done) {
-			const int v = r->aica_top__DOT__u_voices__DOT__v;
-			int32_t ol = (int32_t)r->aica_top__DOT__u_voices__DOT__d_ol, orr = (int32_t)r->aica_top__DOT__u_voices__DOT__d_or;
-			if (ol + orr == 0) ol = orr = (int32_t)r->aica_top__DOT__u_voices__DOT__d_od >> 4;
-			rtlL[v] = ol; rtlR[v] = orr; rtlA[v] = r->aica_top__DOT__u_voices__DOT__aegs;
+		if (r->P(u_voices__DOT__qs) == 10 && r->P(u_voices__DOT__d_done)) {
+			const int v = r->P(u_voices__DOT__v);
+			int32_t ol = (int32_t)r->P(u_voices__DOT__d_ol), orr = (int32_t)r->P(u_voices__DOT__d_or);
+			if (ol + orr == 0) ol = orr = (int32_t)r->P(u_voices__DOT__d_od) >> 4;
+			rtlL[v] = ol; rtlR[v] = orr; rtlA[v] = r->P(u_voices__DOT__aegs);
 		}
+		if (r->P(sample)) passT0 = clk;
+		if (r->P(v_done)) { const uint64_t l = clk - passT0; passLen += l; passN++; if (l > passMax) passMax = l; }
 	}
 	if (t->audio_tick) onPass();
 	clk++;
 }
+#endif
 static bool foreignWrite(uint32_t w, uint64_t v, uint32_t be)
 {
 	fwW = (int)w; fwV = v; fwBe = be;
@@ -156,21 +210,21 @@ static void waitIdle()
 	busyPct = 0; latMin = 4; latMax = 8;
 	for (int i = 0; i < 400000; i++) {
 		const auto *r = t->rootp;
-		if (r->aica_top__DOT__u_voices__DOT__qs == 0 && r->aica_top__DOT__u_voices__DOT__owed == 0 &&
-			r->aica_top__DOT__mph == 0 && !r->aica_top__DOT__v_done && !t->audio_tick && !r->aica_top__DOT__sample && r->aica_top__DOT__sacc < 81000000u - 44100u * 200u)
+		if (r->P(u_voices__DOT__qs) == 0 && r->P(u_voices__DOT__owed) == 0 &&
+			r->P(mph) == 0 && !r->P(v_done) && !t->audio_tick && !r->P(sample) && r->P(sacc) < 81000000u - 44100u * 200u)
 			break;   // (mph: a pass done, its output not out yet)   // 200 clocks to the next sample at least
 		tick();
 	}
 	busyPct = b; latMin = l0; latMax = l1;
 	static int warned;
 	const auto *r = t->rootp;
-	if (r->aica_top__DOT__u_voices__DOT__qs != 0 && warned++ < 3)
+	if (r->P(u_voices__DOT__qs) != 0 && warned++ < 3)
 		printf("waitIdle: the engine never went idle (too many voices for a sample?)\n");
 }
 static bool idleNow()
 {
 	const auto *r = t->rootp;
-	return r->aica_top__DOT__u_voices__DOT__qs == 0 && r->aica_top__DOT__u_voices__DOT__owed == 0;
+	return r->P(u_voices__DOT__qs) == 0 && r->P(u_voices__DOT__owed) == 0;
 }
 
 struct Loop { uint32_t lo, hi; bool pcm; };            // a voice's bytes in sound RAM
@@ -201,11 +255,17 @@ int main(int argc, char **argv)
 	for (uint32_t w = 0; w < (1u << 18); w++) for (int b = 0; b < 8; b++) model.ram[8 * w + b] = (uint8_t)(mem[w] >> 8 * b);
 	model.hwRules = true;   // the RTL's ADPCM step terms and key rate scaling (voice.h, as the chip has them)
 	model.init();
-	t = new Vaica_top;
+	t = new Top;
+#ifdef AW_SND_SDRAM
+	sdm.bl = 1;
+	for (uint32_t hw = 0; hw < (1u << 20); hw++) sdm.mem[sdm.idx(0, (int)(hw >> 9), (int)(hw & 511))] = (uint16_t)(mem[hw >> 2] >> (16 * (hw & 3)));
+	t->rst = 1; t->r_req = 0; t->t_req = 0; t->p_rd = 0; t->p_we = 0; t->clk = 0; t->eval();
+#else
 	t->rst = 1; t->r_req = 0; t->t_req = 0; t->snd_wr = 0;
+#endif
 	for (int i = 0; i < 20; i++) tick();
 	t->rst = 0;
-	for (int i = 0; i < 200; i++) tick();
+	for (int i = 0; i < 600; i++) tick();                // (with the SDRAM: past the chip's start)
 	regWrite(0x2800, 0x000F);                            // MVOL 15: the output is the mix
 	if (arm) regWrite(0x2C00, 0);                        // ARMRST off: the ARM starts at 0
 
@@ -275,12 +335,18 @@ int main(int argc, char **argv)
 				const long p0 = passes;
 				for (int i = 0; i < 400000 && passes == p0; i++) {
 					tick();
+#ifdef AW_SND_SDRAM
+					// (no cache here: a word of the PCM voices' loops rewritten at any clock, as the SH-4 streams)
+					if (fwW < 0 && rnd() % 4096 == 0) {
+						const uint32_t w = loopWord(true);
+#else
 					const auto *r = t->rootp;
-					const int n = r->aica_top__DOT__u_wcache__DOT__fl_n, isv = r->aica_top__DOT__u_wcache__DOT__is_v;
+					const int n = r->P(u_wcache__DOT__fl_n), isv = r->P(u_wcache__DOT__is_v);
 					if (n + isv > 0 && rnd() % 4096 == 0) {
 						const int k = (int)(rnd() % (uint32_t)(n + isv));
-						const uint32_t line = k < n ? r->aica_top__DOT__u_wcache__DOT__fl_a[k] : r->aica_top__DOT__u_wcache__DOT__is_a;
+						const uint32_t line = k < n ? r->P(u_wcache__DOT__fl_a)[k] : r->P(u_wcache__DOT__is_a);
 						const uint32_t w = line * LINEW + (rnd() % LINEW);   // (aica_wcache LW: 2^LW words a line)
+#endif
 						bool inPcm = false;
 						for (const Loop& l : loops) if (l.pcm && w * 8 >= l.lo && w * 8 < l.hi) inPcm = true;
 						bool inAdpcm = false;
@@ -323,7 +389,7 @@ int main(int argc, char **argv)
 			regWrite(0x00, (1u << 15) | ((model.reg[0] | model.reg[1] << 8) & 0x7fff));
 			keyEvents++;
 			for (int k = 0; k < 400; k++) pass();
-			const uint64_t env = t->rootp->aica_top__DOT__u_voices__DOT__env;
+			const uint64_t env = t->rootp->P(u_voices__DOT__env);
 			int off = 0;
 			for (int v = 0; v < 64; v++)
 				if (model.v[v].enabled != (bool)((env >> v) & 1)) {
@@ -346,9 +412,15 @@ int main(int argc, char **argv)
 	}
 	if (keyBad) bad += keyBad;
 	printf("%s: %ld passes, %ld compared, %ld differ (%ld skipped after collisions); %ld words rewritten between passes, "
-		   "%ld while their line was filled; %llu DDR3 reads, %llu clocks (%.0f a pass)\n", bad ? "FAIL" : "PASS", passes,
+		   "%ld while their line was filled; %llu DDR3 reads, %llu clocks (%.0f a pass); the voices' pass %.0f clocks, longest %llu\n", bad ? "FAIL" : "PASS", passes,
 		   compared, bad, skipped, between, collide, (unsigned long long)ddrReads, (unsigned long long)clk,
-		   (double)clk / (passes ? passes : 1));
+		   (double)clk / (passes ? passes : 1), passN ? (double)passLen / passN : 0.0, (unsigned long long)passMax);
+#ifdef AW_SND_SDRAM
+	printf("SDRAM (the reads above are the voices'): ACTIVE %llu, READ %llu, WRITE %llu, REFRESH %llu, %llu timing errors%s%s\n",
+		   (unsigned long long)sdm.nAct, (unsigned long long)sdm.nRd, (unsigned long long)sdm.nWr, (unsigned long long)sdm.nRef,
+		   (unsigned long long)sdm.errors, sdm.errors ? ", the first: " : "", sdm.errors ? sdm.firstErr.c_str() : "");
+	if (sdm.errors) bad++;
+#endif
 	delete t;
 	return bad ? 1 : 0;
 }

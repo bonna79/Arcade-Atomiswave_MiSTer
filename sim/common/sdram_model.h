@@ -17,6 +17,8 @@
 struct SdramModel
 {
 	int rdcap = 3;
+	int bl = 4;                         // the mode's burst length: 4 (rtl/sdram_main.sv) or 1 (rtl/aica_sdram.sv:
+	                                    // single-location writes, mode 0x220)
 	int tRCD = 2, tRP = 2, tRC = 6, tRAS = 4, tWR = 2, tRFC = 7, tMRD = 2;
 	int refMax = 640;                   // clocks allowed between two refreshes on average once running (0: no check)
 	int64_t refFirst = -1; uint64_t refRun = 0;
@@ -93,7 +95,8 @@ struct SdramModel
 				Bank &b = bank[ba];
 				if (!b.open) err(wr ? "WRITE to closed bank %d" : "READ from closed bank %d", ba);
 				if (c - b.tAct < tRCD) err("READ/WRITE %d clocks after ACTIVE (tRCD)", (int)(c - b.tAct));
-				if (c - tRw < 4) err("READ/WRITE %d clocks after the last (its burst cut)", (int)(c - tRw));
+				if (c - tRw < bl) err("READ/WRITE %d clocks after the last (its burst cut)", (int)(c - tRw));
+				if (!wr && bl == 1 && dqm) err("a read's halfword masked (DQM %d with its READ)", dqm);
 				if (a & 0x400) err("auto precharge asked for");
 				tRw = c;
 				const int col = a & 0x1FF;
@@ -106,17 +109,19 @@ struct SdramModel
 					if (!(dqm & 1)) m = (uint16_t)((m & 0xFF00) | (dq_o & 0x00FF));
 					if (!(dqm & 2)) m = (uint16_t)((m & 0x00FF) | (dq_o & 0xFF00));
 					wCol = (wCol & ~3) | ((wCol + 1) & 3);
-					wLeft = 3;
+					wLeft = bl - 1;
+					if (wLeft == 0) b.tWrEnd = c;
 				}
 				else
 				{
-					for (int j = 0; j < 4; j++)
+					for (int j = 0; j < bl; j++)
 					{
 						const int cc = (col & ~3) | ((col + j) & 3);
 						rq.push_back({ c + rdcap + j, mem[idx(ba, b.row, cc)] });
 						rdFirst[j] = c + j;
 					}
-					rdBusFrom = c + 2; rdBusTo = c + 6;
+					if (c + 2 > rdBusTo) rdBusFrom = c + 2;     // (bl 1: READs a clock apart keep the pins)
+					rdBusTo = c + 2 + bl;
 					b.tRd = c; nRd++;
 				}
 				break;
@@ -131,7 +136,7 @@ struct SdramModel
 					{
 						if (c - b.tAct < tRAS) err("PRECHARGE %d clocks after ACTIVE (tRAS)", (int)(c - b.tAct));
 						if (c - b.tWrEnd < tWR || (wLeft && wBank == k)) err("PRECHARGE %d clocks after write data (tWR)", (int)(c - b.tWrEnd));
-						if (c - b.tRd < 4) err("PRECHARGE %d clocks after READ (its burst cut)", (int)(c - b.tRd));
+						if (c - b.tRd < bl) err("PRECHARGE %d clocks after READ (its burst cut)", (int)(c - b.tRd));
 					}
 					b.open = false; b.tPre = c;
 				}
@@ -157,7 +162,8 @@ struct SdramModel
 			{
 				if (initRefs < 2) err("mode set after %d refreshes", initRefs);
 				for (int k = 0; k < 4; k++) if (bank[k].open) err("mode set with bank %d open", k);
-				if ((a & 0x3FF) != 0x022) err("mode %03X (burst of 4, sequential, CAS latency 2)", a & 0x3FF);
+				if (bl == 4 && (a & 0x3FF) != 0x022) err("mode %03X (burst of 4, sequential, CAS latency 2)", a & 0x3FF);
+				if (bl == 1 && (a & 0x3FF) != 0x220) err("mode %03X (single words, sequential, CAS latency 2)", a & 0x3FF);
 				tMrs = c; modeOk = true;
 				break;
 			}
