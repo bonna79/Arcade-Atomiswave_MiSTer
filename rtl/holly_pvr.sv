@@ -384,37 +384,25 @@ module holly_pvr
 	assign dbg_tw = {in_v && (hold || (sink && lbf_req)), in_v && !hold && sink && !lbf_req && !tf_room};
 	assign c2_ready = sel_c2 && !hold && (sink ? tf_ok : 1'b1);
 
-	// The picture's words reach the list builder through a FIFO of 4,096 (2026-12-09; 1,024 first). The list builder takes a word only
-	// between primitives (in M_RX): while it set one up (about 130 clocks in Dolphin Blue's stream) the CPU's next store
-	// to the tile accelerator waited. On the board (a debug build counting the CPU bus's waits, 101 MHz) Dolphin Blue's
-	// CPU waited 320,000 clocks of a field's 1.69 million for the tile accelerator, against 400,000 system clocks the
-	// list builder needs for the whole stream: its average rate is ample, the two only took turns.
-	localparam int TFB = 12;
-	// The RAM's read word (tf_mq) goes to a register (ta_data) before the list builder: its decode of ta_data is deep,
-	// and the RAM's output alone cost the system clock 1.3 ns (build 20261209d).
-	(* ramstyle = "M10K, no_rw_check" *) logic [31:0] tf_mem [0:(1 << TFB) - 1];
-	logic [TFB-1:0] tf_wp, tf_rp;
-	logic [TFB:0] tf_n;                 // words in the RAM (not the ones read out of it)
-	logic [31:0]  tf_mq;                // the RAM's read word
-	logic         tf_mv;                // tf_mq holds a word
-	logic         tf_qv;                // ta_data holds a word for the list builder
+	// The picture's words reach the list builder through a FIFO that holds a whole picture (ta_fifo.sv: 1,024 words in
+	// block memory, 262,000 in DDR3 behind them, 512 in front of the list builder). First it was 1,024 words, then
+	// 4,096 (2026-12-09): the list builder takes a word only between primitives (in M_RX) and needs 130 to 175 clocks
+	// a primitive, so a game that sends a picture in one go stood still behind it (a debug build counting the stores'
+	// waits by cause: the Rumble Fishes' fights 240,000 to 435,000 clocks of a field's 1,351,000, Demolish Fist as
+	// much, all of it "the FIFO is full"). Its DDR3 master is the frame buffer copy's (below), which waits while a
+	// burst of the FIFO's is under way; the copy runs only when no picture has been drawn for four fields.
+	logic         tf_active;
+	logic         tf_mrd, tf_mwe;
+	logic [25:0]  tf_maddr;
+	logic [63:0]  tf_mwdata;
 	wire          tf_w = take && sink;
-	wire          tf_mt = tf_mv && (!tf_qv || ta_ready);       // tf_mq to ta_data
-	wire          tf_rd = (tf_n != '0) && (!tf_mv || tf_mt);
-	assign ta_valid = tf_qv;
-	assign tf_room = tf_n < (TFB+1)'((1 << TFB) - 2);  // (tf_n a register: 2 of slack for the clock it trails)
-	assign tf_empty = (tf_n == '0) && !tf_mv && !tf_qv;
+	wire          fc_wr;                // the frame buffer copy writes a row
+	ta_fifo #(.FB(10), .BB(9), .RB(14), .AW(26), .BASE(TAF_BASE)) u_taf (.clk, .rst,
+		.w(tf_w), .w_data(ti_data), .room(tf_room), .ta_valid, .ta_ready, .ta_data, .empty(tf_empty),
+		.active(tf_active), .grant(!fc_wr),
+		.m_rd(tf_mrd), .m_we(tf_mwe), .m_addr(tf_maddr), .m_burst(), .m_wdata(tf_mwdata),
+		.m_busy(m_busy[6]), .m_rvalid(m_rvalid[6]), .m_rdata);
 	assign ev_open = lb_open || !tf_empty || (in_v && sink);
-	always_ff @(posedge clk)
-	begin
-		if (tf_w) begin tf_mem[tf_wp] <= ti_data; tf_wp <= tf_wp + 1'd1; end
-		if (tf_rd) begin tf_mq <= tf_mem[tf_rp]; tf_rp <= tf_rp + 1'd1; end
-		if (tf_mt) ta_data <= tf_mq;
-		tf_n <= tf_n + (TFB+1)'(tf_w) - (TFB+1)'(tf_rd);
-		tf_mv <= tf_rd || (tf_mv && !tf_mt);
-		tf_qv <= tf_mt || (tf_qv && !ta_ready);
-		if (rst) begin tf_wp <= '0; tf_rp <= '0; tf_n <= '0; tf_mv <= 1'b0; tf_qv <= 1'b0; end
-	end
 	always_ff @(posedge clk)
 	begin
 		if (take)
@@ -914,7 +902,8 @@ module holly_pvr
 	wire  [1:0]  fdepth = fb_r_ctrl[3:2];
 	wire  [9:0]  fxw = fb_r_size[9:0] + 10'd1;                     // longwords a line
 	wire  [9:0]  fstride = fb_r_size[9:0] + fb_r_size[29:20];      // longwords from a line's start to the next's
-	wire         fwtake = (fs == F_WR) && !m_busy[6];
+	wire         fwtake = (fs == F_WR) && !m_busy[6] && !tf_active;
+	assign fc_wr = fs == F_WR;
 	wire  [8:0]  fwb_n = fwb + 9'(fwtake);
 	assign fc_reading = (fs == F_RD || fs == F_RDW);
 	assign bg_out = (tst == T_BG0W || tst == T_BG1W);
@@ -922,11 +911,12 @@ module holly_pvr
 	assign fc_rd = (fs == F_RD) && !bg_out;
 	assign fc_raddr = VRAM_BASE + {6'd0, fsrc[21:2]};
 	assign fc_rburst = {1'b0, fn};
-	assign m_rd[6] = 1'b0;
-	assign m_we[6] = (fs == F_WR);
-	assign m_addr[6] = FB_BASE + {8'd0, frow, 9'd0} + {17'd0, fwb[8:6], 6'd0};
-	assign m_burst[6] = 8'd64;
-	assign m_wdata[6] = {8'd0, flq[47:24], 8'd0, flq[23:0]};
+	// (the master is the tile accelerator FIFO's too: tf_active)
+	assign m_rd[6] = tf_mrd;
+	assign m_we[6] = tf_active ? tf_mwe : (fs == F_WR);
+	assign m_addr[6] = tf_active ? tf_maddr : FB_BASE + {8'd0, frow, 9'd0} + {17'd0, fwb[8:6], 6'd0};
+	assign m_burst[6] = tf_active ? 8'd8 : 8'd64;
+	assign m_wdata[6] = tf_active ? tf_mwdata : {8'd0, flq[47:24], 8'd0, flq[23:0]};
 	assign m_be[6] = 8'hFF;
 	function automatic logic [23:0] px16(input logic [15:0] p, input logic rgb565);
 		logic [7:0] r, g, b;

@@ -1,6 +1,8 @@
 // tb_pvr_top: holly_pvr behind the DDR3 arbiter (its six masters, the window at byte 0x20000000), for tb_pvr.cpp.
 `default_nettype none
-module tb_pvr_top (
+module tb_pvr_top #(
+	parameter logic [6:0] URGW = 7'd0      // the arbiter's urgent writers (aw_sys.sv: the list builder's, master 3 here)
+) (
 	input  logic        clk,
 	input  logic        rst,
 	input  logic        p240, swap, filt, elastic,
@@ -40,7 +42,7 @@ module tb_pvr_top (
 		.tw_valid, .tw_ready, .tw_data, .tw_last, .c2_valid, .c2_ready, .c2_data, .nrm_ev, .snap_req(), .snap_busy(1'b0), .snap_merge(1'b0), .snap_hold(),
 		.ce_pix(), .hblank(), .vblank, .hsync(), .vsync(), .field, .rgb(),
 		.m_rd, .m_we, .m_addr, .m_burst, .m_wdata, .m_be, .m_busy, .m_rvalid, .m_rdata, .dbg);
-	aw2d_ddrarb #(.N(7), .AW(26), .BASE(29'h400_0000)) u_arb (.clk, .rst, .flush(7'd0), .quiet(),
+	aw2d_ddrarb #(.N(7), .AW(26), .BASE(29'h400_0000), .URGW(URGW)) u_arb (.clk, .rst, .flush(7'd0), .quiet(),
 		.m_rd, .m_we, .m_addr, .m_burst, .m_wdata, .m_be, .m_busy, .m_rvalid, .m_rdata,
 		.ddr_busy, .ddr_burst, .ddr_addr, .ddr_dout, .ddr_dout_ready, .ddr_rd, .ddr_din, .ddr_be, .ddr_we, .dbg());
 endmodule

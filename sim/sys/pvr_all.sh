@@ -3,7 +3,7 @@
 # core bench's picture (~/build_aw/aw2d_new/Vaw2d_core -dump -ta); every other frame through the CPU's path, the rest
 # through CH2, the DDR3 port busy 15% with a 30-clock read delay. One line per frame in $OUT (default /tmp/pvr_all.txt).
 C=~/build_aw/aw2d_new/Vaw2d_core
-P=~/build_aw/pvr/obj/Vtb_pvr_top
+P=${P:-~/build_aw/pvr/obj/Vtb_pvr_top}
 OUT=${OUT:-/tmp/pvr_all.txt}
 mkdir -p /tmp/pvr_all
 : > $OUT
