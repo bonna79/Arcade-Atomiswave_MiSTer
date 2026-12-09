@@ -265,7 +265,12 @@ module aw_cart #(
 			default:  begin dec_c = rd_w;          dec_a = wa[15:0]; end
 		endcase
 	wire  [15:0] dec_o = decrypt(dec_c, {16'd0, dec_a}, key);
-	wire  [15:0] dec_d = decrypt(dd_c, {16'd0, dma_offset[16:1] + 16'(d_i[3:0])}, key);   // S_DMADEC's
+	// S_DMADEC's, a clock behind the word's choice (2026-12-09: dma_offset through the place's add, the five beats' and
+	// the four words' muxes and the decryption into d_w was build 20261209b seed 2's worst system path, -0.383 ns)
+	logic [15:0] dq_c, dq_a;             // the chosen word and its word address
+	logic [3:0]  dq_i;                   // its place in the chunk
+	logic        dq_v, dq_z;             // a word to write; it is past the chunk's data (a zero)
+	wire  [15:0] dec_d = decrypt(dq_c, {16'd0, dq_a}, key);
 
 	// recalc_dma_offset for EPR and MPR_RECORD (the file case comes from S_FILE)
 	function automatic logic [63:0] bank_adj(input logic [31:0] off, input logic [31:0] lim);
@@ -462,13 +467,19 @@ module aw_cart #(
 					d_in[d_n] <= m_rdata;
 					d_n <= d_n + 3'd1;
 				end
-				if (d_n == 3'd5)
+				// decrypt the chunk's words, one a clock: word i of the chunk is word (dma_offset/2 + i) of the image,
+				// chosen (dd_c) in one clock and decrypted into d_w in the next (dec_d)
+				dq_v <= 1'b0;
+				if (d_n == 3'd5 && !d_i[4])
 				begin
-					// decrypt the chunk's words, one a clock: word i of the chunk is word (dma_offset/2 + i) of the image
-					// (dd_c, through dec_d)
-					d_w[d_i[3:0]] <= (6'({d_i[3:0], 1'b0}) < d_chunk) ? dec_d : 16'd0;
+					dq_c <= dd_c; dq_a <= dma_offset[16:1] + 16'(d_i[3:0]); dq_i <= d_i[3:0];
+					dq_z <= !(6'({d_i[3:0], 1'b0}) < d_chunk); dq_v <= 1'b1;
 					d_i <= d_i + 5'd1;
-					if (d_i == 5'd15)
+				end
+				if (dq_v)
+				begin
+					d_w[dq_i] <= dq_z ? 16'd0 : dec_d;
+					if (dq_i == 4'd15)
 					begin
 						d_wb <= 2'd0;
 						st <= S_DMAWR;
