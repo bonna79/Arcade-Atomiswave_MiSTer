@@ -573,7 +573,7 @@ module aw_sys
 `endif
 
 	// ---------------------------------------------------------------- DDR3
-	aw2d_ddrarb #(.N(N), .AW(26), .BASE(29'h400_0000)) u_arb (
+	aw2d_ddrarb #(.N(N), .AW(26), .BASE(29'h400_0000), .URGW(N'(2))) u_arb (   // URGW: the CPU bus's writes (master 1)
 		.clk, .rst(rst_mem), .flush(arb_flush), .quiet(arb_quiet),
 		.m_rd(a_rd), .m_we(a_we), .m_addr, .m_burst, .m_wdata, .m_be, .m_busy(a_busy), .m_rvalid(a_rvalid), .m_rdata,
 		.ddr_busy, .ddr_burst, .ddr_addr, .ddr_dout, .ddr_dout_ready, .ddr_rd, .ddr_din, .ddr_be, .ddr_we,
