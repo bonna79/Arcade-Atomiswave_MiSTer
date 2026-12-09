@@ -23,6 +23,11 @@
       SCI, SCIF  four games print debug text through SCIF: status always reads "transmit empty" (SCFSR2 TDFE and
             TEND, SCSSR1 TDRE and TEND), every SCFTDR2 write goes out on o_SCIF_TX_*; the FIFO counts read 0.
     Anything else reads 0 and ignores writes. One access at a time: a request is answered the next clock.
+
+    Room (2026-12-09): the registers that are storage only (BSC but for port A, DMAC channels 0, 1 and 3 and DAR2,
+    ICR, IPRB, IPRC, TOCR, the SCIF's and SCI's but for their status) are words of one small RAM (st, 64 x 32, read
+    in the clock of the access) instead of some 900 flip-flops and their read multiplexer. A word not written since
+    reset reads its reset value (sv: the RAM itself is not reset).
 */
 
 module sh4_periph (
@@ -60,30 +65,111 @@ wire            cen = i_CEN;
 //////  Registers
 ////
 
-//BSC (0xFF80_0000)
-logic   [31:0]  bcr1, wcr1, wcr2, wcr3, mcr, pctra, pctrb;
-logic   [15:0]  bcr2, pcr, rtcsr, rtcnt, rtcor, pdtra, pdtrb, gpioic;
-//DMAC (0xFFA0_0000): four channels of SAR, DAR, DMATCR, CHCR, then DMAOR
-logic   [31:0]  dsar [0:3];
-logic   [31:0]  ddar [0:3];
-logic   [31:0]  dtcr [0:3];
-logic   [31:0]  dchcr[0:3];
+//the registers the logic uses, in flip-flops:
+//BSC (0xFF80_0000): port A
+logic   [31:0]  pctra;
+logic   [15:0]  pdtra;
+//DMAC (0xFFA0_0000): channel 2's SAR, DMATCR and CHCR, and DMAOR
+logic   [31:0]  dsar2, dtcr2, dchcr2;
 logic   [31:0]  dmaor;
 //INTC (0xFFD0_0000)
-logic   [15:0]  icr, ipra, iprb, iprc;
+logic   [15:0]  ipra;
 //TMU (0xFFD8_0000)
-logic   [7:0]   tocr, tstr;
+logic   [7:0]   tstr;
 logic   [31:0]  tcor [0:2];
 logic   [31:0]  tcnt [0:2];
 logic   [15:0]  tcr  [0:2];
-//SCIF (0xFFE8_0000) and SCI (0xFFE0_0000)
-logic   [15:0]  scsmr2, scscr2, scfsr2, scfcr2, scsptr2, sclsr2;
-logic   [7:0]   scbrr2;
-logic   [7:0]   scsmr1, scbrr1, scscr1, scssr1, scscmr1, scsptr1;
+//SCIF (0xFFE8_0000) and SCI (0xFFE0_0000): the status registers
+logic   [15:0]  scfsr2;
+logic   [7:0]   scssr1;
 
-assign  o_DMAC_SAR2    = dsar[2];
-assign  o_DMAC_DMATCR2 = dtcr[2];
-assign  o_DMAC_CHCR2   = dchcr[2];
+//the storage-only registers: a word of st each. sidx: {it is one, its word}; smask: the bits a write changes
+//(Flycast's masks); srst: its reset value
+(* ramstyle = "MLAB, no_rw_check" *) logic [31:0] st [0:63];
+logic   [63:0]  sv;             //the word was written since reset
+function automatic logic [6:0] sidx(input logic [31:0] x);
+    sidx = 7'd0;
+    case(x[31:16])
+        16'hFF80: if(x[15:7] == 9'd0)                       //BSC: words 0-18
+            case(x[6:2])
+                5'd0, 5'd1, 5'd2, 5'd3, 5'd4, 5'd5, 5'd6, 5'd7, 5'd8, 5'd9, 5'd16, 5'd17, 5'd18: sidx = {2'b10, x[6:2]};
+                default: ;
+            endcase
+        16'hFFA0: if(x[15:6] == 10'd0 && !(x[5:4] == 2'd2 && x[3:2] != 2'd1))   //DMAC: words 32-47
+            sidx = {3'b110, x[5:2]};
+        16'hFFD0: case(x[15:0])
+            16'h0000: sidx = {1'b1, 6'd20};                 //ICR
+            16'h0008: sidx = {1'b1, 6'd21};                 //IPRB
+            16'h000C: sidx = {1'b1, 6'd22};                 //IPRC
+            default: ;
+        endcase
+        16'hFFD8: if(x[15:0] == 16'h0000) sidx = {1'b1, 6'd23};     //TOCR
+        16'hFFE8: case(x[15:0])
+            16'h0000: sidx = {1'b1, 6'd24};                 //SCSMR2
+            16'h0004: sidx = {1'b1, 6'd25};                 //SCBRR2
+            16'h0008: sidx = {1'b1, 6'd26};                 //SCSCR2
+            16'h0018: sidx = {1'b1, 6'd27};                 //SCFCR2
+            16'h0020: sidx = {1'b1, 6'd28};                 //SCSPTR2
+            16'h0024: sidx = {1'b1, 6'd29};                 //SCLSR2
+            default: ;
+        endcase
+        16'hFFE0: case(x[15:0])
+            16'h0000: sidx = {1'b1, 6'd48};                 //SCSMR1
+            16'h0004: sidx = {1'b1, 6'd49};                 //SCBRR1
+            16'h0008: sidx = {1'b1, 6'd50};                 //SCSCR1
+            16'h0018: sidx = {1'b1, 6'd51};                 //SCSCMR1
+            16'h001C: sidx = {1'b1, 6'd52};                 //SCSPTR1
+            default: ;
+        endcase
+        default: ;
+    endcase
+endfunction
+function automatic logic [31:0] smask(input logic [5:0] i);
+    case(i)
+        6'd0:  smask = 32'h033E_FFFD;   //BCR1
+        6'd1:  smask = 32'h0000_3FFD;   //BCR2
+        6'd2:  smask = 32'h7777_7777;   //WCR1
+        6'd3:  smask = 32'hFFFE_EFFF;   //WCR2
+        6'd4:  smask = 32'h0777_7777;   //WCR3
+        6'd5:  smask = 32'hF8BB_FFFF;   //MCR
+        6'd6:  smask = 32'h0000_FFFF;   //PCR
+        6'd7, 6'd8, 6'd9: smask = 32'h0000_00FF;    //RTCSR, RTCNT, RTCOR
+        6'd16: smask = 32'h0000_00FF;   //PCTRB
+        6'd17: smask = 32'h0000_000F;   //PDTRB
+        6'd18: smask = 32'h0000_FFFF;   //GPIOIC
+        6'd20: smask = 32'h0000_4380;   //ICR
+        6'd21, 6'd22: smask = 32'h0000_FFFF;        //IPRB, IPRC
+        6'd23: smask = 32'h0000_0001;   //TOCR
+        6'd24: smask = 32'h0000_007B;   //SCSMR2
+        6'd25: smask = 32'h0000_00FF;   //SCBRR2
+        6'd26: smask = 32'h0000_00FA;   //SCSCR2
+        6'd27: smask = 32'h0000_07FF;   //SCFCR2
+        6'd28: smask = 32'h0000_00F3;   //SCSPTR2
+        6'd29: smask = 32'h0000_0001;   //SCLSR2
+        6'd48, 6'd49, 6'd50: smask = 32'h0000_00FF; //SCSMR1, SCBRR1, SCSCR1
+        6'd51: smask = 32'h0000_000F;   //SCSCMR1
+        6'd52: smask = 32'h0000_008F;   //SCSPTR1
+        default: begin                  //DMAC: SAR, DAR, DMATCR, CHCR of channel i[3:2]
+            smask = 32'hFFFF_FFFF;
+            if(i[1:0] == 2'd2) smask = 32'h00FF_FFFF;
+            if(i[1:0] == 2'd3) smask = i[3] ? 32'hFF0A_FFF7 : 32'hFF0F_FFF7;
+        end
+    endcase
+endfunction
+function automatic logic [31:0] srst(input logic [5:0] i);
+    case(i)
+        6'd1:    srst = 32'h0000_3FFC;  //BCR2
+        6'd2:    srst = 32'h7777_7777;  //WCR1
+        6'd3:    srst = 32'hFFFE_EFFF;  //WCR2
+        6'd4:    srst = 32'h0777_7777;  //WCR3
+        6'd25, 6'd49: srst = 32'h0000_00FF;         //SCBRR2, SCBRR1
+        default: srst = 32'd0;
+    endcase
+endfunction
+
+assign  o_DMAC_SAR2    = dsar2;
+assign  o_DMAC_DMATCR2 = dtcr2;
+assign  o_DMAC_CHCR2   = dchcr2;
 assign  o_DMAC_DMAOR   = dmaor;
 assign  o_PDTRA        = pdtra;
 assign  o_PCTRA        = pctra;
@@ -109,61 +195,31 @@ function automatic logic [31:0] upd(input logic [31:0] old, input logic [31:0] m
 endfunction
 
 //register reads (as the chip shows them)
+wire    [6:0]   si = sidx(a);
+wire    [31:0]  sq = sv[si[5:0]] ? st[si[5:0]] : srst(si[5:0]);
 logic   [31:0]  rd;
 always_comb begin
     rd = 32'd0;
-    case(a)
-        32'hFF80_0000: rd = bcr1;
-        32'hFF80_0004: rd = {16'd0, bcr2};
-        32'hFF80_0008: rd = wcr1;
-        32'hFF80_000C: rd = wcr2;
-        32'hFF80_0010: rd = wcr3;
-        32'hFF80_0014: rd = mcr;
-        32'hFF80_0018: rd = {16'd0, pcr};
-        32'hFF80_001C: rd = {16'd0, rtcsr};
-        32'hFF80_0020: rd = {16'd0, rtcnt};
-        32'hFF80_0024: rd = {16'd0, rtcor};
+    if(si[6]) rd = sq;
+    else case(a)
         32'hFF80_0028: rd = 32'd17;                     //RFCR, as Flycast holds it
         32'hFF80_002C: rd = pctra;
         32'hFF80_0030: rd = {16'd0, i_PDTRA_IN};
-        32'hFF80_0040: rd = pctrb;
-        32'hFF80_0044: rd = {16'd0, pdtrb};
-        32'hFF80_0048: rd = {16'd0, gpioic};
+        32'hFFA0_0020: rd = dsar2;
+        32'hFFA0_0028: rd = dtcr2;
+        32'hFFA0_002C: rd = dchcr2;
         32'hFFA0_0040: rd = dmaor;
-        32'hFFD0_0000: rd = {16'd0, icr};
         32'hFFD0_0004: rd = {16'd0, ipra};
-        32'hFFD0_0008: rd = {16'd0, iprb};
-        32'hFFD0_000C: rd = {16'd0, iprc};
-        32'hFFD8_0000: rd = {24'd0, tocr};
         32'hFFD8_0004: rd = {24'd0, tstr};
-        32'hFFE8_0000: rd = {16'd0, scsmr2};
-        32'hFFE8_0004: rd = {24'd0, scbrr2};
-        32'hFFE8_0008: rd = {16'd0, scscr2};
         32'hFFE8_0010: rd = {16'd0, scfsr2 | 16'h0060};  //TEND, TDFE: always room to send
-        32'hFFE8_0018: rd = {16'd0, scfcr2};
-        32'hFFE8_0020: rd = {16'd0, scsptr2};
-        32'hFFE8_0024: rd = {16'd0, sclsr2};
-        32'hFFE0_0000: rd = {24'd0, scsmr1};
-        32'hFFE0_0004: rd = {24'd0, scbrr1};
-        32'hFFE0_0008: rd = {24'd0, scscr1};
         32'hFFE0_0010: rd = {24'd0, scssr1 | 8'h84};    //TDRE, TEND
-        32'hFFE0_0018: rd = {24'd0, scscmr1};
-        32'hFFE0_001C: rd = {24'd0, scsptr1};
-        default: begin
-            if(a[31:8] == 24'hFFA000 && a[7:0] < 8'h40)        //DMAC channels: 0x10 apart
-                case(a[3:2])
-                    2'd0: rd = dsar [a[5:4]];
-                    2'd1: rd = ddar [a[5:4]];
-                    2'd2: rd = dtcr [a[5:4]];
-                    2'd3: rd = dchcr[a[5:4]];
-                endcase
-            else if(a >= 32'hFFD8_0008 && a < 32'hFFD8_002C)    //TMU channels: 12 bytes apart
+        default:
+            if(a >= 32'hFFD8_0008 && a < 32'hFFD8_002C)         //TMU channels: 12 bytes apart
                 for(int n = 0; n < 3; n++) begin
                     if(a == 32'hFFD8_0008 + 12 * n) rd = tcor[n];
                     if(a == 32'hFFD8_000C + 12 * n) rd = tcnt[n];
                     if(a == 32'hFFD8_0010 + 12 * n) rd = {16'd0, tcr[n]};
                 end
-        end
     endcase
 end
 
@@ -190,17 +246,12 @@ endfunction
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin
         busy <= 1'b0; rsp_q <= 32'd0;
-        bcr1 <= 32'd0; bcr2 <= 16'h3FFC; wcr1 <= 32'h7777_7777; wcr2 <= 32'hFFFE_EFFF; wcr3 <= 32'h0777_7777;
-        mcr <= 32'd0; pcr <= 16'd0; rtcsr <= 16'd0; rtcnt <= 16'd0; rtcor <= 16'd0;
-        pctra <= 32'd0; pdtra <= 16'd0; pctrb <= 32'd0; pdtrb <= 16'd0; gpioic <= 16'd0;
-        for(int c = 0; c < 4; c++) begin dsar[c] <= 32'd0; ddar[c] <= 32'd0; dtcr[c] <= 32'd0; dchcr[c] <= 32'd0; end
-        dmaor <= 32'd0;
-        icr <= 16'd0; ipra <= 16'd0; iprb <= 16'd0; iprc <= 16'd0;
-        tocr <= 8'd0; tstr <= 8'd0;
+        sv <= 64'd0;
+        pctra <= 32'd0; pdtra <= 16'd0;
+        dsar2 <= 32'd0; dtcr2 <= 32'd0; dchcr2 <= 32'd0; dmaor <= 32'd0;
+        ipra <= 16'd0; tstr <= 8'd0;
         for(int n = 0; n < 3; n++) begin tcor[n] <= 32'hFFFF_FFFF; tcnt[n] <= 32'hFFFF_FFFF; tcr[n] <= 16'd0; end
-        scsmr2 <= 16'd0; scbrr2 <= 8'hFF; scscr2 <= 16'd0; scfsr2 <= 16'h0060; scfcr2 <= 16'd0; scsptr2 <= 16'd0;
-        sclsr2 <= 16'd0;
-        scsmr1 <= 8'd0; scbrr1 <= 8'hFF; scscr1 <= 8'd0; scssr1 <= 8'h84; scscmr1 <= 8'd0; scsptr1 <= 8'd0;
+        scfsr2 <= 16'h0060; scssr1 <= 8'h84;
         presc <= 10'd0;
         o_SCIF_TX_VALID <= 1'b0; o_SCIF_TX_DATA <= 8'd0;
     end
@@ -226,76 +277,46 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
 
         //the system's channel-2 engine finished
         if(i_CH2_DONE) begin
-            dsar[2]     <= dsar[2] + i_CH2_LEN;
-            dtcr[2]     <= 32'd0;
-            dchcr[2][1] <= 1'b1;                                //TE
+            dsar2     <= dsar2 + i_CH2_LEN;
+            dtcr2     <= 32'd0;
+            dchcr2[1] <= 1'b1;                                  //TE
         end
 
         //software writes (after the above: a write wins its clock)
         if(wr) begin
+            if(si[6]) sv[si[5:0]] <= 1'b1;                      //(its word is written below)
             case(a)
-                32'hFF80_0000: bcr1  <= upd(bcr1, 32'h033E_FFFD);
-                32'hFF80_0004: bcr2  <= upd({16'd0, bcr2}, 32'h0000_3FFD);
-                32'hFF80_0008: wcr1  <= upd(wcr1, 32'h7777_7777);
-                32'hFF80_000C: wcr2  <= upd(wcr2, 32'hFFFE_EFFF);
-                32'hFF80_0010: wcr3  <= upd(wcr3, 32'h0777_7777);
-                32'hFF80_0014: mcr   <= upd(mcr, 32'hF8BB_FFFF);
-                32'hFF80_0018: pcr   <= upd({16'd0, pcr}, 32'h0000_FFFF);
-                32'hFF80_001C: rtcsr <= upd({16'd0, rtcsr}, 32'h0000_00FF);
-                32'hFF80_0020: rtcnt <= upd({16'd0, rtcnt}, 32'h0000_00FF);
-                32'hFF80_0024: rtcor <= upd({16'd0, rtcor}, 32'h0000_00FF);
                 32'hFF80_002C: pctra <= upd(pctra, 32'hFFFF_FFFF);
                 32'hFF80_0030: pdtra <= upd({16'd0, pdtra}, 32'h0000_FFFF);
-                32'hFF80_0040: pctrb <= upd(pctrb, 32'h0000_00FF);
-                32'hFF80_0044: pdtrb <= upd({16'd0, pdtrb}, 32'h0000_000F);
-                32'hFF80_0048: gpioic <= upd({16'd0, gpioic}, 32'h0000_FFFF);
+                32'hFFA0_0020: dsar2  <= upd(dsar2, 32'hFFFF_FFFF);
+                32'hFFA0_0028: dtcr2  <= upd(dtcr2, 32'h00FF_FFFF);
+                32'hFFA0_002C: dchcr2 <= upd(dchcr2, 32'hFF0A_FFF7);
                 32'hFFA0_0040: dmaor <= upd(dmaor, 32'h0000_8307);
-                32'hFFD0_0000: icr   <= upd({16'd0, icr}, 32'h0000_4380);
                 32'hFFD0_0004: ipra  <= upd({16'd0, ipra}, 32'h0000_FFFF);
-                32'hFFD0_0008: iprb  <= upd({16'd0, iprb}, 32'h0000_FFFF);
-                32'hFFD0_000C: iprc  <= upd({16'd0, iprc}, 32'h0000_FFFF);
-                32'hFFD8_0000: tocr  <= upd({24'd0, tocr}, 32'h0000_0001);
                 32'hFFD8_0004: tstr  <= upd({24'd0, tstr}, 32'h0000_0007);
-                32'hFFE8_0000: scsmr2 <= upd({16'd0, scsmr2}, 32'h0000_007B);
-                32'hFFE8_0004: scbrr2 <= upd({24'd0, scbrr2}, 32'h0000_00FF);
-                32'hFFE8_0008: scscr2 <= upd({16'd0, scscr2}, 32'h0000_00FA);
                 32'hFFE8_000C: if(BUS.req_wstrb[0]) begin
                     o_SCIF_TX_VALID <= 1'b1;
                     o_SCIF_TX_DATA  <= BUS.req_wdata[7:0];
                 end
                 //SCFSR2: a status bit is cleared by writing 0 to it; TDFE and TEND read 1 anyway
                 32'hFFE8_0010: if(BUS.req_wstrb[0]) scfsr2 <= scfsr2 & {8'hFF, BUS.req_wdata[7:0]};
-                32'hFFE8_0018: scfcr2 <= upd({16'd0, scfcr2}, 32'h0000_07FF);
-                32'hFFE8_0020: scsptr2 <= upd({16'd0, scsptr2}, 32'h0000_00F3);
-                32'hFFE8_0024: sclsr2 <= upd({16'd0, sclsr2}, 32'h0000_0001);
-                32'hFFE0_0000: scsmr1 <= upd({24'd0, scsmr1}, 32'h0000_00FF);
-                32'hFFE0_0004: scbrr1 <= upd({24'd0, scbrr1}, 32'h0000_00FF);
-                32'hFFE0_0008: scscr1 <= upd({24'd0, scscr1}, 32'h0000_00FF);
                 32'hFFE0_0010: if(BUS.req_wstrb[0]) scssr1 <= scssr1 & BUS.req_wdata[7:0];
-                32'hFFE0_0018: scscmr1 <= upd({24'd0, scscmr1}, 32'h0000_000F);
-                32'hFFE0_001C: scsptr1 <= upd({24'd0, scsptr1}, 32'h0000_008F);
-                default: begin
-                    if(a[31:8] == 24'hFFA000 && a[7:0] < 8'h40)
-                        case(a[3:2])
-                            2'd0: dsar [a[5:4]] <= upd(dsar [a[5:4]], 32'hFFFF_FFFF);
-                            2'd1: ddar [a[5:4]] <= upd(ddar [a[5:4]], 32'hFFFF_FFFF);
-                            2'd2: dtcr [a[5:4]] <= upd(dtcr [a[5:4]], 32'h00FF_FFFF);
-                            2'd3: dchcr[a[5:4]] <= upd(dchcr[a[5:4]], a[5] ? 32'hFF0A_FFF7 : 32'hFF0F_FFF7);
-                        endcase
-                    else
-                        for(int n = 0; n < 3; n++) begin
-                            if(a == 32'hFFD8_0008 + 12 * n) tcor[n] <= upd(tcor[n], 32'hFFFF_FFFF);
-                            if(a == 32'hFFD8_000C + 12 * n) tcnt[n] <= upd(tcnt[n], 32'hFFFF_FFFF);
-                            //TCR: UNF (bit 8) and ICPF (bit 9) only clear by writing 0
-                            if(a == 32'hFFD8_0010 + 12 * n)
-                                tcr[n] <= (upd({16'd0, tcr[n]}, 32'h0000_00FF) & ~32'h300) |
-                                          ({16'd0, tcr[n]} & 32'h300 & (BUS.req_wstrb[1] ? BUS.req_wdata : 32'hFFFF_FFFF));
-                        end
-                end
+                default:
+                    for(int n = 0; n < 3; n++) begin
+                        if(a == 32'hFFD8_0008 + 12 * n) tcor[n] <= upd(tcor[n], 32'hFFFF_FFFF);
+                        if(a == 32'hFFD8_000C + 12 * n) tcnt[n] <= upd(tcnt[n], 32'hFFFF_FFFF);
+                        //TCR: UNF (bit 8) and ICPF (bit 9) only clear by writing 0
+                        if(a == 32'hFFD8_0010 + 12 * n)
+                            tcr[n] <= (upd({16'd0, tcr[n]}, 32'h0000_00FF) & ~32'h300) |
+                                      ({16'd0, tcr[n]} & 32'h300 & (BUS.req_wstrb[1] ? BUS.req_wdata : 32'hFFFF_FFFF));
+                    end
             endcase
         end
     end
 end
+//a storage-only register's write: the word as it reads now, changed within its mask
+always_ff @(posedge i_CLK)
+    if(cen && wr && si[6]) st[si[5:0]] <= upd(sq, smask(si[5:0]));
 
 ///////////////////////////////////////////////////////////
 //////  Interrupt arbitration
