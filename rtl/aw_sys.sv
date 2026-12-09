@@ -223,6 +223,12 @@ module aw_sys
 	logic        dw_rd;                 // a read taken on the CPU's bus, its first beat not yet back
 	logic [1:0]  dw_rg, dw_rq;          // its area; the waiting request's (0 main RAM, 1 the TA's, 2 the rest)
 	assign dw_rq = (CC.req_addr[28:26] == 3'd3) ? 2'd0 : (CC.req_addr[28:26] == 3'd4) ? 2'd1 : 2'd2;
+	logic [2:0]  dw_w;                  // this clock waits, by area (one-hot)
+	always_comb begin
+		dw_w = '0;
+		if (CC.req_valid && !CC.req_ready) dw_w[dw_rq] = 1'b1;
+		else if (dw_rd && !CC.rsp_valid) dw_w[dw_rg] = 1'b1;
+	end
 	logic        ds_t, ds_c1, ds_c2, ds_c3, da_t, da_s1, da_s2, da_s3, dvb_q;
 	logic [4:0]  dsx;
 	logic [31:0] dn_smp, dn_pass;       // FFFF08, FFFF09: the sound chip's sample ticks and its voice passes done
@@ -236,8 +242,10 @@ module aw_sys
 		if (exc_v) begin dc[7] <= dc[7] + 32'd1; dc[8] <= exc_pc; dc[10] <= exc_aa; end
 		dc[9] <= exc_ev;
 		for (int i = 0; i < 3; i++) if (fill_ev[i]) dc[11 + i] <= dc[11 + i] + 32'd1;
-		if (CC.req_valid && !CC.req_ready) dc[14 + dw_rq] <= dc[14 + dw_rq] + 32'd1;
-		else if (dw_rd && !CC.rsp_valid) dc[14 + dw_rg] <= dc[14 + dw_rg] + 32'd1;
+		// (each counter its own enable: an indexed increment made a mux over them, about 400 ALMs more)
+		if (dw_w[0]) dc[14] <= dc[14] + 32'd1;
+		if (dw_w[1]) dc[15] <= dc[15] + 32'd1;
+		if (dw_w[2]) dc[16] <= dc[16] + 32'd1;
 		if (CC.req_valid && CC.req_ready && !CC.req_write) begin dw_rd <= 1'b1; dw_rg <= dw_rq; end
 		else if (CC.rsp_valid) dw_rd <= 1'b0;
 		if (ds_c2 != ds_c3) begin for (int i = 0; i < 17; i++) dh[i] <= dc[i]; da_t <= !da_t; end
