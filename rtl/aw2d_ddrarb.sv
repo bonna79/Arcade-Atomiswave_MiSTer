@@ -22,6 +22,7 @@ module aw2d_ddrarb #(
 	input  logic        clk,
 	input  logic        rst,
 
+	input  logic [N-1:0]       wovr,             // masters whose write goes while reads are outstanding (below; static)
 	input  logic [N-1:0]       flush,
 	output logic [N-1:0]       quiet,
 	input  logic [N-1:0]       m_rd,
@@ -108,18 +109,22 @@ module aw2d_ddrarb #(
 	// URGW (2026-12-09): the CPU's writes. Its reads wait behind its posted writes (cpu_bridge keeps them in order), so a
 	// write held 32 clocks behind the renderer's reads held the CPU too (a debug build counting the CPU bus's waits: the
 	// slow 3D scenes 110k to 245k clocks a field for main RAM). uw: such a write asking, a clock late (from registers).
+	// wovr (2026-12-10): a write that does not wait for the reads in flight (and stops new reads at once, as URGW's). The port takes commands in order and gives
+	// each read's data as they were when it was taken, so only the wait is gone: it was the DDR3 read latency for every
+	// burst of the display-list writer's while the tile core draws (a picture's lists took twice as long to build
+	// then: tb_pvr -ahead, 585,000 clocks alone, 1,190,000 with a read latency of 30 clocks, 775,000 with 4).
 	logic do_rd, do_wr, do_wb;
 	logic [5:0] wwait;
 	logic       uw;
 	always_ff @(posedge clk)
 	begin
 		wwait <= (rst || do_wr || !any_we) ? 6'd0 : (wwait[5] ? wwait : wwait + 6'd1);
-		uw <= !rst && |(m_we & URGW);
+		uw <= !rst && |(m_we & (URGW | wovr));
 	end
 	always_comb
 	begin
 		do_rd = free && (ast == A_IDLE) && any_rd && !of_full && !wwait[5] && (!uw || m_rd[0]);   // (the scan-out not held)
-		do_wr = free && (ast == A_IDLE) && !do_rd && m_we[wsel_r] && !of_ne;
+		do_wr = free && (ast == A_IDLE) && !do_rd && m_we[wsel_r] && (!of_ne || wovr[wsel_r]);
 		do_wb = free && (ast == A_WR) && (m_we[own] || flush[own]);
 		sel = do_rd ? rsel : (ast == A_WR) ? own : wsel_r;
 		wown = (ast == A_WR) ? own : wsel_r;

@@ -6,11 +6,11 @@
 //
 // Three parts, in order:
 //   the front  2^FB words in block memory, written a word a clock (w, while room);
-//   the ring   in DDR3 (2^RB bursts of 8 beats, 16 words each, at BASE), through a master of the arbiter;
+//   the ring   in DDR3 (2^RB bursts of 2^LB beats, two words a beat, at BASE), through a master of the arbiter;
 //   the back   2^BB words in block memory, read by the list builder (ta_valid / ta_ready / ta_data, the word in a
 //              register as the list builder's decode of it is deep).
 // While the ring is empty the words go from the front to the back, one a clock. When the back is full and the front
-// half full, the front's words go to the ring, 16 at a time, and from then on every word does, until the ring is empty
+// half full, the front's words go to the ring, a burst at a time, and from then on every word does, until the ring is empty
 // again (the order is the ring's): the front's last few words then wait for that and go straight on. A burst is read
 // back when the back has room for all of it. One thing at a time at the arbiter (a write burst, or a read and its
 // beats). The master is shared: a burst starts only under `grant`, and `active` tells the other user to wait.
@@ -22,6 +22,7 @@ module ta_fifo #(
 	parameter int FB = 10,
 	parameter int BB = 9,
 	parameter int RB = 15,
+	parameter int LB = 3,                   // a burst is 2^LB beats (each one waits for the reads in flight: few, long ones)
 	parameter int AW = 26,
 	parameter logic [AW-1:0] BASE = '0
 ) (
@@ -46,6 +47,7 @@ module ta_fifo #(
 	input  logic [63:0]   m_rdata
 );
 	localparam int SPILL = 1 << (FB - 1);   // words in the front from which they go to the ring
+	localparam int BW = 2 << LB;            // words a burst
 
 	// ---------------------------------------------------------------- the front
 	(* ramstyle = "M10K, no_rw_check" *) logic [31:0] f0 [0:(1 << (FB - 1)) - 1];
@@ -112,17 +114,17 @@ module ta_fifo #(
 	st_t           st;
 	logic [RB-1:0] rwp, rrp;                // bursts
 	logic [RB:0]   rn;
-	logic [2:0]    bc;                      // a burst's beats done
+	logic [LB-1:0] bc;                      // a burst's beats done
 	logic          byp_v;                   // a word read from the front for the back lands this clock
 	wire  [BB+1:0] b_used = {1'b0, bn} + {1'b0, bres};
 	wire           b_room1 = b_used < (BB+2)'((1 << BB) - 1);
-	wire           b_room16 = b_used <= (BB+2)'((1 << BB) - 16);
+	wire           b_room16 = b_used <= (BB+2)'((1 << BB) - BW);
 	wire           ring_mt = rn == '0;
 	wire           ring_full = rn[RB];
 	wire           can_rd = !ring_mt && b_room16;
-	wire           can_wr = (fn >= (FB+1)'(16)) && !ring_full && (!ring_mt || fn >= (FB+1)'(SPILL));
+	wire           can_wr = (fn >= (FB+1)'(BW)) && !ring_full && (!ring_mt || fn >= (FB+1)'(SPILL));
 	// the back about to run dry: its burst first
-	wire           pref_rd = b_used < (BB+2)'(32);
+	wire           pref_rd = b_used < (BB+2)'(2 * BW);
 	wire           go_byp = st == S_IDLE && ring_mt && fn != '0 && b_room1;
 	wire           go_rd = st == S_IDLE && grant && can_rd && (pref_rd || !can_wr);
 	wire           go_wr = st == S_IDLE && grant && !go_byp && !go_rd && can_wr;
@@ -134,8 +136,8 @@ module ta_fifo #(
 	assign active = st != S_IDLE;
 	assign m_rd = st == S_RQ;
 	assign m_we = st == S_WH;
-	assign m_addr = BASE + AW'({(st == S_RQ) ? rrp : rwp, 3'd0});
-	assign m_burst = 8'd8;
+	assign m_addr = BASE + AW'({(st == S_RQ) ? rrp : rwp, LB'(0)});
+	assign m_burst = 8'(1 << LB);
 	assign m_wdata = {fb, fa};
 	assign empty = fn == '0 && ring_mt && st == S_IDLE && !byp_v && bn == '0 && bres == '0 && !tf_mv && !tf_qv;
 
@@ -149,28 +151,28 @@ module ta_fifo #(
 		if (b_w2) bwp <= bwp + BB'(2);
 		if (tf_rd) brp <= brp + 1'd1;
 		bn <= bn + (BB+1)'(b_w1) + (b_w2 ? (BB+1)'(2) : '0) - (BB+1)'(tf_rd);
-		bres <= bres + (BB+1)'(go_byp) - (BB+1)'(b_w1) + ((st == S_RQ && !m_busy) ? (BB+1)'(16) : '0) - (b_w2 ? (BB+1)'(2) : '0);
+		bres <= bres + (BB+1)'(go_byp) - (BB+1)'(b_w1) + ((st == S_RQ && !m_busy) ? (BB+1)'(BW) : '0) - (b_w2 ? (BB+1)'(2) : '0);
 		case (st)
 			S_IDLE:
 				if (go_rd) st <= S_RQ;
-				else if (go_wr) begin bc <= 3'd0; st <= S_WF; end
+				else if (go_wr) begin bc <= '0; st <= S_WF; end
 			// a burst for the ring: a pair of the front's words a beat (the first read in S_WF, the next as one is taken)
 			S_WF: st <= S_WH;
 			S_WH:
 				if (!m_busy)
 				begin
 					frp <= frp + FB'(2);
-					bc <= bc + 3'd1;
-					if (bc == 3'd7) begin rwp <= rwp + 1'd1; rn <= rn + 1'd1; st <= S_IDLE; end
+					bc <= bc + 1'd1;
+					if (&bc) begin rwp <= rwp + 1'd1; rn <= rn + 1'd1; st <= S_IDLE; end
 				end
 			// a burst back from the ring
 			S_RQ:
-				if (!m_busy) begin rrp <= rrp + 1'd1; rn <= rn - 1'd1; bc <= 3'd0; st <= S_RW; end
+				if (!m_busy) begin rrp <= rrp + 1'd1; rn <= rn - 1'd1; bc <= '0; st <= S_RW; end
 			S_RW:
 				if (m_rvalid)
 				begin
-					bc <= bc + 3'd1;
-					if (bc == 3'd7) st <= S_IDLE;
+					bc <= bc + 1'd1;
+					if (&bc) st <= S_IDLE;
 				end
 			default: st <= S_IDLE;
 		endcase

@@ -17,13 +17,16 @@ static u32 rnd() { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return (u32)(r
 #ifndef RINGB
 #define RINGB 15
 #endif
+#ifndef LB
+#define LB 3
+#endif
 int main(int argc, char **argv)
 {
 	Verilated::commandArgs(argc, argv);
 	u64 N = 4000000;
 	if (argc > 1) N = strtoull(argv[1], 0, 0);
 	if (argc > 2) rs ^= strtoull(argv[2], 0, 0) * 0x9E3779B97F4A7C15ull;
-	const u32 BASE = 0x3440000, RW = 8u << RINGB;
+	const u32 BASE = 0x3440000, RW = (1u << LB) << RINGB;
 	std::vector<u64> mem(RW, 0xDEADDEADDEADDEADull);
 	Vta_fifo *t = new Vta_fifo;
 	u64 errors = 0, sent = 0, got = 0, wbursts = 0, rbursts = 0, maxin = 0, emptyc = 0, fullc = 0;
@@ -78,7 +81,7 @@ int main(int argc, char **argv)
 		if (t->m_rd && t->m_we) { if (errors++ < 12) printf("  read and write at %llu\n", (unsigned long long)c); }
 		if (t->m_we && !busy)
 		{
-			if (wleft == 0) { waddr = t->m_addr; wleft = t->m_burst; wbursts++; if (t->m_burst != 8) errors++; }
+			if (wleft == 0) { waddr = t->m_addr; wleft = t->m_burst; wbursts++; if (t->m_burst != (1 << LB)) errors++; }
 			if (waddr < BASE || waddr >= BASE + RW) { if (errors++ < 12) printf("  write outside the ring %X at %llu\n", waddr, (unsigned long long)c); }
 			else mem[waddr - BASE] = t->m_wdata;
 			waddr++; wleft--;
@@ -86,8 +89,8 @@ int main(int argc, char **argv)
 		if (t->m_rd && !busy)
 		{
 			if (wleft) { if (errors++ < 12) printf("  read inside a write burst at %llu\n", (unsigned long long)c); }
-			if (t->m_addr < BASE || t->m_addr + 8 > BASE + RW) { if (errors++ < 12) printf("  read outside the ring %X\n", (u32)t->m_addr); }
-			else rq.push_back({(u32)t->m_addr, 8, 2 + (int)(rnd() % 30)});
+			if (t->m_addr < BASE || t->m_addr + (1 << LB) > BASE + RW) { if (errors++ < 12) printf("  read outside the ring %X\n", (u32)t->m_addr); }
+			else rq.push_back({(u32)t->m_addr, 1 << LB, 2 + (int)(rnd() % 30)});
 			rbursts++;
 		}
 		// a burst starts only under grant: active rising

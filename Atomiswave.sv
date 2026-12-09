@@ -284,17 +284,21 @@ wire [31:0] dbg3;
 wire        hdr_ok;
 wire signed [15:0] audio_l, audio_r;
 // the timers' 50 MHz against the CPU's clock: 5 x divider / 81 of it (cpu_clk.sv)
-// the end-of-list interrupts from the list builder, as before 2026-12-10: status bit 13 in a debug build (no OSD line)
+// the end-of-list interrupts from the list builder, as before 2026-12-10: status bit 13 in a debug build (no OSD line);
+// DDR3 writes that do not wait for the reads in flight (aw_sys.sv's ddr_wovr): status bits 17:16 in a debug build, off
+// in the others until the board has shown it holds
 `ifdef AW_DBGTAW
 `define AW_TA_LATE status[13]
+`define AW_DDR_WOVR status[17:16]
 `else
 `define AW_TA_LATE 1'b0
+`define AW_DDR_WOVR 2'b00
 `endif
 aw_sys #(.PCLK_NUM(55), .PCLK_DEN(81), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
 	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(~pll_locked), .rst(hold), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
 	.pad(pad), .pad_present(4'b0011), .coin(coin),
-	.p240(status[2]), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(status[15]), .ta_late(`AW_TA_LATE), .spg_fast(1'b0), .l2_dis(1'b0),
+	.p240(status[2]), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(status[15]), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
 	.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
 	.audio_l, .audio_r,
 	.ld_we(1'b0), .ld_addr(26'd0), .ld_data(64'd0), .ld_be(8'd0), .ld_busy(),

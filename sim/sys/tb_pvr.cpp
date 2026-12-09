@@ -26,6 +26,7 @@ static u64 evAt[22];                    // the clock each event was last seen in
 static std::vector<u32> pendSeq;
 static u32 parFields, parPic[2], parDrawn[2], parApart;
 
+static unsigned long long buildClocks = 0;   // clocks with a picture's words not yet through the list builder (dbg[0] bit 9)
 static void tick()
 {
 	ddr.before();
@@ -34,6 +35,7 @@ static void tick()
 	ddr.after(t->ddr_rd, t->ddr_we, t->ddr_addr, t->ddr_burst, t->ddr_din, t->ddr_be);
 	t->clk = 1; t->eval();
 	for (int b = 0; b < 22; b++) if ((t->nrm_ev >> b) & 1) { evSeen[b]++; evAt[b] = clocks; }
+	if ((t->dbg[0] >> 9) & 1) buildClocks++;
 	// the buffers pictures are shown from, in turn (dbg[1]: have_shown bit 3, shown bits 13:12)
 	if ((t->dbg[1] >> 3) & 1)
 	{
@@ -335,6 +337,7 @@ int main(int argc, char **argv)
 		u32 noDone = 0, noEol = 0, slowStream = 0;
 		u64 scSum = 0, scMax = 0;	// the streams' clocks, each sent while the picture before is drawn
 		u32 fprev = (u32)((t->dbg[3] >> 24) & 0xff), total = 0, gaps = 0, gapMax = 0, gapRun = 0;
+		const u64 b0 = buildClocks;
 		for (int f = 0; f < aheadN; f++)
 		{
 			while (t->vblank) tick(); while (!t->vblank) tick();
@@ -367,6 +370,9 @@ int main(int argc, char **argv)
 			total += df; fprev = fn;
 			if (df == 0) { gaps++; gapRun++; if (gapRun > gapMax) gapMax = gapRun; } else gapRun = 0;
 		}
+		for (int i = 0; i < 3000000 && ((t->dbg[0] >> 9) & 1); i++) tick();
+		printf("  -ahead: a picture's words are through the list builder %llu clocks after its first, on average, the one before being drawn\n",
+			(unsigned long long)((buildClocks - b0) / (aheadN ? aheadN : 1)));
 		printf("  -ahead streams: alone %llu clocks, while drawing %llu on average, %llu at most\n",
 			(unsigned long long)streamClocks, (unsigned long long)(scSum / (aheadN ? aheadN : 1)), (unsigned long long)scMax);
 		printf("%s: -ahead %d pictures: fields drawn %u, pictures with no field drawn %u (longest run %u), no render done %u,"

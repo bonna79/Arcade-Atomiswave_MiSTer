@@ -43,7 +43,7 @@ module tb_dma_top (
 	holly_g2dma u_g2 (.clk, .rst, .start(ad_start), .adstag, .adstar, .adlen, .addir, .done(ad_done),
 		.m_rd(m_rd[1]), .m_we(m_we[1]), .m_addr(m_addr[1]), .m_burst(m_burst[1]), .m_wdata(m_wdata[1]), .m_be(m_be[1]),
 		.m_busy(m_busy[1]), .m_rvalid(m_rvalid[1]), .m_rdata);
-	aw2d_ddrarb #(.N(2), .AW(26), .BASE(29'h400_0000)) u_arb (.clk, .rst, .flush(2'b00), .quiet(),
+	aw2d_ddrarb #(.N(2), .AW(26), .BASE(29'h400_0000)) u_arb (.clk, .rst, .wovr('0), .flush(2'b00), .quiet(),
 		.m_rd, .m_we, .m_addr, .m_burst, .m_wdata, .m_be, .m_busy, .m_rvalid, .m_rdata,
 		.ddr_busy, .ddr_burst, .ddr_addr, .ddr_dout, .ddr_dout_ready, .ddr_rd, .ddr_din, .ddr_be, .ddr_we, .dbg());
 	aw_io #(.CLK_HZ(10_000)) u_io (.clk, .rst, .r_req, .r_we, .r_addr, .r_wdata, .r_ack, .r_rdata, .coin, .dout());

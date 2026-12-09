@@ -35,6 +35,7 @@
 module holly_pvr
 	import aw_pkg::*;
 #(
+	parameter int TAF_LB = 3,                 // the TA FIFO's DDR3 bursts: 2^TAF_LB beats (ta_fifo.sv)
 	parameter logic [25:0] TEX_BASE = VRAM_BASE    // where the renderer reads textures: video memory, or its copy (vram_snap.sv)
 ) (
 	input  logic        clk,
@@ -395,13 +396,14 @@ module holly_pvr
 	logic         tf_active;
 	logic         tf_mrd, tf_mwe;
 	logic [25:0]  tf_maddr;
+	logic [7:0]   tf_mburst;
 	logic [63:0]  tf_mwdata;
 	wire          tf_w = take && sink;
 	wire          fc_wr;                // the frame buffer copy writes a row
-	ta_fifo #(.FB(10), .BB(9), .RB(14), .AW(26), .BASE(TAF_BASE)) u_taf (.clk, .rst,
+	ta_fifo #(.FB(10), .BB(9), .RB(17 - TAF_LB), .LB(TAF_LB), .AW(26), .BASE(TAF_BASE)) u_taf (.clk, .rst,
 		.w(tf_w), .w_data(ti_data), .room(tf_room), .ta_valid, .ta_ready, .ta_data, .empty(tf_empty),
 		.active(tf_active), .grant(!fc_wr),
-		.m_rd(tf_mrd), .m_we(tf_mwe), .m_addr(tf_maddr), .m_burst(), .m_wdata(tf_mwdata),
+		.m_rd(tf_mrd), .m_we(tf_mwe), .m_addr(tf_maddr), .m_burst(tf_mburst), .m_wdata(tf_mwdata),
 		.m_busy(m_busy[6]), .m_rvalid(m_rvalid[6]), .m_rdata);
 	// The end-of-list interrupts are raised as the game's end-of-list word is taken, as the chip does, not when the
 	// list builder reaches it, a picture's digestion later (up to a field and more with the FIFO above: a game that
@@ -980,7 +982,7 @@ module holly_pvr
 	assign m_rd[6] = tf_mrd;
 	assign m_we[6] = tf_active ? tf_mwe : (fs == F_WR);
 	assign m_addr[6] = tf_active ? tf_maddr : FB_BASE + {8'd0, frow, 9'd0} + {17'd0, fwb[8:6], 6'd0};
-	assign m_burst[6] = tf_active ? 8'd8 : 8'd64;
+	assign m_burst[6] = tf_active ? tf_mburst : 8'd64;
 	assign m_wdata[6] = tf_active ? tf_mwdata : {8'd0, flq[47:24], 8'd0, flq[23:0]};
 	assign m_be[6] = 8'hFF;
 	function automatic logic [23:0] px16(input logic [15:0] p, input logic rgb565);
@@ -1060,6 +1062,6 @@ module holly_pvr
 
 	assign dbg_ta = {lb_start, lb_eol, lb_eol_list, take && !sel_c2, take && sel_c2, sink, ti_data};
 	assign dbg = {fields, lates, rclk_last, words[23:0], lb_dropped, 2'd0, shown, 2'd0, pend, ready, have_shown,
-		have_pend, building, rendering, tst, rtts, scanline, fieldnum, vflag, sc_late, 2'd0, c_field, pic};
+		have_pend, building, rendering, tst, rtts, scanline, fieldnum, vflag, sc_late, 1'b0, !tf_empty, c_field, pic};   // (bit 9: words of a picture not yet through the list builder)
 endmodule
 `default_nettype wire

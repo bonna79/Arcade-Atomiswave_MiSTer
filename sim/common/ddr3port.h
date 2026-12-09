@@ -54,9 +54,9 @@ struct Ddr3Port
 		if (!rq.empty() && rq.front().wait == 0 && (int)(rnd() % 100) >= busyPct / 2)
 		{
 			Rd& r = rq.front();
-			dout = word(r.addr);
+			dout = r.data[r.at++];
 			doutReady = true;
-			r.addr++; rdBeats++;
+			rdBeats++;
 			if (--r.left == 0) rq.pop_front();
 		}
 		busy = (int)(rnd() % 100) < busyPct;
@@ -64,7 +64,13 @@ struct Ddr3Port
 	void after(bool rd, bool we, uint32_t addr, uint32_t burst, uint64_t din, uint32_t be)
 	{
 		if (busy) return;
-		if (rd) rq.push_back({ addr, burst ? (int)burst : 256, lat });
+		if (rd)
+		{
+			// the data as they are when the command is taken: a later write does not change them
+			Rd r; r.left = burst ? (int)burst : 256; r.wait = lat; r.at = 0;
+			for (int i = 0; i < r.left; i++) r.data.push_back(word(addr + i));
+			rq.push_back(r);
+		}
 		if (we)
 		{
 			if (wleft == 0) { waddr = addr; wleft = burst ? (int)burst : 256; }
@@ -77,7 +83,7 @@ struct Ddr3Port
 	bool idle() const { return rq.empty() && wleft == 0; }
 
 private:
-	struct Rd { uint32_t addr; int left, wait; };
+	struct Rd { std::vector<uint64_t> data; int left, wait, at; };
 	std::deque<Rd> rq;
 	int wleft = 0;
 	uint32_t waddr = 0;

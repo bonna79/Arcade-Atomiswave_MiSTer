@@ -388,7 +388,7 @@ module aw2d_sys (
 	// ---------------------------------------------------------------- DDR3
 	assign flush = {hold, hold, hold, hold, 1'b0};
 	aw2d_ddrarb #(.N(N)) u_arb (
-		.clk, .rst, .flush, .quiet,
+		.clk, .rst, .wovr('0), .flush, .quiet,
 		.m_rd, .m_we, .m_addr, .m_burst, .m_wdata, .m_be, .m_busy, .m_rvalid, .m_rdata,
 		.ddr_busy, .ddr_burst, .ddr_addr, .ddr_dout, .ddr_dout_ready, .ddr_rd, .ddr_din, .ddr_be, .ddr_we, .w_take(), .w_own(), .dbg(arb_dbg)
 	);
