@@ -29,7 +29,7 @@ module tb_ch2_top (
 	holly_ch2 u_ch2 (.clk, .rst, .start, .sar2, .dmaor, .c2dstat, .c2dlen, .lmmode0, .lmmode1, .done, .stat_end, .moved,
 		.busy, .ta_valid, .ta_ready, .ta_data, .m_rd, .m_we, .m_addr, .m_burst, .m_wdata, .m_be, .m_busy, .m_rvalid,
 		.m_rdata);
-	aw2d_ddrarb #(.N(1), .AW(26), .BASE(29'h400_0000)) u_arb (.clk, .rst, .wovr('0), .flush(1'b0), .quiet(),
+	aw2d_ddrarb #(.N(1), .AW(26), .BASE(29'h400_0000)) u_arb (.clk, .rst, .wovr('0), .rdhi('0), .flush(1'b0), .quiet(),
 		.m_rd(m_rd), .m_we(m_we), .m_addr(m_addr), .m_burst(m_burst), .m_wdata(m_wdata), .m_be(m_be), .m_busy(m_busy),
 		.m_rvalid(m_rvalid), .m_rdata(m_rdata),
 		.ddr_busy, .ddr_burst, .ddr_addr, .ddr_dout, .ddr_dout_ready, .ddr_rd, .ddr_din, .ddr_be, .ddr_we, .dbg());

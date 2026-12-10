@@ -45,7 +45,7 @@ module tb_pvr_top #(
 		.tw_valid, .tw_ready, .tw_data, .tw_last, .c2_valid, .c2_ready, .c2_data, .nrm_ev, .snap_flip(), .snap_req(), .snap_busy(1'b0), .snap_merge(1'b0), .snap_hold(),
 		.ce_pix(), .hblank(), .vblank, .hsync(), .vsync(), .field, .rgb(),
 		.m_rd, .m_we, .m_addr, .m_burst, .m_wdata, .m_be, .m_busy, .m_rvalid, .m_rdata, .dbg);
-	aw2d_ddrarb #(.N(7), .AW(26), .BASE(29'h400_0000), .URGW(URGW)) u_arb (.clk, .rst, .wovr(WOVR), .flush(7'd0), .quiet(),
+	aw2d_ddrarb #(.N(7), .AW(26), .BASE(29'h400_0000), .URGW(URGW)) u_arb (.clk, .rst, .wovr(WOVR), .rdhi('0), .flush(7'd0), .quiet(),
 		.m_rd, .m_we, .m_addr, .m_burst, .m_wdata, .m_be, .m_busy, .m_rvalid, .m_rdata,
 		.ddr_busy, .ddr_burst, .ddr_addr, .ddr_dout, .ddr_dout_ready, .ddr_rd, .ddr_din, .ddr_be, .ddr_we, .dbg());
 endmodule

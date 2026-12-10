@@ -44,7 +44,7 @@ module aw_sys
 	input  logic        flip,               // the picture turned 180 degrees (aw2d_scanout.sv)
 	input  logic        elastic,            // the elastic vblank (holly_pvr.sv)
 	input  logic        ta_late,            // holly_pvr.sv's debug switch; 0
-	input  logic [1:0]  ddr_wovr,           // DDR3 writes that do not wait for the reads in flight (aw2d_ddrarb.sv): bit 0 the
+	input  logic [2:0]  ddr_wovr,           // DDR3 writes that do not wait for the reads in flight (aw2d_ddrarb.sv): bit 0 the
 	                                        // list builder's and the TA FIFO's, bit 1 the CPU bus's
 	input  logic        spg_fast,       // simulation only (holly_pvr.sv); 0 on the board
 	input  logic        l2_dis,         // the second-level cache off (aw_bus.sv)
@@ -673,8 +673,10 @@ module aw_sys
 	// ---------------------------------------------------------------- DDR3
 	logic [N-1:0] arb_wovr;
 	always_ff @(posedge clk) arb_wovr <= ({N{ddr_wovr[0]}} & (N'(1) << 3 | N'(1) << 13)) | ({N{ddr_wovr[1]}} & N'(2));
+	logic [N-1:0] arb_rdhi;             // ddr_wovr bit 2: the CH2 DMA's reads (master 8) ahead of the renderer's
+	always_ff @(posedge clk) arb_rdhi <= {N{ddr_wovr[2]}} & (N'(1) << 8);
 	aw2d_ddrarb #(.N(N), .AW(26), .BASE(29'h400_0000), .URGW(N'(2))) u_arb (   // URGW: the CPU bus's writes (master 1)
-		.clk, .rst(rst_mem), .wovr(arb_wovr), .flush(arb_flush), .quiet(arb_quiet),
+		.clk, .rst(rst_mem), .wovr(arb_wovr), .rdhi(arb_rdhi), .flush(arb_flush), .quiet(arb_quiet),
 		.m_rd(a_rd), .m_we(a_we), .m_addr, .m_burst, .m_wdata, .m_be, .m_busy(a_busy), .m_rvalid(a_rvalid), .m_rdata,
 		.ddr_busy, .ddr_burst, .ddr_addr, .ddr_dout, .ddr_dout_ready, .ddr_rd, .ddr_din, .ddr_be, .ddr_we,
 		.w_take(a_wtake), .w_own(a_wown), .dbg()

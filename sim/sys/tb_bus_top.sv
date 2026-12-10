@@ -136,10 +136,10 @@ module tb_bus_top (
 	assign m_busy = to_sd ? sd_busy : a_busy;
 	assign m_rvalid = a_rvalid || sd_rvalid;
 	assign m_rdata = sd_rvalid ? sd_rdata : a_rdata;
-	aw2d_ddrarb #(.N(1), .AW(26), .BASE(29'h400_0000)) u_arb (.clk, .rst, .wovr('0), .flush(1'b0), .quiet(),
+	aw2d_ddrarb #(.N(1), .AW(26), .BASE(29'h400_0000)) u_arb (.clk, .rst, .wovr('0), .rdhi('0), .flush(1'b0), .quiet(),
 		.m_rd(m_rd && !to_sd), .m_we(m_we && !to_sd), .m_addr, .m_burst, .m_wdata, .m_be, .m_busy(a_busy), .m_rvalid(a_rvalid), .m_rdata(a_rdata),
 `else
-	aw2d_ddrarb #(.N(1), .AW(26), .BASE(29'h400_0000)) u_arb (.clk, .rst, .wovr('0), .flush(1'b0), .quiet(),
+	aw2d_ddrarb #(.N(1), .AW(26), .BASE(29'h400_0000)) u_arb (.clk, .rst, .wovr('0), .rdhi('0), .flush(1'b0), .quiet(),
 		.m_rd, .m_we, .m_addr, .m_burst, .m_wdata, .m_be, .m_busy, .m_rvalid, .m_rdata,
 `endif
 		.ddr_busy, .ddr_burst, .ddr_addr, .ddr_dout, .ddr_dout_ready, .ddr_rd, .ddr_din, .ddr_be, .ddr_we, .dbg());

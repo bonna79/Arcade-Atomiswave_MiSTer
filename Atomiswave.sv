@@ -288,12 +288,14 @@ wire signed [15:0] audio_l, audio_r;
 // DDR3 writes that do not wait for the reads in flight (aw_sys.sv's ddr_wovr): on; status bits 17:16 in a debug build
 // (off there unless set). The board has shown it holds (2026-12-10, debug build 20261210a_dbg, 101 MHz, four games'
 // attract loops 16 times each way: no stop, Dolphin Blue 0.79 -> 0.85 pictures a field, Demolish Fist 0.37 -> 0.41)
+// Bit 2 (status 18 in a debug build): the CH2 DMA's reads ahead of the renderer's (aw2d_ddrarb.sv's rdhi); off until the
+// board has shown what it gives
 `ifdef AW_DBGTAW
 `define AW_TA_LATE status[13]
-`define AW_DDR_WOVR status[17:16]
+`define AW_DDR_WOVR status[18:16]
 `else
 `define AW_TA_LATE 1'b0
-`define AW_DDR_WOVR 2'b11
+`define AW_DDR_WOVR 3'b011
 `endif
 aw_sys #(.PCLK_NUM(55), .PCLK_DEN(81), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (

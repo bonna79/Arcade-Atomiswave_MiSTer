@@ -23,6 +23,7 @@ module aw2d_ddrarb #(
 	input  logic        rst,
 
 	input  logic [N-1:0]       wovr,             // masters whose write goes while reads are outstanding (below; static)
+	input  logic [N-1:0]       rdhi,             // masters whose read goes ahead of all but masters 0 to 2's (below; static)
 	input  logic [N-1:0]       flush,
 	output logic [N-1:0]       quiet,
 	input  logic [N-1:0]       m_rd,
@@ -81,6 +82,18 @@ module aw2d_ddrarb #(
 		begin
 			if (m_rd[i]) begin any_rd = 1'b1; rsel = MW'(i); end
 			if (m_we[i]) begin any_we = 1'b1; wsel = MW'(i); end
+		end
+		// rdhi (2026-12-10): a read that goes ahead of the masters above 2. The order above is the tile core's and the
+		// list builder's before the CH2 DMA's, and the tile core reads all but continuously while it draws (up to
+		// eight reads in flight, and each one that returns is its next): the DMA's bursts got in only in the gaps,
+		// 2 to 6 clocks a word on the board where its stream takes one, and Dolphin Blue and Demolish Fist wait in
+		// a loop for the DMA's end (3 to 9% of their slow scenes' time, from the board's PC samples).
+		begin
+			logic lo;
+			lo = 1'b0;
+			for (int i = 0; i < 3 && i < N; i++) lo = lo | m_rd[i];
+			for (int i = N - 1; i >= 3; i--)
+				if (m_rd[i] && rdhi[i] && !lo) rsel = MW'(i);
 		end
 	end
 

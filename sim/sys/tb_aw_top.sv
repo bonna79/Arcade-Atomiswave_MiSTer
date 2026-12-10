@@ -7,7 +7,7 @@
 // tb_aw_top: aw_sys with plain ports, for tb_aw.cpp (the whole machine from the BIOS).
 `default_nettype none
 module tb_aw_top #(
-	parameter logic [1:0] DDR_WOVR = 2'b00   // aw_sys.sv's ddr_wovr
+	parameter logic [2:0] DDR_WOVR = 3'b000   // aw_sys.sv's ddr_wovr
 ) (
 	input  logic        clk_cpu,
 	input  logic        clk,
