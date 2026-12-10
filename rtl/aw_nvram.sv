@@ -60,6 +60,13 @@ module aw_nvram #(parameter logic [25:0] SRAM_BASE = 26'h334_4000) (
 	wire         need = ul && !ro && (!have0 || !have1);
 	wire  [13:0] ni = !have0 ? w0 : w1;
 	wire         ns = !have0 ? (h01 ? 1'b1 : h11 ? 1'b0 : 1'b0) : (h00 ? 1'b1 : 1'b0);
+	// the request goes out a clock after it is known (need_q, ni_q, ns_q): `addr` is hps_io's ioctl_addr, and from it
+	// through these compares the master's m_rd reached the arbiter and everything the arbiter's grant reaches in one
+	// clock (2026-12-10: two thirds of the system clock's 300 worst paths in builds b to h, -1.9 ns). A request a
+	// clock stale reads a word no longer asked for, at most once for each move of addr; what the upload is given
+	// (rdata, stall) is still decided from addr itself.
+	logic        need_q, ns_q;
+	logic [13:0] ni_q;
 
 	// Main_MiSTer waits while `stall` (ioctl_wait) is up, in every transfer, so it is up only where it must be: the
 	// clear still running when the file's bytes come (dl), a byte of the download on its way, an upload's byte not read
@@ -71,8 +78,8 @@ module aw_nvram #(parameter logic [25:0] SRAM_BASE = 26'h334_4000) (
 	assign busy  = cl;
 	assign stall = stall_raw && !dead;
 	assign m_we    = own && !dead && (cl || wp);
-	assign m_rd    = own && !dead && !cl && !wp && need;
-	assign m_addr  = SRAM_BASE + {12'd0, cl ? cl_i : m_we ? wp_a[16:3] : ni};
+	assign m_rd    = own && !dead && !cl && !wp && need_q && !ro;
+	assign m_addr  = SRAM_BASE + {12'd0, cl ? cl_i : m_we ? wp_a[16:3] : ni_q};
 	assign m_wdata = cl ? 64'd0 : {8{wp_d}};
 	assign m_be    = cl ? 8'hFF : 8'd1 << wp_a[2:0];
 
@@ -86,10 +93,11 @@ module aw_nvram #(parameter logic [25:0] SRAM_BASE = 26'h334_4000) (
 		if (!cl && wp && own && !m_busy) wp <= 1'b0;
 		if (dl && wr) begin wp <= 1'b1; wp_a <= addr; wp_d <= wdata; end
 		if (dl) begin ev[0] <= 1'b0; ev[1] <= 1'b0; end        // what was read ahead may be stale now
-		if (m_rd && !m_busy) begin ro <= 1'b1; rs <= ns; ri <= ni; end
+		need_q <= need; ns_q <= ns; ni_q <= ni;
+		if (m_rd && !m_busy) begin ro <= 1'b1; rs <= ns_q; ri <= ni_q; end
 		if (ro && m_rvalid) begin ro <= 1'b0; ev[rs] <= 1'b1; ei[rs] <= ri; ed[rs] <= m_rdata; end
 		if (!ul && !ro) begin ev[0] <= 1'b0; ev[1] <= 1'b0; end  // an upload starts afresh (the game writes between)
-		if (rst) begin cl <= 1'b0; wp <= 1'b0; ro <= 1'b0; ev[0] <= 1'b0; ev[1] <= 1'b0; end
+		if (rst) begin need_q <= 1'b0; cl <= 1'b0; wp <= 1'b0; ro <= 1'b0; ev[0] <= 1'b0; ev[1] <= 1'b0; end
 	end
 endmodule
 `default_nettype wire
