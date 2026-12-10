@@ -254,6 +254,7 @@ module aw_sys
 	logic [4:0]  dsx;
 	logic [31:0] dn_smp, dn_pass;       // FFFF08, FFFF09: the sound chip's sample ticks and its voice passes done
 	logic [31:0] dn_aacc, dn_await;     // FFFF16, FFFF17: the ARM's memory accesses done, clocks it waited for one
+	logic        dd_wait;               // (AW_DBGDDR: a read of the CPU bus's taken, its first beat not back)
 	always_ff @(posedge clk_cpu)
 	begin
 		dc[0] <= dc[0] + 32'd1;
@@ -285,7 +286,15 @@ module aw_sys
 		else if (dsx != 5'd0 && !r_ack) dsx <= (dsx == 5'd23) ? 5'd0 : dsx + 5'd1;
 		if (snd_ev[0]) dn_smp <= dn_smp + 32'd1;
 		if (snd_ev[1]) dn_pass <= dn_pass + 32'd1;
-`ifdef AW_DBGTAW
+`ifdef AW_DBGDDR
+		// a DDR3 wait build: FFFF16 and FFFF17 count the system clocks a read of the CPU bus's waited for the arbiter
+		// to take it, and from there for its first beat (a second-level cache miss by its parts), instead
+		if (m_rd[1] && m_busy[1]) dn_aacc <= dn_aacc + 32'd1;
+		if (m_rd[1] && !m_busy[1]) dd_wait <= 1'b1;
+		else if (m_rvalid[1]) dd_wait <= 1'b0;
+		if (dd_wait && !m_rvalid[1]) dn_await <= dn_await + 32'd1;
+		if (rst_core) dd_wait <= 1'b0;
+`elsif AW_DBGTAW
 		// a TA wait build: FFFF16 and FFFF17 count the clocks the TA's input waited with its FIFO full and for a
 		// picture's hand-off (TA_LIST_INIT or the end of the lists), instead of the ARM's accesses
 		if (pvr_tw[0]) dn_aacc <= dn_aacc + 32'd1;
