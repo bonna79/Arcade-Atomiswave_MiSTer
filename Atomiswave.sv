@@ -291,8 +291,8 @@ wire signed [15:0] audio_l, audio_r;
 // build 20261210d at 115.7 MHz (all four seeds): the switch build 20261210e_sw, one placement with it on status bits,
 // stops The Rumble Fish and Demolish Fist with it off as with it on (board6/sw1.log). It stays off until a build
 // that runs at 115.7 MHz has been tried both ways.
-// Bit 2 (status 18 in a debug build): the CH2 DMA's reads ahead of the renderer's (aw2d_ddrarb.sv's rdhi); off until the
-// board has shown what it gives
+// Bit 2 (status 18 in a debug build): the CH2 DMA's reads ahead of the renderer's (aw2d_ddrarb.sv's rdhi); off: the
+// board gave 1.000 to 1.001 for it (20261210f_dbg, Demolish Fist and Dolphin Blue at 101 MHz)
 `ifdef AW_DBGTAW
 `define AW_TA_LATE status[13]
 `define AW_DDR_WOVR status[18:16]
