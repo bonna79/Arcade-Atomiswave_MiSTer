@@ -285,9 +285,12 @@ wire        hdr_ok;
 wire signed [15:0] audio_l, audio_r;
 // the timers' 50 MHz against the CPU's clock: 5 x divider / 81 of it (cpu_clk.sv)
 // the end-of-list interrupts from the list builder, as before 2026-12-10: status bit 13 in a debug build (no OSD line);
-// DDR3 writes that do not wait for the reads in flight (aw_sys.sv's ddr_wovr): on; status bits 17:16 in a debug build
-// (off there unless set). The board has shown it holds (2026-12-10, debug build 20261210a_dbg, 101 MHz, four games'
-// attract loops 16 times each way: no stop, Dolphin Blue 0.79 -> 0.85 pictures a field, Demolish Fist 0.37 -> 0.41)
+// DDR3 writes that do not wait for the reads in flight (aw_sys.sv's ddr_wovr): status bits 17:16 in a debug build, off
+// in the others. At 101 MHz it holds (debug build 20261210a_dbg, four games' attract loops 16 times each way, no stop;
+// over the same game content Demolish Fist +3.5%, the other three nothing measurable), but release build 20261210d,
+// with it on, stopped at 115.7 MHz in all four of its seeds (2, 4, 6, 7: no first picture, or a frozen one, in most
+// games of the screen) where the same sources without it ran (builds as, b), and ran itself at 101 MHz. Why is not
+// known yet (2026-12-10).
 // Bit 2 (status 18 in a debug build): the CH2 DMA's reads ahead of the renderer's (aw2d_ddrarb.sv's rdhi); off until the
 // board has shown what it gives
 `ifdef AW_DBGTAW
@@ -295,7 +298,7 @@ wire signed [15:0] audio_l, audio_r;
 `define AW_DDR_WOVR status[18:16]
 `else
 `define AW_TA_LATE 1'b0
-`define AW_DDR_WOVR 3'b011
+`define AW_DDR_WOVR 3'b000
 `endif
 aw_sys #(.PCLK_NUM(55), .PCLK_DEN(81), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
