@@ -369,12 +369,12 @@ module aw_sys
 	logic [6:0][25:0]  p_addr;
 	logic [6:0][7:0]   p_burst, p_be;
 	logic [6:0][63:0]  p_wdata;
-	logic        snap_req, snap_busy, snap_hold, snap_merge;
+	logic        snap_flip, snap_req, snap_busy, snap_hold, snap_merge;
 	holly_pvr #(.TEX_BASE(SNAP_BASE)) u_pvr (
 		.clk, .rst(rst_core), .rst_video(rst_mem), .p240, .swap, .filt, .flip, .elastic, .ta_late, .spg_fast,
 		.r_req(r_req[2]), .r_we, .r_addr(r_addr[12:0]), .r_wdata, .r_ack(ack[2]), .r_rdata(rd[2]),
 		.tw_valid, .tw_ready, .tw_data, .tw_last, .c2_valid, .c2_ready, .c2_data,
-		.nrm_ev(pvr_ev), .snap_req, .snap_busy, .snap_merge, .snap_hold, .ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
+		.nrm_ev(pvr_ev), .snap_flip, .snap_req, .snap_busy, .snap_merge, .snap_hold, .ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
 		.m_rd(p_rd), .m_we(p_we), .m_addr(p_addr), .m_burst(p_burst), .m_wdata(p_wdata), .m_be(p_be), .m_busy(p_busy),
 		.m_rvalid(p_rvalid), .m_rdata, .dbg(pvr_dbg), .dbg_tw(pvr_tw), .dbg_ta
 	);
@@ -421,7 +421,7 @@ module aw_sys
 	assign sw_w = vw_qa - SND_BASE;
 	assign sw_q = vw_q && (sw_w[25:18] == 8'd0);
 	vram_snap #(.VRAM_BASE(VRAM_BASE), .SNAP_BASE(SNAP_BASE)) u_snap (
-		.clk, .rst(rst_core), .w_take(vw_q), .w_word(vw_qa), .req(snap_req), .hold(snap_hold), .busy(snap_busy), .merge(snap_merge), .dbg(snap_dbg),
+		.clk, .rst(rst_core), .w_take(vw_q), .w_word(vw_qa), .flip(snap_flip), .req(snap_req), .hold(snap_hold), .busy(snap_busy), .merge(snap_merge), .dbg(snap_dbg),
 		.m_rd(m_rd[14]), .m_we(m_we[14]), .m_addr(m_addr[14]), .m_burst(m_burst[14]), .m_wdata(m_wdata[14]), .m_be(m_be[14]),
 		.m_busy(m_busy[14]), .m_rvalid(m_rvalid[14]), .m_rdata
 	);

@@ -28,11 +28,12 @@ static u32 rnd() { rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5; return rs; }
 
 int main(int argc, char **argv)
 {
-	int pictures = 60, seed = 1;
+	int pictures = 60, seed = 1, gapMax = 0;
 	bool old = false;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-pictures")) pictures = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-seed")) seed = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "-gap")) gapMax = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-old")) old = true;
 	}
 	rs = (u32)seed * 2654435761u + 7;
@@ -56,28 +57,38 @@ int main(int argc, char **argv)
 	u64 reqAt = 0;
 	bool reqClean = false;              // the STARTRENDER came with no pass owed or running
 	bool drawing = false, waitDraw = false;
-	u64 drawEnd = 0, nextReq = 3000;
+	u64 drawEnd = 0, nextReq = 3000, reqDue = 0;
+	bool needReq = false, fClean = false;
+	u64 fAt = 0;
+	auto fVram = vram, fSnap = snap;
 	int pics = 0, bad = 0, checked = 0, newRule = 0, newRuleBad = 0, lateReqs = 0;
 	u64 passClocks = 0;
-	t->rst = 1; t->req = 0; t->hold = 0; t->w_take = 0; t->m_busy = 0; t->m_rvalid = 0;
+	t->rst = 1; t->req = 0; t->flip = 0; t->hold = 0; t->w_take = 0; t->m_busy = 0; t->m_rvalid = 0;
 	for (int i = 0; i < 4; i++) { t->clk = 0; t->eval(); t->clk = 1; t->eval(); }
 	t->rst = 0;
 	while (pics < pictures && clocks < 400000000ull) {
 		// inputs for this clock (outputs as the last edge left them)
 		const bool busy = t->busy;
-		t->req = 0;
-		if (clocks >= nextReq) {
-			t->req = 1;
-			reqClean = !busy;
+		t->req = 0; t->flip = 0;
+		// (-gap n: the hand-over up to n clocks after the STARTRENDER, the game writing on meanwhile)
+		if (needReq && clocks >= reqDue && !waitDraw) {     // (the picture before has its drawing begun)
+			t->req = 1; needReq = false; waitDraw = true;
+			reqClean = fClean; reqAt = fAt; atReq = fVram; snapAtReq = fSnap;
+		}
+		if (clocks >= nextReq && !needReq && !t->req) {
+			t->flip = 1;
+			reqDue = clocks + (gapMax ? rnd() % gapMax : 0);
+			if (reqDue == clocks) { t->req = 1; waitDraw = true; } else needReq = true;
+			fClean = !busy;
 			lateReqs += busy;
-			reqAt = clocks; reqs.push_back(clocks);
-			atReq = vram;               // video memory as the picture must see it
-			snapAtReq = snap;
+			fAt = clocks; reqs.push_back(clocks);
+			fVram = vram;               // video memory as the picture must see it
+			fSnap = snap;
+			if (t->req) { reqClean = fClean; reqAt = fAt; atReq = fVram; snapAtReq = fSnap; }
 			nextReq = clocks + 150000 + rnd() % 250000;
-			waitDraw = true;
 		}
 		// a drawing starts once nothing is owed after a STARTRENDER, and holds the passes back meanwhile
-		if (waitDraw && !busy && !t->req && !drawing) {
+		if (waitDraw && !busy && !t->req && !t->flip && !drawing) {
 			// the check: the copy as the drawing will read it
 			int b1 = 0;
 			for (u32 b = 0; b < NB; b++) {
@@ -137,7 +148,7 @@ int main(int argc, char **argv)
 		// the game's write beats (one beat a clock on the port: none in a clock the copy writes)
 		t->w_take = 0;
 		if (snapWrite) { t->w_take = 1; t->w_word = swa; }    // (the copy's own beats: outside video memory)
-		else if (!t->req && (rnd() % 100) < 3) {    // (none in a STARTRENDER's clock: the module counts it before)
+		else if (!t->req && !t->flip && (rnd() % 100) < 3) {    // (none in a STARTRENDER's clock: the module counts it before)
 			const u32 b = (rnd() % 32) ? hot[rnd() % hot.size()] : rnd() % NB;
 			const u32 w = b * 32 + rnd() % 32;
 			vram[w] = ((u64)rnd() << 32) | rnd();
@@ -152,9 +163,18 @@ int main(int argc, char **argv)
 			if (wb != ~0u) {
 				if (ix == wb && st != lastSt) printf("    %llu: st %u g %u sb %u%s%s\n", (unsigned long long)clocks, st, (d >> 18) & 1, (d >> 17) & 1, t->m_busy ? " busy" : "", t->w_take ? " (a write)" : "");
 				if (t->w_take && t->w_word >= VB && t->w_word < VB + NW && (t->w_word - VB) / 32 == wb) printf("    %llu: write (st %u, idx %x, g %u)\n", (unsigned long long)clocks, st, ix, (d >> 18) & 1);
-				if (t->req) printf("    %llu: STARTRENDER (busy %d)\n", (unsigned long long)clocks, busy);
+				if (t->flip) printf("    %llu: STARTRENDER (busy %d)\n", (unsigned long long)clocks, busy);
 				lastSt = ix == wb ? st : 99;
 			}
+		}
+		if (getenv("SNAPTRACE")) {      // the pulses and the module's state when it changes (debug)
+			static unsigned lastS = ~0u; static int lines = 0;
+			const unsigned sv = (((unsigned)t->dbg >> 18) & 5) | (t->busy << 8) | (t->merge << 9) | (drawing << 10) | (waitDraw << 11) | (needReq << 12);
+			if ((t->flip || t->req || sv != lastS) && lines++ < 4000)
+				printf("    %llu:%s%s st %u owed %u g %u busy %u merge %u drawing %d waitDraw %d needReq %d\n", (unsigned long long)clocks,
+					t->flip ? " FLIP" : "", t->req ? " REQ" : "", (unsigned)t->dbg >> 21, ((unsigned)t->dbg >> 20) & 1, ((unsigned)t->dbg >> 18) & 1,
+					t->busy, t->merge, drawing, waitDraw, needReq);
+			lastS = sv;
 		}
 		t->clk = 0; t->eval(); t->clk = 1; t->eval();
 		clocks++;

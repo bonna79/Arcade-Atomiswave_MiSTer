@@ -152,7 +152,7 @@ int main(int argc, char **argv)
 	const char *ref = nullptr;
 	bool viaCpu = false, p240 = false, again = false, idle = false, palAfter = false, srLate = false, rtt = false;
 	int elasticT = 0;
-	int loopN = 0, loopHalf = 0, aheadN = 0;
+	int loopN = 0, loopHalf = 0, aheadN = 0, pipeN = 0;
 	for (int i = 3; i < argc; i++)
 	{
 		if (!strcmp(argv[i], "-ref")) ref = argv[++i];
@@ -163,6 +163,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-idle")) idle = true;
 		else if (!strcmp(argv[i], "-loop")) loopN = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-ahead")) aheadN = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "-pipe")) pipeN = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-loop2")) { loopN = atoi(argv[++i]); loopHalf = 1; }
 		else if (!strcmp(argv[i], "-cpu")) viaCpu = true;
 		else if (!strcmp(argv[i], "-p240")) p240 = true;
@@ -320,6 +321,46 @@ int main(int argc, char **argv)
 			parDrawn[1], parApart);
 		return (noDone || noEol || slowStream || gapMax > 2 || parApart > 2) ? 1 : 0;
 	}
+	if (pipeN)
+	{
+		// -pipe n: a game that sends the next picture at once (Dolphin Blue): STARTRENDER for the list that is in,
+		// TA_LIST_INIT and the stream again right behind it, then the wait for render done. Counted: the clocks a
+		// picture takes from one STARTRENDER to the next, the streams' clocks, and as in -loop the pictures whose
+		// interrupts did not come and the fields drawn.
+		reg(true, 0x044, 0x800005);
+		u32 noDone = 0, noEol = 0, slowStream = 0;
+		u64 scSum = 0, scMax = 0;
+		u32 fprev = (u32)((t->dbg[3] >> 24) & 0xff), total = 0, gaps = 0, gapMax = 0, gapRun = 0;
+		const u64 c0 = clocks;
+		for (int f = 0; f < pipeN; f++)
+		{
+			reg(true, 0x050, (f & 1) ? 0x06A000 : 0x46A000);
+			reg(true, 0x054, ((f & 1) ? 0x06A000 : 0x46A000) + 0x500);
+			reg(true, 0x060, (f & 1) ? 0x46A000 : 0x06A000);
+			const u32 d0 = evSeen[2], e0 = eols();
+			reg(true, 0x014, 1);
+			u64 t1 = clocks;
+			reg(true, 0x144, 0x80000000);
+			const u64 sc = stream();
+			if (sc >= 50000000) slowStream++;
+			scSum += sc; if (sc > scMax) scMax = sc;
+			while (evSeen[2] == d0 && clocks - t1 < 8000000) tick();
+			if (evSeen[2] == d0) noDone++;
+			while (eols() - e0 < eolSeen && clocks - t1 < 8000000) tick();
+			if (eols() - e0 < eolSeen) noEol++;
+			const u32 fn = (u32)((t->dbg[3] >> 24) & 0xff);
+			const u32 df = (fn - fprev) & 0xff;
+			total += df; fprev = fn;
+			if (df == 0) { gaps++; gapRun++; if (gapRun > gapMax) gapMax = gapRun; } else gapRun = 0;
+		}
+		printf("  -pipe: %llu clocks a picture; streams: alone %llu clocks, behind a STARTRENDER %llu on average, %llu at most\n",
+			(unsigned long long)((clocks - c0) / pipeN), (unsigned long long)streamClocks, (unsigned long long)(scSum / pipeN),
+			(unsigned long long)scMax);
+		printf("%s: -pipe %d pictures: fields drawn %u, pictures with no field drawn %u (longest run %u), no render done %u,"
+			" no end of list %u, stream stuck %u, late %u; parities drawn %u + %u, their pictures apart up to %u\n", argv[1],
+			pipeN, total, gaps, gapMax, noDone, noEol, slowStream, (t->dbg[3] >> 16) & 0xff, parDrawn[0], parDrawn[1], parApart);
+		return (noDone || noEol || slowStream) ? 1 : 0;
+	}
 	if (aheadN)
 	{
 		// -ahead n: Metal Slug 6's way: two TA regions, a picture built a field ahead of its render. The first list
@@ -422,6 +463,17 @@ int main(int argc, char **argv)
 	// wait for the last field's drawing to end
 	while ((t->dbg[1] & 1) && clocks - t2 < 8000000) tick();
 	for (int i = 0; i < 200000; i++) tick();
+	if (again)
+	{
+		// the second picture's lists may be finished a field and more after its STARTRENDER: wait until it is shown
+		// and drawn
+		const u64 t3 = clocks;
+		while ((pendSeq.empty() || pendSeq.back() == 0) && clocks - t3 < 8000000) tick();
+		const u32 f1 = (u32)((t->dbg[3] >> 24) & 0xff);
+		while (((t->dbg[3] >> 24) & 0xff) < f1 + 2 && clocks - t3 < 16000000) tick();
+		while ((t->dbg[1] & 1) && clocks - t3 < 20000000) tick();
+		for (int i = 0; i < 200000; i++) tick();
+	}
 	auto edge = [] { while (!t->vblank) tick(); while (t->vblank) tick(); };
 	auto drawn = [] { return (u32)((t->dbg[3] >> 24) & 0xff); };
 	u32 idleKept = 0, idleCopy = 0;

@@ -25,7 +25,10 @@ module vram_snap #(
 	input  logic        rst,
 	input  logic        w_take,         // a write beat was taken by DDR3 this clock, at word w_word
 	input  logic [25:0] w_word,
-	input  logic        req,            // a render was asked for (a pulse)
+	input  logic        flip,           // a render was asked for (STARTRENDER, a pulse): writes from here on are the next
+	                                    // picture's
+	input  logic        req,            // ... and its picture is handed over to be shown (a pulse, with `flip` or after it):
+	                                    // the pass over the writes made before `flip` is owed
 	input  logic        hold,           // a drawing runs: no pass now
 	output logic        busy,           // a pass is owed or running
 	output logic        merge,          // a pass that takes both sets is owed or running: it copies writes made after the
@@ -52,6 +55,10 @@ module vram_snap #(
 	logic        sb, ss;                // the pass takes both sets, or set ss
 	logic [1:0]  any;                   // something was marked in set k since a pass last began over it
 	logic        owed;
+	logic        closed;                // a set was closed by `flip`, its `req` still to come
+	logic        rpend;
+	logic        fpend;                 // a `flip` came with the last picture's pass still owed or running: the sets
+	                                    // change when that pass is over (the writes meanwhile are in this picture too)
 
 	typedef enum logic [2:0] { S_IDLE, S_SCAN, S_TEST, S_RD, S_RDW, S_WR } st_t;
 	st_t         st;
@@ -97,8 +104,8 @@ module vram_snap #(
 		bq <= buf_m[b_ra];
 	end
 
-	assign busy = owed || (st != S_IDLE);
-	assign merge = late || (st != S_IDLE && sb);
+	assign busy = owed || rpend || (st != S_IDLE);
+	assign merge = late || fpend || (st != S_IDLE && sb);
 	assign dbg = {st, owed, |any, g, sb, 1'b0, idx};
 	assign m_rd = (st == S_RD);
 	assign m_we = (st == S_WR);
@@ -151,15 +158,37 @@ module vram_snap #(
 			default: st <= S_IDLE;
 		endcase
 		if (w_hit) any[g] <= 1'b1;
-		if (req)
+		// STARTRENDER and the hand-over were one pulse until 2026-12-10. With the TA's FIFO holding a whole picture the
+		// lists are finished up to a field and more after STARTRENDER, and the hand-over comes after that: the sets
+		// change at STARTRENDER, as they are meant to, and the pass is owed from the hand-over.
+		// A STARTRENDER that finds the last picture's pass still owed or running waits for its change of sets (fpend)
+		// until that pass is over, and holly_pvr holds its render done back meanwhile (merge): the last picture's copy
+		// stays as its own STARTRENDER left it (until 2026-12-10 the pass then took both sets, and the last picture
+		// had the next one's textures).
+		// A hand-over that comes before that change waits with it (rpend). A STARTRENDER while one waits already is
+		// one with it: the sets cannot tell their pictures apart (a game two pictures ahead).
 		begin
-			owed <= 1'b1;
-			// the marks so far are this picture's: later writes mark the other set, which its last pass left empty
-			if (st == S_IDLE && !owed) g <= !g;
-			else late <= 1'b1;
+			logic so, c, r;
+			so = 1'b0; c = closed; r = rpend;
+			if (req)
+			begin
+				if (c) begin so = 1'b1; c = 1'b0; end       // the closed set's pass
+				else if (fpend || flip) r = 1'b1;
+				else so = 1'b1;
+			end
+			if ((flip || fpend) && st == S_IDLE && !owed && !so && !c)
+			begin
+				// the marks so far are this picture's: later writes mark the other set, which its last pass left empty
+				g <= !g; fpend <= 1'b0;
+				if (r) begin so = 1'b1; r = 1'b0; end
+				else c = 1'b1;
+			end
+			else if (flip) fpend <= 1'b1;
+			if (so) owed <= 1'b1;
+			closed <= c; rpend <= r;
 		end
 		// (after a reset both sets may hold marks: the first pass takes both)
-		if (rst) begin st <= S_IDLE; owed <= 1'b0; clr <= 1'b0; any <= 2'b11; late <= 1'b1; g <= 1'b0; sb <= 1'b1; ss <= 1'b0; end
+		if (rst) begin st <= S_IDLE; owed <= 1'b0; closed <= 1'b0; fpend <= 1'b0; rpend <= 1'b0; clr <= 1'b0; any <= 2'b11; late <= 1'b1; g <= 1'b0; sb <= 1'b1; ss <= 1'b0; end
 	end
 endmodule
 `default_nettype wire
