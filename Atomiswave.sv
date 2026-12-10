@@ -287,10 +287,10 @@ wire signed [15:0] audio_l, audio_r;
 // the end-of-list interrupts from the list builder, as before 2026-12-10: status bit 13 in a debug build (no OSD line);
 // DDR3 writes that do not wait for the reads in flight (aw_sys.sv's ddr_wovr): status bits 17:16 in a debug build, off
 // in the others. At 101 MHz it holds (debug build 20261210a_dbg, four games' attract loops 16 times each way, no stop;
-// over the same game content Demolish Fist +3.5%, the other three nothing measurable), but release build 20261210d,
-// with it on, stopped at 115.7 MHz in all four of its seeds (2, 4, 6, 7: no first picture, or a frozen one, in most
-// games of the screen) where the same sources without it ran (builds as, b), and ran itself at 101 MHz. Why is not
-// known yet (2026-12-10).
+// over the same game content Demolish Fist +3.5%, the other three nothing measurable), and it is not what stops
+// build 20261210d at 115.7 MHz (all four seeds): the switch build 20261210e_sw, one placement with it on status bits,
+// stops The Rumble Fish and Demolish Fist with it off as with it on (board6/sw1.log). It stays off until a build
+// that runs at 115.7 MHz has been tried both ways.
 // Bit 2 (status 18 in a debug build): the CH2 DMA's reads ahead of the renderer's (aw2d_ddrarb.sv's rdhi); off until the
 // board has shown what it gives
 `ifdef AW_DBGTAW
