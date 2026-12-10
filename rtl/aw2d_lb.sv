@@ -1200,9 +1200,11 @@ module aw2d_lb (
 endmodule
 
 // aw2d_lb_div: n * 4096 / d rounded to nearest (d > 0, the triangle's |det|), the sign of n times that of det (neg_d),
-// as a signed 26-bit number whose magnitude saturates at 2^25 - 1 (n below 2^52, d below 2^50). Long division two quotient bits a clock: of the
-// remainder and the next two bits t, the largest of 0, d, 2d and 3d not above it is taken (d3 = 3d). 16 clocks from go to
-// done, 3 for a zero n; the result holds until the next go.
+// as a signed 26-bit number whose magnitude saturates at 2^25 - 1 (n below 2^52, d below 2^50). Long division, a digit of two quotient
+// bits a step: of the remainder and the next two bits t, the largest of 0, d, 2d and 3d not above it is taken (d3 = 3d). Two steps a
+// clock (2026-12-10; one before: 16 clocks from go to done, and the two dividers set the list builder's pace, 17 clocks an attribute
+// of a triangle): 14 steps, the first a digit that is 0 unless the result saturates. 10 clocks from go to done, 3 for a zero n; the
+// result holds until the next go.
 module aw2d_lb_div (
     input                    clk,
     input                    rst,
@@ -1220,12 +1222,26 @@ module aw2d_lb_div (
     reg  [51:0]  abs_n;
     reg  [63:0]  num;
     reg  [49:0]  rem;
-    reg  [25:0]  lo, q;
-    reg   [3:0]  cnt;
-    wire [51:0]  t  = {rem, lo[25:24]};
-    wire [52:0]  t1 = {1'b0, t} - {3'd0, den};
-    wire [52:0]  t2 = {1'b0, t} - {2'd0, den, 1'b0};
-    wire [52:0]  t3 = {1'b0, t} - {1'b0, den3};
+    reg  [27:0]  lo;
+    reg  [25:0]  q;
+    reg   [2:0]  cnt;
+    // a step: the remainder and two more bits, less the largest multiple that fits
+    function automatic [51:0] dstep(input [49:0] r, input [1:0] b, input [49:0] d, input [51:0] d3);
+        reg [51:0] t;
+        reg [52:0] t1, t2, t3;
+        begin
+            t  = {r, b};
+            t1 = {1'b0, t} - {3'd0, d};
+            t2 = {1'b0, t} - {2'd0, d, 1'b0};
+            t3 = {1'b0, t} - {1'b0, d3};
+            if (!t3[52])      dstep = {2'd3, t3[49:0]};
+            else if (!t2[52]) dstep = {2'd2, t2[49:0]};
+            else if (!t1[52]) dstep = {2'd1, t1[49:0]};
+            else              dstep = {2'd0, t[49:0]};
+        end
+    endfunction
+    wire [51:0]  sa = dstep(rem, lo[27:26], den, den3);
+    wire [51:0]  sb = dstep(sa[49:0], lo[25:24], den, den3);
     wire [24:0]  mag = sat ? 25'h1ffffff : q[24:0];
     assign res = zero ? 26'sd0 : neg ? -$signed({1'b0, mag}) : $signed({1'b0, mag});
     assign sat_o = sat && !zero;
@@ -1243,22 +1259,20 @@ module aw2d_lb_div (
             ph  <= 2'd2;
         end else if (ph == 2'd2) begin
             // the quotient's bit 25 is 0 unless it saturates: the first remainder (bits 63..26) is below d then
-            rem  <= {12'd0, num[63:26]};
-            lo   <= num[25:0];
+            rem  <= {14'd0, num[63:28]};
+            lo   <= num[27:0];
             sat  <= {11'd0, num[63:25]} >= den;
             q    <= 26'd0;
-            cnt  <= 4'd13;
+            cnt  <= 3'd7;
             ph   <= 2'd0;
             busy <= !zero;
             done <= zero;
         end else if (busy) begin
-            if (!t3[52])      begin rem <= t3[49:0]; q <= {q[23:0], 2'd3}; end
-            else if (!t2[52]) begin rem <= t2[49:0]; q <= {q[23:0], 2'd2}; end
-            else if (!t1[52]) begin rem <= t1[49:0]; q <= {q[23:0], 2'd1}; end
-            else              begin rem <= t[49:0];  q <= {q[23:0], 2'd0}; end
-            lo  <= {lo[23:0], 2'd0};
-            cnt <= cnt - 4'd1;
-            if (cnt == 4'd1) begin busy <= 1'b0; done <= 1'b1; end
+            rem <= sb[49:0];
+            q   <= {q[21:0], sa[51:50], sb[51:50]};
+            lo  <= {lo[23:0], 4'd0};
+            cnt <= cnt - 3'd1;
+            if (cnt == 3'd1) begin busy <= 1'b0; done <= 1'b1; end
         end
     end
 endmodule

@@ -345,6 +345,8 @@ A late line once went wrong here: a real frame, not a random scene, found that a
 the cache had been promised to another could be read half overwritten. The fix is in the texture unit's comments;
 the bench's `-alias` scenes now provoke it.
 
+**The list builder's dividers, two steps a clock (2026-12-10).** A triangle's attribute took 17.4 clocks, set by the two dividers (16 clocks a division, two quotient bits a clock; the attribute after it waits in `A_D0`). With two digit steps chained in a clock a division is 10 clocks and an attribute 14.2 (now the one multiplier's twelve states): The Rumble Fish 2's fight 585,000 clocks to 540,000, Demolish Fist's heaviest scene 1.17 million to 1.07 million, Dolphin Blue's heaviest start scene 1.86 million to 1.71 million, the lists bit for bit the same (`run_lb.sh`: 40 random streams and all 196 captured ones against `lbmodel.h`).
+
 **List builder.** The longest stream captured (Samurai Shodown VI, 914 primitives, 156 KB) takes 183k clocks with a
 list memory that never makes it wait: 14% of a field, about 200 clocks a primitive. It works while the game sends
 the stream, so its time is not taken from the tile core's field.
