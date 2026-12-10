@@ -529,7 +529,7 @@ module holly_pvr
 	endfunction
 	logic [21:0] bufdel [0:3];
 	logic [21:0] wdel;
-	always_ff @(posedge clk) wdel <= rdelay(words);
+	always_ff @(posedge clk) wdel <= rdelay(words);     // (bufdel takes it too: the last word came clocks before)
 	logic        ifin;                  // a TA_LIST_INIT finishes the picture still being built before it starts its own
 	typedef enum logic [3:0] { T_IDLE, T_FIN, T_FINW, T_BG0, T_BG0W, T_BGT, T_BGTW, T_BG1, T_BG1W, T_BIAS, T_SHOW } tst_t;
 	tst_t tst;
@@ -650,7 +650,7 @@ module holly_pvr
 			if (building)
 			begin
 				lbf_req <= 1'b1;
-				bufwords[bb] <= words; bufdel[bb] <= rdelay(words);
+				bufwords[bb] <= words; bufdel[bb] <= wdel;
 				ifin <= 1'b1;
 				init_wait <= 1'b1;
 				in_pic <= 1'b0;
@@ -727,7 +727,7 @@ module holly_pvr
 					if (building && bb == rb)
 					begin
 						lbf_req <= 1'b1;
-						bufwords[rb] <= words; bufdel[rb] <= rdelay(words);
+						bufwords[rb] <= words; bufdel[rb] <= wdel;
 						in_pic <= 1'b0;
 						fw <= 1'b1;
 					end

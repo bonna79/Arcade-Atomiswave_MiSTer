@@ -285,14 +285,15 @@ wire        hdr_ok;
 wire signed [15:0] audio_l, audio_r;
 // the timers' 50 MHz against the CPU's clock: 5 x divider / 81 of it (cpu_clk.sv)
 // the end-of-list interrupts from the list builder, as before 2026-12-10: status bit 13 in a debug build (no OSD line);
-// DDR3 writes that do not wait for the reads in flight (aw_sys.sv's ddr_wovr): status bits 17:16 in a debug build, off
-// in the others until the board has shown it holds
+// DDR3 writes that do not wait for the reads in flight (aw_sys.sv's ddr_wovr): on; status bits 17:16 in a debug build
+// (off there unless set). The board has shown it holds (2026-12-10, debug build 20261210a_dbg, 101 MHz, four games'
+// attract loops 16 times each way: no stop, Dolphin Blue 0.79 -> 0.85 pictures a field, Demolish Fist 0.37 -> 0.41)
 `ifdef AW_DBGTAW
 `define AW_TA_LATE status[13]
 `define AW_DDR_WOVR status[17:16]
 `else
 `define AW_TA_LATE 1'b0
-`define AW_DDR_WOVR 2'b00
+`define AW_DDR_WOVR 2'b11
 `endif
 aw_sys #(.PCLK_NUM(55), .PCLK_DEN(81), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
