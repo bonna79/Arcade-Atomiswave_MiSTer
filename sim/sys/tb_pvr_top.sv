@@ -1,7 +1,7 @@
 // tb_pvr_top: holly_pvr behind the DDR3 arbiter (its six masters, the window at byte 0x20000000), for tb_pvr.cpp.
 `default_nettype none
 module tb_pvr_top #(
-	parameter int TAF_LB = 3,
+	parameter int TAF_LB = 6,
 	parameter logic TA_LATE = 1'b0,       // the end-of-list interrupts from the list builder
 	parameter logic [6:0] WOVR = 7'd0,     // the arbiter's writers that do not wait for the reads in flight
 	parameter logic [6:0] URGW = 7'd0      // the arbiter's urgent writers (aw_sys.sv: the list builder's, master 3 here)

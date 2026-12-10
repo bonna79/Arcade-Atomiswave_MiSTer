@@ -35,7 +35,7 @@
 module holly_pvr
 	import aw_pkg::*;
 #(
-	parameter int TAF_LB = 3,                 // the TA FIFO's DDR3 bursts: 2^TAF_LB beats (ta_fifo.sv)
+	parameter int TAF_LB = 6,                 // the TA FIFO's DDR3 bursts: 2^TAF_LB beats (ta_fifo.sv; below)
 	parameter logic [25:0] TEX_BASE = VRAM_BASE    // where the renderer reads textures: video memory, or its copy (vram_snap.sv)
 ) (
 	input  logic        clk,
