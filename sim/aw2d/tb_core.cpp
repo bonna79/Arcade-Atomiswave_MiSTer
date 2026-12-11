@@ -165,7 +165,11 @@ static void drawPixel(const Prim& p, int x, int y, Px& px)
     // layers per pixel, and one that cannot be seen hides nothing behind it; here, sorted per primitive, its depth
     // kept out what came after it (NeoGeo Battle Coliseum, Knights of Valour's summon). Opaque and punch-through
     // pixels (one / zero) never are such.
-    px.valid = true; px.z = (p.nozw || unseen) ? dz : z; px.argb = out;
+    // A translucent pixel never puts the depth back (2026-12-11): the chip tests a translucent layer against the opaque
+    // depth only, so one drawn with the test "always" behind an opaque surface (Victory Furlong's flash over the
+    // close-up, depth 0.02 on a horse at 0.043) leaves what is nearer in front of the layers after it; here its depth
+    // let the next layer (the red veil at 0.025) through the horse.
+    px.valid = true; px.z = (p.nozw || unseen || (p.translucent && z < dz)) ? dz : z; px.argb = out;
 }
 
 // ---------------------------------------------------------------------------------------------- the scene
@@ -286,7 +290,7 @@ static std::pair<uint32_t, int> writeRecord(const Prim& p)
        | (uint64_t)p.sv << 40 | (uint64_t)p.clampu << 43 | (uint64_t)p.clampv << 44 | (uint64_t)p.flipu << 45
        | (uint64_t)p.flipv << 46 | (uint64_t)p.palsel << 47 | (uint64_t)p.bil << 53
        | (uint64_t)p.bilv << 54 | (uint64_t)p.fill << 55 | (uint64_t)p.vqmip << 56 | (uint64_t)p.zg << 57
-       | (uint64_t)p.persp << 58 | (uint64_t)p.vcl << 59;
+       | (uint64_t)p.persp << 58 | (uint64_t)p.vcl << 59 | (uint64_t)p.translucent << 60;
     lm.push_back(c);
     // the v range's bits are noise when it is not used (the core must not care)
     lm.push_back((uint64_t)p.texaddr | (uint64_t)(p.vcl ? p.vspan : rnd() & 2047) << 21 | (uint64_t)(p.zg ? p.zmax : p.depth) << 32);

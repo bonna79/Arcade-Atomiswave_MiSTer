@@ -598,7 +598,7 @@ module aw2d_lb (
     wire         bilv  = g_tex && (tsp_r[14:13] != 2'd0 || p240);  // filtered vertically
     wire         fillv = g_tex && p240 && list_tr;      // transparent texels take their vertical partner's colour
     // a mipmapped texture is square (its height from the width's field), a VQ one's codes after the smaller levels
-    wire [63:0]  beat0 = {4'd0, vcl_r, pz_r, zg_r, t_mip && tcw_r[30], fillv, bilv, bil, tcw_r[26:21], tsp_r[17], tsp_r[18], tsp_r[15], tsp_r[16],
+    wire [63:0]  beat0 = {3'd0, list_tr, vcl_r, pz_r, zg_r, t_mip && tcw_r[30], fillv, bilv, bil, tcw_r[26:21], tsp_r[17], tsp_r[18], tsp_r[15], tsp_r[16],
                           t_mip ? tsp_r[5:3] : tsp_r[2:0], tsp_r[5:3],
                           t_pal || t_mip || !tcw_r[26], tcw_r[30], t_fmt,
                           14'd0, tsp_r[7:6], isp_r[31:29], isp_r[26],

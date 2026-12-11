@@ -767,6 +767,16 @@ says which textures and polygons it leaves out and why. What was wrong, in the o
     RTL = model word for word on 160 random streams and every captured stream; `regress.sh` clean. What stays wrong
     is order inside a tile (polygons that cross there), which only per-pixel order would mend.
 
+11. Victory Furlong's horse see-through under the red veil (the owner, 2026-12-10; the race replay's close-up at
+    about 11,000 vblanks, through the bench from Flycast's frames). The game draws a white flash with the depth test
+    "always" at depth 0.02, behind the horse (0.043 at pixel 150,200), then the red veil at 0.025 with "greater or
+    equal". The flash wrote its depth over the horse's, and the veil then passed where the horse should hide it.
+    The chip tests a translucent layer against the opaque depth only. **Fixed** (2026-12-11): a pixel from the
+    translucent list never puts the depth back (record bit 60 says the list; `aw2d_core.sv` p9_z, `tb_core.cpp`).
+    Pixels more than 16 off `r3d`'s per-pixel picture at 11,030 vblanks: 47,783 -> 524; every other captured set
+    unchanged to the pixel. RTL = model on random scenes; `regress.sh` clean. (`r3d` prints what it draws at one
+    pixel with `R3D_PROBE=x,y`.)
+
 The fixes keep the ten 2D games' frames exactly as they were (`regress.sh`: the list builder against its model and
 the core against its model on every captured frame, word for word and pixel for pixel; the pictures against the
 floating-point path's the same as before), and the random scenes now include mipmapped VQ textures.

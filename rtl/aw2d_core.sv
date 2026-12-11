@@ -220,6 +220,7 @@ module aw2d_core #(
     wire  [2:0]  c_src      = ctl[8:6];
     wire  [2:0]  c_dst      = ctl[11:9];
     wire         c_nozw     = ctl[12];
+    wire         c_trl      = ctl[60];      // from the translucent list: its pixels never put the depth back
     wire  [2:0]  c_zmode    = ctl[15:13];
     wire  [1:0]  c_shade    = ctl[17:16];
 
@@ -663,7 +664,10 @@ module aw2d_core #(
         // stages: black blocks around the sprites, black wedges across the backgrounds, 2026-12-01; Knights of
         // Valour's summon: an added black wedge over its white glow, 2026-12-04). Opaque and punch-through pixels
         // (one / zero) never are such.
-        p9_z  <= c_nozw ? dst_z : pz;
+        // (nor does a translucent pixel behind what is there, drawn with the test "always": the chip tests a translucent
+        // layer against the opaque depth only; Victory Furlong's flash at 0.02 on the horse at 0.043 let the red veil at
+        // 0.025 through the horse, 2026-12-11)
+        p9_z  <= (c_nozw || (c_trl && pz < dst_z)) ? dst_z : pz;
         p9_dz <= dst_z;
         p9_dk <= 1'b1;
         for (ch = 0; ch < 4; ch = ch + 1) begin
@@ -728,7 +732,7 @@ module aw2d_core #(
     // model: same texture, blend and depth modes) needs no wait for them to empty. Its depth exponent and perspective
     // shifts go with each pixel; the flat depth matters only without a depth plane, the offset colour only with ctl[3],
     // the 240p rows only with ctl[59]. Registered: n_* and ctl stay as they are while nx_ok.
-    localparam [63:0] M_AFTER = 64'h0FFFFFFF0003FFFA;  // ctl bits read after the walker: 1, 3-17, 32-59
+    localparam [63:0] M_AFTER = 64'h1FFFFFFF0003FFFA;  // ctl bits read after the walker: 1, 3-17, 32-60
     // Not across a picture's start (ctl_ok): the texture unit forgets its codebooks then, and only S_SETTLE has one
     // loaded (Samurai Shodown VI's second field came out black where its first primitive was the last field's).
     reg          nsame, ctl_ok;

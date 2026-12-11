@@ -26,6 +26,7 @@
 #include <vector>
 
 static const int W = 640, H = 480;
+static int prbX = -1, prbY = -1;
 struct Strip { uint32_t pcw, isp, tsp, tcw, tileclip, first, count; };
 struct Vert { float x, y, z; uint8_t col[4], spc[4]; float u, v; };
 static std::vector<uint8_t> vram;
@@ -305,6 +306,7 @@ int main(int argc, char **argv)
             if (mipOffset(0, s + 3) != onp[s] || mipOffset(1, s + 3) != o48[s] || mipOffset(2, s + 3) != o48[s]
                 || mipOffset(3, s + 3) != ovq[s]) { fprintf(stderr, "mip offsets wrong at size %d\n", 8 << s); return 2; }
     }
+    if (getenv("R3D_PROBE")) sscanf(getenv("R3D_PROBE"), "%d,%d", &prbX, &prbY);
     FILE *f = fopen(argv[1], "rb");
     uint32_t head[11];
     if (!f || fread(head, 4, 11, f) != 11 || (head[0] != 0x31445741 && head[0] != 0x32445741)) { fprintf(stderr, "not a frame dump\n"); return 2; }
@@ -438,6 +440,9 @@ int main(int argc, char **argv)
                     switch (zm) { case 0: pass_z = false; break; case 1: pass_z = z < zb[i]; break; case 2: pass_z = z == zb[i]; break;
                                   case 3: pass_z = z <= zb[i]; break; case 4: pass_z = z > zb[i]; break; case 5: pass_z = z != zb[i]; break;
                                   case 6: pass_z = z >= zb[i]; break; default: pass_z = true; }
+                    if (prbX == x && prbY == y)      // R3D_PROBE=x,y: what is drawn at one pixel
+                        printf("probe (%d,%d): list %d depth %.6g (corners %.6g %.6g %.6g) test %d against %.6g: %s; blend %d/%d\n", x, y, t.list, z, v[0].z, v[1].z, v[2].z,
+                               zm, zb[i], pass_z ? "pass" : "fail", (int)(t.tsp >> 29), (int)((t.tsp >> 26) & 7));
                     if (!pass_z) continue;
                     uint32_t c = shade(t, l0, l1, l2);
                     if (!tr) {

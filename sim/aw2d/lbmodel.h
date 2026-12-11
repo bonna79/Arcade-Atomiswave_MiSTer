@@ -56,7 +56,7 @@ static inline void packRecord(const Prim& p, std::vector<uint64_t>& b)
        | (uint64_t)p.sv << 40 | (uint64_t)p.clampu << 43 | (uint64_t)p.clampv << 44 | (uint64_t)p.flipu << 45
        | (uint64_t)p.flipv << 46 | (uint64_t)p.palsel << 47 | (uint64_t)p.bil << 53
        | (uint64_t)p.bilv << 54 | (uint64_t)p.fill << 55 | (uint64_t)p.vqmip << 56 | (uint64_t)p.zg << 57
-       | (uint64_t)p.persp << 58 | (uint64_t)p.vcl << 59;
+       | (uint64_t)p.persp << 58 | (uint64_t)p.vcl << 59 | (uint64_t)p.translucent << 60;
     b.push_back(c);
     b.push_back((uint64_t)p.texaddr | (uint64_t)p.vspan << 21 | (uint64_t)(p.zg ? p.zmax : p.depth) << 32);
     b.push_back((uint64_t)p.x0 | (uint64_t)p.x1 << 10 | (uint64_t)p.y0 << 20 | (uint64_t)p.y1 << 29 | (uint64_t)p.ofsrgb << 38);
@@ -84,7 +84,7 @@ static inline Prim unpackRecord(const uint64_t *b)
     p.sv = (c >> 40) & 7; p.clampu = (c >> 43) & 1; p.clampv = (c >> 44) & 1; p.flipu = (c >> 45) & 1;
     p.flipv = (c >> 46) & 1; p.palsel = (c >> 47) & 63; p.bil = (c >> 53) & 1;
     p.bilv = (c >> 54) & 1; p.fill = (c >> 55) & 1; p.vqmip = (c >> 56) & 1; p.zg = (c >> 57) & 1;
-    p.persp = (c >> 58) & 1; p.vcl = (c >> 59) & 1;
+    p.persp = (c >> 58) & 1; p.vcl = (c >> 59) & 1; p.translucent = (c >> 60) & 1;
     p.texaddr = b[1] & 0x1fffff; p.vspan = (b[1] >> 21) & 2047; p.depth = (uint32_t)(b[1] >> 32);
     p.x0 = b[2] & 1023; p.x1 = (b[2] >> 10) & 1023; p.y0 = (b[2] >> 20) & 511; p.y1 = (b[2] >> 29) & 511;
     p.ofsrgb = (b[2] >> 38) & 0xffffff;
