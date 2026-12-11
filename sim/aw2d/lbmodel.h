@@ -10,7 +10,8 @@
 //   - a strip of exactly four vertices that is a screen-aligned rectangle with affine texture coordinates and
 //     colours becomes one rectangle; every other strip becomes triangles. A sprite (corners A, B, C, D in turn)
 //     becomes one rectangle if it is screen-aligned, else the triangles A B C and A C D.
-//   - a primitive takes the depth of its first vertex.
+//   - a primitive takes the depth of its first vertex; a translucent triangle with a depth plane is sorted per
+//     tile by the plane's value at the tile's middle.
 //
 // Arithmetic: x and y in pixels with FB fraction bits (saturating at +-32768; a coordinate beyond, below 2^23 pixels,
 // also kept at a coarser scale of its own: see emit), u and v in texels with 12 (+-8192), steps and first values with

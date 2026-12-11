@@ -749,6 +749,24 @@ says which textures and polygons it leaves out and why. What was wrong, in the o
    On the board (build `20261205s`, the owner, 2026-12-06): Knights of Valour's intro without its black planes and
    wedges.
 
+10. Large translucent polygons in the wrong order (the owner, 2026-12-10: Clay Challenge's black shapes on the ground
+    and black ragged edges on its explosions, Bass Fishing's water olive with an orange middle at the docks, Block
+    Pong-Pong's tile partly see-through when hit, Dirty Pigskin's field showing through the black bar at the bottom).
+    All four through the bench from Flycast's frames. One cause: a translucent triangle was sorted by its first
+    corner's depth everywhere. A ground or a water surface drawn translucent, or a triangle with a far corner, then
+    went before or after everything else whole, and where it lay behind what was already drawn it failed its depth
+    test (Clay Challenge at 2,110 vblanks, pixel 100,150: the ground drawn last, behind the glow: the background's
+    black stayed). **Fixed** (2026-12-11): a translucent triangle with a depth plane is sorted per tile, by the
+    plane's value at the tile's middle (wherever the triangle lies in the tile), kept within its corners' depths
+    (`aw2d_lb.sv` B_Z0..B_K2, `lbmodel.h`; the tile core is unchanged, it sorts by the entry's key). Pixels more than
+    16 off `r3d`'s per-pixel picture, before -> after: Bass Fishing 408,259 -> 68,245 (10 frames), Clay Challenge
+    120,415 -> 21,255 (12), Block Pong-Pong 375,394 -> 269,878 (51), Knights of Valour's summon 2,758,141 -> 615,196
+    (67) and attract 592,319 -> 245,420 (101), NeoGeo Battle Coliseum 62,824 -> 34,131 (139), Demolish Fist's intro
+    123,231 -> 119,885 (91). Tried and worse: the depth at the middle of the triangle's part of the tile (Block
+    Pong-Pong 490,988: wall blocks lost beside a paddle); the per-tile key only for triangles of 3 or 5 tiles.
+    RTL = model word for word on 160 random streams and every captured stream; `regress.sh` clean. What stays wrong
+    is order inside a tile (polygons that cross there), which only per-pixel order would mend.
+
 The fixes keep the ten 2D games' frames exactly as they were (`regress.sh`: the list builder against its model and
 the core against its model on every captured frame, word for word and pixel for pixel; the pictures against the
 floating-point path's the same as before), and the random scenes now include mipmapped VQ textures.

@@ -15,7 +15,8 @@
 //     coordinates and colours of the first three becomes one rectangle; every other strip becomes triangles.
 //   - a sprite (corners A, B, C, D in turn) becomes one rectangle if it is screen-aligned, else the triangles A B C
 //     and A C D. D's texture coordinates are not sent: A + C - B.
-//   - a primitive takes the depth of its first vertex (its entries are sorted by it); a triangle whose corners'
+//   - a primitive takes the depth of its first vertex (its entries are sorted by it; a translucent triangle with a
+//     depth plane is sorted per tile, by the plane at the tile's middle: see kz); a triangle whose corners'
 //     depths differ also gets a depth plane (block floating point: the corners' depths as integers on the scale
 //     of the largest, whose 24-bit mantissa they become; its exponent in the record) and is tested per pixel. Its
 //     record's depth (beat 1) is then its nearest corner's, for the tile core's early depth check, which skips it
