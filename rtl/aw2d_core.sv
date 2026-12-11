@@ -676,7 +676,7 @@ module aw2d_core #(
             bs[8 * ch +: 8] <= mul8(p8_c[8 * ch +: 8], factor(c_src, dst[8 * ch +: 8],  p8_c[31:24], dst[31:24]));
             bd[8 * ch +: 8] <= mul8(dst[8 * ch +: 8],  factor(c_dst, p8_c[8 * ch +: 8], p8_c[31:24], dst[31:24]));
             if (factor(c_dst, p8_c[8 * ch +: 8], p8_c[31:24], dst[31:24]) != 8'hff) p9_dk <= 1'b0;
-            if (!factor(c_dst, p8_c[8 * ch +: 8], p8_c[31:24], dst[31:24])[7]) p9_ft <= 1'b0;
+            if (factor(c_dst, p8_c[8 * ch +: 8], p8_c[31:24], dst[31:24]) < 8'h80) p9_ft <= 1'b0;
         end
     end
 
