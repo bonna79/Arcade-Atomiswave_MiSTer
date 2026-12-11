@@ -34,6 +34,7 @@ struct Prim {
     int32_t ref[10], ddx[10], ddy[10];  // u v a r g b e0 e1 e2 z
     bool translucent;
     bool zg = false;                    // a triangle's depth per pixel: plane z, exponent zexp
+    uint32_t zmin = 0;                  // with zg: the farthest of its corners' depths (the tile key's floor)
     uint32_t zmax = 0;                  // with zg: the nearest of its corners' depths (beat 1 then holds it)
     bool zsat = false;                  // its depth steps saturated: the plane is not the corners' (depth word bit 58)
     int zexp = 0;
@@ -664,6 +665,7 @@ struct LbModel {
             if (zgp) {
                 p.zg = true; p.zexp = E;
                 for (int k = 0; k < 3; k++) if (!(q[k].z >> 31)) p.zmax = std::max(p.zmax, (uint32_t)q[k].z);
+                p.zmin = 0x7f7fffffu; for (int k = 0; k < 3; k++) p.zmin = std::min(p.zmin, (q[k].z >> 31) ? 0u : (uint32_t)q[k].z);
                 const int nc = nClamped;
                 plane(9, zf[0], zf[1], zf[2], 0);
                 if (nClamped != nc) {
@@ -741,6 +743,13 @@ struct LbModel {
                 const int t = ty * TW + tx;
                 want[t]++;
                 if (nop[t] + ntr[t] >= 1535) { nDropped++; continue; }
+                // a translucent triangle with a depth plane is sorted per tile by the plane's value at the tile's
+                // middle (wherever the triangle lies in it), kept within its corners' depths (2026-12-11; see aw2d_lb.sv)
+                if (tr && p.zg) {
+                    const int64_t zp = (int64_t)p.ref[9] + (int64_t)(tx * 32 + 16 - p.x0) * p.ddx[9] + (int64_t)(ty * 32 + 16 - p.y0) * p.ddy[9];
+                    const uint32_t f = zp <= 0 ? 0 : zfloat(p.zexp, (int32_t)std::min<int64_t>(zp, 0x7fffffff));
+                    put(entBase + t * 1536 + 1535 - ntr[t]++, std::max(p.zmin, std::min(f, p.zmax)) | (uint64_t)addr << 32 | (uint64_t)b.size() << 56);
+                } else
                 if (tr) put(entBase + t * 1536 + 1535 - ntr[t]++, e);
                 else put(entBase + t * 1536 + nop[t]++, e);
                 nEntries++;

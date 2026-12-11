@@ -73,7 +73,7 @@ module aw2d_lb (
         A_M0, A_M1, A_M2, A_M3, A_M4, A_M5, A_D0, A_D2, A_R0, A_R1, A_R2, A_R3, A_W0,
         G_M0, G_M1, G_M2, G_M3, G_W0,
         B_INIT, B_RD, B_CK, B_NEXT, E_DONE, F_RD, F_WR, F_NEXT,
-        E_ROT, E_FD0, E_FD1, E_FD2, E_FD3, Z_W3
+        E_ROT, E_FD0, E_FD1, E_FD2, E_FD3, Z_W3, B_Z0, B_Z1, B_Z2, B_K0, B_K1, B_K2
     } state_t;
     state_t      st;
     // A word for the list memory is put out in one clock and the sequencer goes on; the next word waits until the
@@ -491,6 +491,8 @@ module aw2d_lb (
     // clock's worst path in build 20261209c)
     wire         zg01 = zc0 > zc1, zg02 = zc0 > zc2, zg12 = zc1 > zc2;
     wire [31:0]  zcmax = (zg01 && zg02) ? zc0 : (!zg01 && zg12) ? zc1 : zc2;
+    wire         zl01 = zc0 < zc1, zl02 = zc0 < zc2, zl12 = zc1 < zc2;
+    wire [31:0]  zcmin = (zl01 && zl02) ? zc0 : (!zl01 && zl12) ? zc1 : zc2;     // the smallest: the tile key's floor
     wire         zg_now = !rect_r && !sprite && !(vz[1] == vz[0] && vz[2] == vz[0]);     // a sprite keeps one depth
 
     // the edges of the triangle: edge k runs from vertex k to the next and is positive on the triangle's side. Their
@@ -650,6 +652,30 @@ module aw2d_lb (
     wire [10:0]  n_op = cq[10:0], n_tr = cq[21:11];
     wire         t_full = {1'b0, n_op} + {1'b0, n_tr} >= 12'd1535;
     reg  [19:0]  blk;                   // the tile's block, tile * 1536 (B_RD: the tile is set by then)
+    // The depth a translucent triangle with a depth plane is sorted by, per tile (2026-12-11): its plane's value at
+    // the tile's middle (wherever the triangle lies in it), kept within its corners' depths, not its first corner's.
+    // A large triangle (a ground or a water surface drawn translucent, a veil over the screen) sorted by one corner
+    // went before or after everything else whole, and where it then lay behind what was drawn before it, it failed
+    // its depth test: Clay Challenge's black shapes on the ground and around its explosions, Bass Fishing's water
+    // surface missing at the docks, a hole in Block Pong-Pong's tile (the owner, 2026-12-10). The value: at the first
+    // tile from the record's (B_INIT .. B_Z2, the multiplier), then a step of 32 pixels a tile; as float bits in
+    // three clocks a tile (B_K0 .. B_K2), as the tile core makes a pixel's depth.
+    wire         kz = zg_r && list_tr;
+    reg signed [39:0] zrow, zt;         // the plane at the row's first tile, at this tile
+    reg  [30:0]  zc_r;
+    reg          zcp_r;
+    reg   [4:0]  zp_r;
+    reg  [31:0]  zkf_r, key_r, zmn_r;
+    function automatic [4:0] msb31(input [30:0] v);
+        integer i;
+        begin
+            msb31 = 5'd0;
+            for (i = 0; i < 31; i = i + 1) if (v[i]) msb31 = i[4:0];
+        end
+    endfunction
+    wire signed [9:0] zk_e = $signed({5'd0, zp_r}) + $signed({2'd0, zexp_r}) - 10'sd27;
+    wire [53:0]  zk_m = {zc_r, 23'd0} >> zp_r;
+    wire signed [39:0] zstx = {{9{ddx_r[25]}}, ddx_r, 5'd0}, zsty = {{9{ddy_r[25]}}, ddy_r, 5'd0};
     always_comb begin
         cwe = 1'b0;
         cwd = 22'd0;
@@ -941,6 +967,7 @@ module aw2d_lb (
                 end
                 zg_r    <= zg_now;
                 zmx_r   <= zcmax;
+                zmn_r   <= zcmin;
                 pz_r    <= zg_now && g_tex;
                 shu_r   <= 6'd0; shv_r <= 6'd0;
                 zexp_r  <= zg_now ? zE : 8'd0;
@@ -1099,26 +1126,45 @@ module aw2d_lb (
             B_INIT: begin
                 tx <= x0p[9:5]; ty <= y0p[8:5];
                 trow <= {1'b0, y0p[8:5], 4'd0} + {3'd0, y0p[8:5], 2'd0};
+                ma <= {ddx_r[25], ddx_r}; mb <= 25'sd16 - $signed({20'd0, x0p[4:0]});
+                st <= kz ? B_Z0 : B_RD;
+            end
+            // the depth plane at the first tile's middle (ref_r, ddx_r and ddy_r are still the depth's: it is the
+            // last attribute divided)
+            B_Z0: begin ma <= {ddy_r[25], ddy_r}; mb <= 25'sd16 - $signed({20'd0, y0p[4:0]}); st <= B_Z1; end
+            B_Z1: begin acc <= mp; st <= B_Z2; end
+            B_Z2: begin
+                zrow <= {{8{ref_r[31]}}, ref_r} + acc[39:0] + mp[39:0];
+                zt   <= {{8{ref_r[31]}}, ref_r} + acc[39:0] + mp[39:0];
                 st <= B_RD;
             end
             // (a triangle within 2 x 2 pixels that covers none of them: no entries, its record's place not kept)
             B_RD: begin
                 blk <= {1'b0, tile, 10'd0} + {2'd0, tile, 9'd0};
-                st <= (sub_r && cov == 4'd0) ? E_DONE : B_CK;
+                zc_r  <= zt[39] ? 31'd0 : (|zt[38:31]) ? 31'h7fffffff : zt[30:0];
+                zcp_r <= !zt[39] && zt != 40'sd0;
+                st <= (sub_r && cov == 4'd0) ? E_DONE : kz ? B_K0 : B_CK;
             end
+            B_K0: begin zp_r <= msb31(zc_r); st <= B_K1; end
+            B_K1: begin
+                zkf_r <= (!zcp_r || zk_e <= 10'sd0) ? 32'd0 : (zk_e >= 10'sd255) ? 32'h7f7fffff : {1'b0, zk_e[7:0], zk_m[22:0]};
+                st <= B_K2;
+            end
+            B_K2: begin key_r <= zkf_r > zmx_r ? zmx_r : zkf_r < zmn_r ? zmn_r : zkf_r; st <= B_CK; end
             B_CK: begin
                 if (t_full) begin if (!(&dropped)) dropped <= dropped + 16'd1; st <= B_NEXT; end
                 else if (wr_ok) begin
                     lw_valid <= 1'b1;
                     lw_addr  <= ent_base + {4'd0, blk} + (list_tr ? {13'd0, 11'd1535 - n_tr} : {13'd0, n_op});
-                    lw_data  <= {3'd0, beats, rec_ptr, depth_r};
+                    lw_data  <= {3'd0, beats, rec_ptr, kz ? key_r : depth_r};
                     st       <= B_NEXT;
                 end
             end
             B_NEXT: begin
-                if (tx != x1p[9:5]) begin tx <= tx + 5'd1; st <= B_RD; end
+                if (tx != x1p[9:5]) begin tx <= tx + 5'd1; zt <= zt + zstx; st <= B_RD; end
                 else if (ty != y1p[8:5]) begin
                     tx <= x0p[9:5]; ty <= ty + 4'd1; trow <= trow + 9'd20; st <= B_RD;
+                    zrow <= zrow + zsty; zt <= zrow + zsty;
                 end else begin
                     rec_ptr <= rec_ptr + {19'd0, beats};
                     st <= E_DONE;
