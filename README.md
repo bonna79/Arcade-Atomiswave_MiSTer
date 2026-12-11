@@ -84,7 +84,8 @@ Known in every game for now:
 * The sound lacks the AICA's DSP effects (reverb, echo).
 * MiSTer's audio filter setting does nothing in this core: the filter is left out to make room on the FPGA. The core's
   sound is 18 dB below Flycast's level, so the games' loudest scenes (the fighting games' hits) do not clip.
-* Animal Basket, Block Pong-Pong and WaiWai Drive are made for an upright monitor: the core does not rotate the picture.
+* Animal Basket, Block Pong-Pong and WaiWai Drive are made for an upright monitor, as on the original hardware: turn the
+  display, and use Flip screen for the direction.
 * Starting a game takes a while: Main_MiSTer unpacks up to 320 MB of ROM, then the BIOS shows its own screens.
 
 Every release is first run at 115.7 MHz on the owner's MiSTer in all 27 games that boot (each watched for two and a half
