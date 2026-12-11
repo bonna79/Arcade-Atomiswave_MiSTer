@@ -818,8 +818,10 @@ module holly_pvr
 					else begin bg_a <= (rg_k == 3'd5) ? region_base + 23'd24 : bg_a + 23'd4; rg_k <= rg_k + 3'd1; tst <= T_RG; end
 				end
 			T_SHOW:
-				// a render to texture waits while the last one is being drawn (its buffer and target are in use)
-				if (!(sr_tex && rtt_job))
+				// a render to texture waits while the last one is still to be drawn or being drawn (its buffer and target are
+				// in use). Until 2026-12-11 it waited only while a drawing ran: one taken before the last one's first parity
+				// or between its two took its buffer and target, and the last one's rows were never all written.
+				if (!(sr_tex && rtt_held))
 				begin
 					if (!sr_tex) begin pend <= rb; have_pend <= 1'b1; end
 					else begin rtt_buf <= rb; rtt_cfg <= sr_cfg; rtt_new <= !built_p240 && !sr_cfg[11]; end
