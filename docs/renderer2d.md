@@ -777,6 +777,16 @@ says which textures and polygons it leaves out and why. What was wrong, in the o
     unchanged to the pixel. RTL = model on random scenes; `regress.sh` clean. (`r3d` prints what it draws at one
     pixel with `R3D_PROBE=x,y`.)
 
+12. Demolish Fist's intro: thin strips of sky inside the cabin window's white frame (the owner, 2026-12-10; 1,500
+    to 1,660 vblanks). The frame is three translucent layers within 0.001 of depth, their planes steep, so the
+    order by the tile's middle is wrong at some pixels: a faint glass layer (alpha 0x30) came first, wrote its depth,
+    and the solid white layer behind it failed the test. **Fixed** (2026-12-11): a translucent pixel that keeps half
+    or more of the destination in every channel (the destination's factor 128 or more) leaves the depth as it was,
+    like one that adds nothing; a layer behind it drawn late is then blended over it instead of lost. Pixels more
+    than 16 off `r3d` per pixel: Clay Challenge 21,255 -> 4,649, KOV dragon 615,196 -> 546,903, KOV attract 245,420
+    -> 228,755, Victory Furlong 18,991 -> 17,207, Demolish Fist's intro 119,885 -> 116,494, Bass Fishing 68,245 ->
+    67,562; Block Pong-Pong 136,376 -> 137,044; the rest unchanged. RTL = model; `regress.sh` clean.
+
 The fixes keep the ten 2D games' frames exactly as they were (`regress.sh`: the list builder against its model and
 the core against its model on every captured frame, word for word and pixel for pixel; the pictures against the
 floating-point path's the same as before), and the random scenes now include mipmapped VQ textures.

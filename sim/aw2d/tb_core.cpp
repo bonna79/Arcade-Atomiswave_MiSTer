@@ -154,11 +154,13 @@ static void drawPixel(const Prim& p, int x, int y, Px& px)
     if (!pass) return;
     int d[4] = { (int)(dc & 255), (int)((dc >> 8) & 255), (int)((dc >> 16) & 255), (int)(dc >> 24) };
     uint32_t out = 0;
+    bool faint = p.translucent;
     bool unseen = true;     // every channel: the source's term zero, the destination's factor whole
     for (int c = 0; c < 4; c++) {
         const int bs = mul8(s[c], factor(p.src, d[c], s[3], d[3])), fd = factor(p.dst, s[c], s[3], d[3]);
         out |= (uint32_t)add8(bs, mul8(d[c], fd)) << (8 * c);
         unseen = unseen && bs == 0 && fd == 255;
+        faint = faint && fd >= 128;
     }
     // A pixel that adds nothing (the source's term zero, the destination kept whole: source alpha / inverse source
     // alpha with alpha 0, an added black, ...) leaves the depth as it was (aw2d_core.sv): the chip sorts translucent
@@ -169,7 +171,7 @@ static void drawPixel(const Prim& p, int x, int y, Px& px)
     // depth only, so one drawn with the test "always" behind an opaque surface (Victory Furlong's flash over the
     // close-up, depth 0.02 on a horse at 0.043) leaves what is nearer in front of the layers after it; here its depth
     // let the next layer (the red veil at 0.025) through the horse.
-    px.valid = true; px.z = (p.nozw || unseen || (p.translucent && z < dz)) ? dz : z; px.argb = out;
+    px.valid = true; px.z = (p.nozw || unseen || faint || (p.translucent && z < dz)) ? dz : z; px.argb = out;
 }
 
 // ---------------------------------------------------------------------------------------------- the scene

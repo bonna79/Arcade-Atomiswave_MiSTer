@@ -554,7 +554,8 @@ module aw2d_core #(
     reg  [31:0]   bs, bd;                   // the blend's two products, per channel
     wire          p9_we = p9_v && ben_lo;
     // a pixel that adds nothing (the source's term zero, the destination kept whole) leaves the depth as it was
-    wire          p9_unseen = p9_dk && bs == 32'd0;
+    reg           p9_ft;                    // a translucent pixel that keeps more than half of the destination
+    wire          p9_unseen = (p9_dk && bs == 32'd0) || p9_ft;
     wire [64:0]   p9_d  = {1'b1, p9_unseen ? p9_dz : p9_z, add8(bs[31:24], bd[31:24]), add8(bs[23:16], bd[23:16]),
                            add8(bs[15:8], bd[15:8]), add8(bs[7:0], bd[7:0])};
     wire          w0 = rbuf ? fl_q : p9_we;
@@ -670,10 +671,12 @@ module aw2d_core #(
         p9_z  <= (c_nozw || (c_trl && pz < dst_z)) ? dst_z : pz;
         p9_dz <= dst_z;
         p9_dk <= 1'b1;
+        p9_ft <= c_trl;
         for (ch = 0; ch < 4; ch = ch + 1) begin
             bs[8 * ch +: 8] <= mul8(p8_c[8 * ch +: 8], factor(c_src, dst[8 * ch +: 8],  p8_c[31:24], dst[31:24]));
             bd[8 * ch +: 8] <= mul8(dst[8 * ch +: 8],  factor(c_dst, p8_c[8 * ch +: 8], p8_c[31:24], dst[31:24]));
             if (factor(c_dst, p8_c[8 * ch +: 8], p8_c[31:24], dst[31:24]) != 8'hff) p9_dk <= 1'b0;
+            if (!factor(c_dst, p8_c[8 * ch +: 8], p8_c[31:24], dst[31:24])[7]) p9_ft <= 1'b0;
         end
     end
 
