@@ -804,6 +804,16 @@ says which textures and polygons it leaves out and why. What was wrong, in the o
     pixels as plain ones (rules 11 and 12 are for the sorted case). The scoreboard at the top of the demo and
     "PUSH START BUTTON / CREDIT(S)" in the demo's bottom bar, both lost before, are there too. The tile bench reads
     the bit from the dump (`AW_PRESORT=0/1` overrides); `tb_pvr` writes the three registers. RTL = model.
+14. Dirty Pigskin Football's title: noise in its top 47 rows, 512 pixels wide, for about 0.7 s before the play demo
+    (the owner, 2026-12-10). Caught in the board's frame buffer (`work/board6/gamecap.sh`, `noisetl.sh`). After its
+    last title picture the game sends no polygons for 1.3 s and loads the demo, the first block (47,808 bytes = 46.7
+    rows of a 512-texel-wide texture) over the title's background texture, but still writes STARTRENDER every
+    frame, without flipping the frame buffers. The chip would draw the old lists again, with the new texels, into
+    the buffer that is not shown; Flycast draws nothing (its first STARTRENDER takes the TA context away). This
+    core, which shows whatever was rendered last, drew and showed it: on the board the texture's write, the texture
+    copy's pass and the frame buffer's change follow each other 17 ms apart. **Fixed** (2026-12-11): a STARTRENDER
+    for lists that one has drawn already (`taken`, cleared when new lists are begun in the buffer) raises render
+    done and draws nothing. `tb_pvr`'s modes unchanged.
 
 The fixes keep the ten 2D games' frames exactly as they were (`regress.sh`: the list builder against its model and
 the core against its model on every captured frame, word for word and pixel for pixel; the pictures against the

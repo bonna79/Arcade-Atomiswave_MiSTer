@@ -531,6 +531,13 @@ module holly_pvr
 	logic        have_shown, have_pend;
 	logic [31:0] bg_argb [0:3];
 	logic [31:0] bg_depth [0:3];
+	// A STARTRENDER has drawn the buffer's lists. Another one before new lists are sent draws nothing (render done is
+	// still raised), as Flycast, whose STARTRENDER takes the TA context away: on the chip it would draw the old lists
+	// again into the frame buffer the game is not showing. Dirty Pigskin Football asks for a render every frame while
+	// it loads its demo over the title's textures for 1.3 s, with no lists sent and no buffer flip: this core, which
+	// shows whatever was rendered last, showed the title with 47 rows of its background texture overwritten (the
+	// owner's noise at the top, 2026-12-10).
+	logic [3:0]  taken;
 	logic        presort_b [0:3];       // the picture's translucent polygons are drawn as sent
 	logic [2:0]  rg_k;                  // the region array's word being read: 0 to 5 of the first entry, 6 the second's first
 	logic        rg_p, rg_e;            // the first entry's pre-sort bit; its lists so far all empty
@@ -686,6 +693,7 @@ module holly_pvr
 				for (int b = 0; b < 4; b++) if (key[b] == nk) key[b] <= 4'hF;
 				key[f] <= nk;
 				ready[f] <= 1'b0;
+				taken[f] <= 1'b0;
 				building <= 1'b1;
 				built_p240 <= ahd ? li_p240 : p240;
 				lb_start <= 1'b1;
@@ -721,7 +729,7 @@ module holly_pvr
 					rb_ok <= 1'b0;
 					d = wdel;
 					for (int b = 0; b < 4; b++)
-						if (key[b] == sr_bg_v[66:63] && (ready[b] || (building && bb == 2'(b))))
+						if (key[b] == sr_bg_v[66:63] && (ready[b] || (building && bb == 2'(b))) && !taken[b])
 						begin
 							rb <= 2'(b); rb_ok <= 1'b1;
 							d = (building && bb == 2'(b)) ? wdel : bufdel[b];
@@ -734,6 +742,7 @@ module holly_pvr
 			T_FIN:
 			begin
 				snap_flip <= rb_ok;
+				if (rb_ok) taken[rb] <= 1'b1;
 				if (!rb_ok) tst <= T_IDLE;
 				else
 				begin
@@ -825,7 +834,7 @@ module holly_pvr
 		end
 		if (rst)
 		begin
-			tst <= T_IDLE; building <= 1'b0; ready <= '0; rd_run <= 1'b0; init_wait <= 1'b0; have_pend <= 1'b0; lbf_req <= 1'b0;
+			tst <= T_IDLE; building <= 1'b0; ready <= '0; taken <= '0; rd_run <= 1'b0; init_wait <= 1'b0; have_pend <= 1'b0; lbf_req <= 1'b0;
 			fw <= 1'b0; rd_hold <= '0; pel <= '0;
 			in_pic <= 1'b0; ahd <= 1'b0; lz <= 1'b0; init2 <= 1'b0; occ <= '0; left <= '0; in_rst <= 1'b0;
 			have_shown <= 1'b0; shown <= 2'd0; sr_pend <= 1'b0; ifin <= 1'b0;
