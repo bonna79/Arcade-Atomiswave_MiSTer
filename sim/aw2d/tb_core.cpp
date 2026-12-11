@@ -742,6 +742,9 @@ static uint64_t laneClash;      // clocks a pixel spent in B2 with its lines the
 static const char *stName[16] = { "idle", "header", "header wait", "list", "list wait", "sort start", "sort read", "sort out",
     "entry", "record", "settle", "walk", "drain", "tile end", "last", "swap" };
 
+// AW_ROWT=1 with -dump: when the first field's pixels of each tile row left the core, against the beam (480i: a
+// field's line is 5,148 clocks at 81 MHz, the first one shown about 22 lines after the blank's start, 16 lines a tile row)
+static bool rowT; static uint64_t rowT0, rowLast[2][15], rowFirst[2][15];
 static void tick()
 {
     // memories: answer a request some clocks later, then a beat a clock (with pauses when busyPct is set)
@@ -787,6 +790,7 @@ static void tick()
     if (top->fb_valid) {
         uint32_t i = top->fb_y * W + top->fb_x;
         if (i < rtlImg.size()) rtlImg[i] = top->fb_rgb;
+        if (rowT && top->fb_y < 480) { auto &f = rowFirst[top->fb_y & 1][top->fb_y / 32]; if (!f) f = cycles; rowLast[top->fb_y & 1][top->fb_y / 32] = cycles; }
     }
 }
 
@@ -879,7 +883,13 @@ int main(int argc, char **argv)
         if (lists && !loadLists(lists)) return 2;
         uint64_t c0 = cycles;
         memset(prof, 0, sizeof(prof)); profWalkHeld = profBack = profBook = 0;
+        rowT = getenv("AW_ROWT") != nullptr; rowT0 = cycles;
         runScene(0, ppm);
+        if (rowT) for (int r = 0; r < 15; r++) {
+            const int t0 = rowFirst[0][0] < rowFirst[1][0] ? 0 : 1;
+            printf("row %2d: first field's first pixel out at %7llu, last at %7llu; the beam reaches the row at %7d\n", r,
+                   (unsigned long long)(rowFirst[t0][r] - rowT0), (unsigned long long)(rowLast[t0][r] - rowT0), (22 + 16 * r) * 5148);
+        }
         printf("%d rectangles, %d triangles (%d not flat, %d with textures the core lacks, %d steps clamped), %d skipped; "
                "%d tile entries, at most %d a tile, %d dropped; %llu clocks a field; %llu pixels differ\n",
                nRect, nTri, nNotFlat, nUnsupTex, nClampedStep, nSkipped, tileInstances, maxEntries, droppedEntries,
