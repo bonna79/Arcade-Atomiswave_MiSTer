@@ -96,6 +96,7 @@ static int factor(int f, int other, int sa, int da)
                  case 4: return sa; case 5: return 255 - sa; case 6: return da; default: return 255 - da; }
 }
 struct Px { bool valid; uint32_t z, argb; };
+static bool preSort;                        // the region array's pre-sort bit: translucent polygons drawn as sent
 static uint64_t zStat[2][2];                // per field: depth tests [opaque/translucent][failed/passed] (the hidden share)
 static int probeX = -1, probeY = -1;       // -probe x,y: what the model draws at this pixel, primitive by primitive
 static void drawPixel(const Prim& p, int x, int y, Px& px)
@@ -154,7 +155,8 @@ static void drawPixel(const Prim& p, int x, int y, Px& px)
     if (!pass) return;
     int d[4] = { (int)(dc & 255), (int)((dc >> 8) & 255), (int)((dc >> 16) & 255), (int)(dc >> 24) };
     uint32_t out = 0;
-    bool faint = p.translucent;
+    const bool trl = p.translucent && !preSort;     // a picture sorted by the game: a plain depth buffer
+    bool faint = trl;
     bool unseen = true;     // every channel: the source's term zero, the destination's factor whole
     for (int c = 0; c < 4; c++) {
         const int bs = mul8(s[c], factor(p.src, d[c], s[3], d[3])), fd = factor(p.dst, s[c], s[3], d[3]);
@@ -171,7 +173,7 @@ static void drawPixel(const Prim& p, int x, int y, Px& px)
     // depth only, so one drawn with the test "always" behind an opaque surface (Victory Furlong's flash over the
     // close-up, depth 0.02 on a horse at 0.043) leaves what is nearer in front of the layers after it; here its depth
     // let the next layer (the red veil at 0.025) through the horse.
-    px.valid = true; px.z = (p.nozw || unseen || faint || (p.translucent && z < dz)) ? dz : z; px.argb = out;
+    px.valid = true; px.z = (p.nozw || unseen || faint || (trl && z < dz)) ? dz : z; px.argb = out;
 }
 
 // ---------------------------------------------------------------------------------------------- the scene
@@ -387,7 +389,7 @@ static void renderModel(int field, std::vector<uint32_t>& img)
         uint32_t ptr = (uint32_t)(h >> 32) & 0xffffff;
         std::vector<uint64_t> ents(lm.begin() + ptr, lm.begin() + ptr + nop);
         for (int i = 0; i < ntr; i++) ents.push_back(lm[ptr + 1535 - i]);
-        std::stable_sort(ents.begin() + nop, ents.end(), [](uint64_t a, uint64_t b) { return (uint32_t)a < (uint32_t)b; });
+        if (!preSort) std::stable_sort(ents.begin() + nop, ents.end(), [](uint64_t a, uint64_t b) { return (uint32_t)a < (uint32_t)b; });
         Px tile[32][32];
         memset(tile, 0, sizeof(tile));
         int tx0 = (t % TW) * 32, ty0 = (t / TW) * 32;
@@ -628,6 +630,19 @@ static bool loadDump(const char *path)
     if (head[0] == 0x32445741 && fread(&n, 4, 1, f) == 1 && (regs.resize(n), fread(regs.data(), 1, n, f) == n) &&
         fread(&n, 4, 1, f) == 1) {
         if (regs.size() >= 0x7c) memcpy(&cullVal, &regs[0x78], 4);      // FPU_CULL_VAL
+        if (regs.size() >= 0x9c) {
+            // Who sorts the translucent polygons (Flycast's getRegionSettings): ISP_FEED_CFG bit 0 with the short region
+            // entries, else bit 29 of the region array's first entry that has a list (the first may be a dummy)
+            auto reg = [&](uint32_t a) { uint32_t v; memcpy(&v, &regs[a], 4); return v; };
+            auto rd32 = [&](uint32_t a) { uint32_t o = ((a & 0x3ffffc) << 1) | ((a >> 22) & 1) << 2, v; memcpy(&v, &vram[o], 4); return v; };
+            if (!((reg(0x7c) >> 21) & 1)) preSort = reg(0x98) & 1;
+            else {
+                uint32_t a = reg(0x2c) & 0x7ffffc; bool empty = true;
+                for (int i = 1; i <= 5; i++) if (!(rd32(a + 4 * i) & 0x80000000u)) empty = false;
+                preSort = (rd32(empty ? a + 24 : a) >> 29) & 1;
+            }
+        }
+        if (const char *e = getenv("AW_PRESORT")) preSort = atoi(e) != 0;
         taStream.resize(n / 4);
         if (fread(taStream.data(), 4, taStream.size(), f) != taStream.size()) return false;
     }
@@ -809,7 +824,7 @@ static void runScene(int s, const char *ppm)
         std::vector<uint32_t> model;
         renderModel(field, model);
         rtlImg.assign(W * H, 0xdeadbeef);
-        top->hdr_base = hdrBase; top->bg_argb = bgArgb; top->bg_depth = bgDepth; top->field = field;
+        top->hdr_base = hdrBase; top->bg_argb = bgArgb; top->bg_depth = bgDepth; top->presort = preSort; top->field = field;
         uint64_t c0 = cycles, f0 = txFills;
         top->start = 1; tick(); top->start = 0;
         while (top->busy && cycles - c0 < 80000000) tick();

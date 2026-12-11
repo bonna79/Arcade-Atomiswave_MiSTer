@@ -103,7 +103,15 @@ module holly_pvr
 		A_SPG_VBLANK = 11'h037, A_PAL_RAM_CTRL = 11'h042, A_SPG_STATUS = 11'h043, A_TA_ISP_BASE = 11'h04A,
 		A_TA_ITP_CURRENT = 11'h04E, A_TA_LIST_INIT = 11'h051, A_TA_NEXT_OPB = 11'h04D, A_TA_NEXT_OPB_INIT = 11'h059,
 		A_FB_R_SOF1 = 11'h014, A_FB_R_SOF2 = 11'h015, A_FB_R_SIZE = 11'h017, A_FB_W_SOF1 = 11'h018,
-		A_FB_W_CTRL = 11'h012, A_FB_W_LINESTRIDE = 11'h013, A_FB_X_CLIP = 11'h01A, A_FB_Y_CLIP = 11'h01B;
+		A_FB_W_CTRL = 11'h012, A_FB_W_LINESTRIDE = 11'h013, A_FB_X_CLIP = 11'h01A, A_FB_Y_CLIP = 11'h01B,
+		A_REGION_BASE = 11'h00B, A_FPU_PARAM_CFG = 11'h01F, A_ISP_FEED_CFG = 11'h026;
+	// Who sorts a picture's translucent polygons (Flycast's getRegionSettings): with the short region entries
+	// (FPU_PARAM_CFG bit 21 clear) ISP_FEED_CFG bit 0, else bit 29 of the region array's first entry that has a list
+	// (the first may be a dummy with none). Set: the game sends them in drawing order and the core must not sort
+	// (Dirty Pigskin Football, alone of the games profiled: its guide panel is sent before its text, both nearer
+	// than everything, and sorted by depth the panel covered the text).
+	logic [22:0] region_base;
+	logic        rg_type2, feed_presort;
 	logic        copy_mode, fc_reading, fc_rd, bg_req, bg_out;   // the frame-buffer copy (below)
 	logic [25:0] fc_raddr;
 	logic [7:0]  fc_rburst;
@@ -165,6 +173,9 @@ module holly_pvr
 				A_PARAM_BASE: param_base <= r_wdata;
 				A_ISP_BACKGND_D: isp_backgnd_d <= r_wdata;
 				A_ISP_BACKGND_T: isp_backgnd_t <= r_wdata;
+				A_REGION_BASE: region_base <= {r_wdata[22:2], 2'd0};
+				A_FPU_PARAM_CFG: rg_type2 <= r_wdata[21];
+				A_ISP_FEED_CFG: feed_presort <= r_wdata[0];
 				A_FPU_SHAD_SCALE: fpu_shad_scale <= r_wdata;
 				A_SPG_HBLANK_INT: spg_hblank_int <= r_wdata & 32'h03FF_33FF;
 				A_SPG_VBLANK_INT: spg_vblank_int <= r_wdata;
@@ -220,6 +231,7 @@ module holly_pvr
 		begin
 			// Flycast's Regs_Reset
 			param_base <= '0; isp_backgnd_d <= '0; isp_backgnd_t <= '0; fpu_shad_scale <= '0;
+			region_base <= '0; rg_type2 <= 1'b0; feed_presort <= 1'b0;
 			spg_hblank_int <= 32'h031D_0000; spg_vblank_int <= 32'h0015_0104; spg_control <= '0;
 			spg_load <= 32'h0106_0359; spg_vblank <= 32'h0150_0104; pal_ctrl <= '0; ta_isp_base <= '0; ta_itp <= '0;
 			vo_blank <= 1'b1;
@@ -519,6 +531,9 @@ module holly_pvr
 	logic        have_shown, have_pend;
 	logic [31:0] bg_argb [0:3];
 	logic [31:0] bg_depth [0:3];
+	logic        presort_b [0:3];       // the picture's translucent polygons are drawn as sent
+	logic [2:0]  rg_k;                  // the region array's word being read: 0 to 5 of the first entry, 6 the second's first
+	logic        rg_p, rg_e;            // the first entry's pre-sort bit; its lists so far all empty
 	logic [31:0] bufwords [0:3];
 	// render done after Flycast's delay (at 81 MHz: 182,250 clocks plus 40.5 a byte, at most 607,500), worked out when a
 	// buffer's word count is kept (bufdel) and for the picture being built a clock late (wdel), so that STARTRENDER only
@@ -532,7 +547,7 @@ module holly_pvr
 	logic [21:0] wdel;
 	always_ff @(posedge clk) wdel <= rdelay(words);     // (bufdel takes it too: the last word came clocks before)
 	logic        ifin;                  // a TA_LIST_INIT finishes the picture still being built before it starts its own
-	typedef enum logic [3:0] { T_IDLE, T_FIN, T_FINW, T_BG0, T_BG0W, T_BGT, T_BGTW, T_BG1, T_BG1W, T_BIAS, T_SHOW } tst_t;
+	typedef enum logic [3:0] { T_IDLE, T_FIN, T_FINW, T_BG0, T_BG0W, T_BGT, T_BGTW, T_BG1, T_BG1W, T_BIAS, T_RG, T_RGW, T_SHOW } tst_t;
 	tst_t tst;
 	logic [1:0]  rb;                    // the buffer STARTRENDER asked for
 	logic        rb_ok;
@@ -775,7 +790,24 @@ module holly_pvr
 					tst <= T_BIAS;
 				end
 			T_BIAS:                             // the depth, as FillBGP biases it
-				if (bias_done) begin bg_depth[rb] <= bias_q; tst <= T_FINW; end
+				if (bias_done)
+				begin
+					bg_depth[rb] <= bias_q;
+					if (!rg_type2) begin presort_b[rb] <= feed_presort; tst <= T_FINW; end
+					else begin bg_a <= region_base; rg_k <= 3'd0; rg_e <= 1'b1; tst <= T_RG; end
+				end
+			// the region array: the first entry's pre-sort bit and whether any of its five lists is there, else the second's
+			T_RG:
+				if (bg_req && !m_busy[5]) tst <= T_RGW;
+			T_RGW:
+				if (m_rvalid[5])
+				begin
+					if (rg_k == 3'd0) rg_p <= bg_word[29];
+					else rg_e <= rg_e && bg_word[31];
+					if (rg_k == 3'd6) begin presort_b[rb] <= bg_word[29]; tst <= T_FINW; end
+					else if (rg_k == 3'd5 && !(rg_e && bg_word[31])) begin presort_b[rb] <= rg_p; tst <= T_FINW; end
+					else begin bg_a <= (rg_k == 3'd5) ? region_base + 23'd24 : bg_a + 23'd4; rg_k <= rg_k + 3'd1; tst <= T_RG; end
+				end
 			T_SHOW:
 				// a render to texture waits while the last one is being drawn (its buffer and target are in use)
 				if (!(sr_tex && rtt_job))
@@ -798,7 +830,7 @@ module holly_pvr
 			in_pic <= 1'b0; ahd <= 1'b0; lz <= 1'b0; init2 <= 1'b0; occ <= '0; left <= '0; in_rst <= 1'b0;
 			have_shown <= 1'b0; shown <= 2'd0; sr_pend <= 1'b0; ifin <= 1'b0;
 			bb <= 2'd0;
-			for (int b = 0; b < 4; b++) begin key[b] <= 4'hF; bg_argb[b] <= '0; bg_depth[b] <= '0; end
+			for (int b = 0; b < 4; b++) begin key[b] <= 4'hF; bg_argb[b] <= '0; bg_depth[b] <= '0; presort_b[b] <= 1'b0; end
 			built_p240 <= p240;
 		end
 	end
@@ -875,7 +907,7 @@ module holly_pvr
 	wire  [23:0] sb24 = {2'd0, dbuf, 20'd0};
 	aw2d_core u_core (
 		.clk, .rst, .start(c_start), .field(c_field), .hdr_base(sb24), .bg_argb(bg_argb[dbuf]),
-		.bg_depth(bg_depth[dbuf]), .busy(c_busy),
+		.bg_depth(bg_depth[dbuf]), .presort(presort_b[dbuf]), .busy(c_busy),
 		.lm_req, .lm_addr, .lm_len, .lm_ack, .lm_valid, .lm_data(m_rdata),
 		.pal_ctrl(pal_ctrl_r), .pal_we, .pal_waddr, .pal_wdata,
 		.tx_req, .tx_addr, .tx_beats, .tx_ack, .tx_valid, .tx_data(m_rdata),
@@ -1048,8 +1080,8 @@ module holly_pvr
 	assign fc_wr = fs == F_WR;
 	wire  [8:0]  fwb_n = fwb + 9'(fwtake);
 	assign fc_reading = (fs == F_RD || fs == F_RDW);
-	assign bg_out = (tst == T_BG0W || tst == T_BG1W);
-	assign bg_req = (tst == T_BG0 || tst == T_BGT || tst == T_BG1) && !fc_reading;
+	assign bg_out = (tst == T_BG0W || tst == T_BG1W || tst == T_RGW);
+	assign bg_req = (tst == T_BG0 || tst == T_BGT || tst == T_BG1 || tst == T_RG) && !fc_reading;
 	assign fc_rd = (fs == F_RD) && !bg_out;
 	assign fc_raddr = VRAM_BASE + {6'd0, fsrc[21:2]};
 	assign fc_rburst = {1'b0, fn};

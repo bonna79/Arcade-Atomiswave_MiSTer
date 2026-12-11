@@ -786,6 +786,24 @@ says which textures and polygons it leaves out and why. What was wrong, in the o
     than 16 off `r3d` per pixel: Clay Challenge 21,255 -> 4,649, KOV dragon 615,196 -> 546,903, KOV attract 245,420
     -> 228,755, Victory Furlong 18,991 -> 17,207, Demolish Fist's intro 119,885 -> 116,494, Bass Fishing 68,245 ->
     67,562; Block Pong-Pong 136,376 -> 137,044; the rest unchanged. RTL = model; `regress.sh` clean.
+    The same rule cures two faults found after it: Demolish Fist's boot, wedges in the heel plate for about ten
+    pictures after it lands (seen only on the board: the core's vertex values differ from the emulator's in the last
+    places, enough to turn the layers' order; drawn from the board's own polygon words read out of DDR3), and Block
+    Pong-Pong's paddle, a hole where the hit's glow lies over it (frame 2,965 of the dense capture).
+13. Dirty Pigskin Football's guide panel in the play demo ("DEFENSE / DIVING TACKLE / ..."): the text dim, hard to
+    read (the owner, 2026-12-10, photo 37; missed until 12-11). The game is the only one of those profiled that
+    asks the chip **not** to sort its translucent polygons: bit 29 (pre-sort) of its region array's entries is set
+    (the long entries, FPU_PARAM_CFG bit 21; with the short ones the bit is ISP_FEED_CFG's bit 0), so the chip draws
+    them in the order sent, as a plain depth buffer. It sends the dark panel (depth 0.9, test always) and then the
+    white text (depth 0.5, test always); sorted far to near, the panel covered the text. `r3d -sort pixel` drew it
+    dim too: a reference that sorts is no reference for this game. **Fixed** (2026-12-11): `holly_pvr.sv` keeps
+    REGION_BASE, FPU_PARAM_CFG's bit 21 and ISP_FEED_CFG's bit 0, and at STARTRENDER, after the background, reads
+    the region array's first entry over the 32-bit path (and the second's first word if the first has no list:
+    the games put a dummy there; Flycast's `getRegionTileAddrAndSize`); the bit goes with the picture's buffer to
+    `aw2d_core` (`presort`), which then skips its sort (the entries are drawn as sent) and takes its translucent
+    pixels as plain ones (rules 11 and 12 are for the sorted case). The scoreboard at the top of the demo and
+    "PUSH START BUTTON / CREDIT(S)" in the demo's bottom bar, both lost before, are there too. The tile bench reads
+    the bit from the dump (`AW_PRESORT=0/1` overrides); `tb_pvr` writes the three registers. RTL = model.
 
 The fixes keep the ten 2D games' frames exactly as they were (`regress.sh`: the list builder against its model and
 the core against its model on every captured frame, word for word and pixel for pixel; the pictures against the

@@ -135,7 +135,7 @@ module aw2d_sys (
 	logic [8:0]  fb_y;
 	logic [23:0] fb_rgb;
 	aw2d_core u_core (
-		.clk, .rst(hold), .start(c_start), .field(c_field), .hdr_base(24'd0), .bg_argb, .bg_depth, .busy(c_busy),
+		.clk, .rst(hold), .start(c_start), .field(c_field), .hdr_base(24'd0), .bg_argb, .bg_depth, .presort(1'b0), .busy(c_busy),
 		.lm_req, .lm_addr, .lm_len, .lm_ack, .lm_valid, .lm_data(m_rdata),
 		.pal_ctrl, .pal_we, .pal_waddr, .pal_wdata,
 		.tx_req, .tx_addr, .tx_beats, .tx_ack, .tx_valid, .tx_data(m_rdata),

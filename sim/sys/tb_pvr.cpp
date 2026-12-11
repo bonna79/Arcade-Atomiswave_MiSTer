@@ -202,7 +202,7 @@ int main(int argc, char **argv)
 	for (u32 a = 0; a < head[10]; a += 8) { u64 w; memcpy(&w, &d[vramAt + a], 8); ddr.word((u32)((VRAM + a) >> 3)) = w; }
 	t->rst = 1; for (int i = 0; i < 10; i++) tick(); t->rst = 0; tick();
 	// the registers the logic uses, then the palette
-	static const u32 regs[] = { 0x020, 0x088, 0x08C, 0x074, 0x0C8, 0x0CC, 0x0D0, 0x0D8, 0x0DC, 0x108, 0x0E4 };
+	static const u32 regs[] = { 0x02C, 0x07C, 0x098, 0x020, 0x088, 0x08C, 0x074, 0x0C8, 0x0CC, 0x0D0, 0x0D8, 0x0DC, 0x108, 0x0E4 };
 	for (u32 r : regs) reg(true, r, preg(r));
 
 	for (u32 i = 0; i < 1024; i++) reg(true, 0x1000 + 4 * i, rd32(palAt + 4 * i));

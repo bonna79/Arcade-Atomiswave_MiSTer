@@ -54,6 +54,7 @@ module aw2d_core #(
     input      [23:0] hdr_base,
     input      [31:0] bg_argb,
     input      [31:0] bg_depth,
+    input             presort,              // the game sends this picture's translucent polygons in drawing order (held)
     output reg        busy,
     output reg        lm_req,               // read lm_len words from lm_addr; held until lm_ack
     output reg [23:0] lm_addr,
@@ -220,7 +221,9 @@ module aw2d_core #(
     wire  [2:0]  c_src      = ctl[8:6];
     wire  [2:0]  c_dst      = ctl[11:9];
     wire         c_nozw     = ctl[12];
-    wire         c_trl      = ctl[60];      // from the translucent list: its pixels never put the depth back
+    // from the translucent list: its pixels never put the depth back. Not in a picture the game sorted itself
+    // (presort): there the chip draws the translucent polygons as a plain depth buffer would, in the order sent.
+    wire         c_trl      = ctl[60] && !presort;
     wire  [2:0]  c_zmode    = ctl[15:13];
     wire  [1:0]  c_shade    = ctl[17:16];
 
@@ -887,8 +890,8 @@ module aw2d_core #(
                     if (e + 11'd1 == n_all) begin
                         e    <= 11'd0;
                         mw   <= 11'd1; mi <= n_op; msrc <= 1'b0; sres <= 1'b0;
-                        st <= (n_op + 11'd1 < n_all && (tr_uns || tr_last_uns)) ? S_MS : S_ENT;
-                        if (!(n_op + 11'd1 < n_all && (tr_uns || tr_last_uns))) begin pf_e <= 11'd0; pf_run <= 1'b1; end
+                        st <= (n_op + 11'd1 < n_all && (tr_uns || tr_last_uns) && !presort) ? S_MS : S_ENT;
+                        if (!(n_op + 11'd1 < n_all && (tr_uns || tr_last_uns) && !presort)) begin pf_e <= 11'd0; pf_run <= 1'b1; end
                     end
                 end
             end
