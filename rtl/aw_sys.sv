@@ -38,7 +38,9 @@ module aw_sys
 	input  logic [3:0]  pad_present,
 	input  logic [18:0] gun_aim [0:1],  // the light guns (aw_guns.sv): { y of 480, x of 640 }
 	input  logic [1:0]  gun_trig,
-	output logic [7:0]  hdr_flags,      // the header's fourth word: bit 0 a light-gun game (guns on Maple buses 2 and 3)
+	input  logic [31:0] pad_axis [0:1], // an analogue game's axes 2 to 5 (holly_maple.sv), players 1 and 2
+	output logic [7:0]  hdr_flags,      // the header's fourth word: bit 0 a light-gun game (guns on Maple buses 2 and 3),
+	                                    // bits 2:1 an analogue game (1 paddles, 2 a wheel: controllers on buses 2 and 3)
 	input  logic [3:0]  coin,
 
 	input  logic        p240,
@@ -487,9 +489,21 @@ module aw_sys
 	assign ch2_done = c2d_done;
 	// a light-gun game's guns are on buses 2 and 3 (Flycast's createAtomiswaveDevices)
 	wire [3:0] gun_bus = hdr_flags[0] ? 4'b1100 : 4'b0000;
+	// an analogue game's axes come from controllers of their own on buses 2 and 3, player 1's and player 2's (the same)
+	wire        ana = hdr_flags[2:1] != 2'd0;
+	wire [3:0]  ana_bus = ana ? 4'b1100 : 4'b0000;
+	logic [15:0] mpad [0:3];
+	logic [31:0] maxis [0:3];
+	always_comb
+	begin
+		mpad[0] = pad[0]; mpad[1] = pad[1];
+		mpad[2] = ana ? pad[0] : pad[2]; mpad[3] = ana ? pad[1] : pad[3];
+		maxis[0] = 32'h8080_8080; maxis[1] = 32'h8080_8080;
+		maxis[2] = ana ? pad_axis[0] : 32'h8080_8080; maxis[3] = ana ? pad_axis[1] : 32'h8080_8080;
+	end
 	holly_maple u_maple (
-		.clk, .rst(rst_core), .start(md_start), .mdstar, .mmsel, .present(pad_present | gun_bus), .pad, .done(md_done),
-		.gun(gun_bus), .gun_trig({gun_trig, 2'b00}), .occ_set(lg_set), .occ_bus(lg_bus), .occ_end(lg_vbo),
+		.clk, .rst(rst_core), .start(md_start), .mdstar, .mmsel, .present(pad_present | gun_bus | ana_bus), .pad(mpad), .done(md_done),
+		.axis(maxis), .gun(gun_bus), .gun_trig({gun_trig, 2'b00}), .occ_set(lg_set), .occ_bus(lg_bus), .occ_end(lg_vbo),
 		.m_rd(m_rd[10]), .m_we(m_we[10]), .m_addr(m_addr[10]), .m_burst(m_burst[10]), .m_wdata(m_wdata[10]),
 		.m_be(m_be[10]), .m_busy(m_busy[10]), .m_rvalid(m_rvalid[10]), .m_rdata(r_maple)
 	);

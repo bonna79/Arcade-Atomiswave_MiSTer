@@ -119,10 +119,10 @@ localparam CONF_STR = {
 	"T[12],Service menu;",
 	"-;",
 	"H2O[46:45],Crosshair,Off,P1,P2,P1+P2;",
-	"H2O[48:47],P1 stick,Auto,Aim,D-pad;",
-	"H2O[50:49],P2 stick,Auto,Aim,D-pad;",
-	"H2O[52:51],Mouse aims,P1,P2,Off;",
-	"H2-;",
+	"H3O[48:47],P1 stick,Auto,Aim,D-pad;",
+	"H3O[50:49],P2 stick,Auto,Aim,D-pad;",
+	"H3O[52:51],Mouse aims,P1,P2,Off;",
+	"H3-;",
 `ifndef MISTER_DEBUG_NOHDMI
 	"O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
 	"O[34:32],Scale,Normal,V-Integer,HV-Integer,Narrower HV-Integer,HV-Integer+;",
@@ -166,6 +166,7 @@ wire  [15:0] joystick_l_analog_0, joystick_l_analog_1;
 wire  [24:0] ps2_mouse;
 wire   [7:0] hdr_flags;         // the game's header (tools/aw_rom/mkmra.py): bit 0 a light-gun game
 wire         gun_game;          // a light-gun game is loaded: its OSD lines, its inputs (below)
+wire         pdl_game, whl_game; // a paddle game, a driving game: their controllers' analogue axes (below)
 
 wire         ioctl_upload;
 wire   [7:0] nv_rdata;
@@ -180,8 +181,9 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 
 	.buttons(buttons),
 	.status(status),
-	.status_menumask({13'd0, ~gun_game, status[2], direct_video}),   // 1: 240p chosen, the 480i lines greyed out;
-	                                                                  // 2: not a gun game, its lines hidden
+	.status_menumask({12'd0, ~(gun_game | pdl_game), ~gun_game, status[2], direct_video}),
+	// 1: 240p chosen, the 480i lines greyed out; 2: not a gun game, the crosshair's line hidden; 3: neither a gun nor
+	// a paddle game, the aim's lines hidden
 	.forced_scandoubler(forced_scandoubler),
 	.direct_video(direct_video),
 	.gamma_bus(gamma_bus),
@@ -225,6 +227,8 @@ begin
 	if (game_dl_d && !game_dl) loaded <= 1'b1;
 end
 assign gun_game = loaded && hdr_flags[0];
+assign pdl_game = loaded && hdr_flags[2:1] == 2'd1;
+assign whl_game = loaded && hdr_flags[2:1] == 2'd2;
 
 // The backup SRAM to and from the SD card (as the owner's PGM2 and Atari GX2 cores): a game's load clears it first (the
 // last game's must not stay), Main_MiSTer then sends the saved file if there is one (index 4); the core asks it to
@@ -293,6 +297,28 @@ assign pad[1] = gun_game ? gunpad(awpad(joystick_1), gun_pump[1]) : awpad(joysti
 assign pad[2] = awpad(joystick_2);
 assign pad[3] = awpad(joystick_3);
 wire  [3:0] coin = {joystick_3[10], joystick_2[10], joystick_1[10], joystick_0[10]};
+// The analogue games' axes 2 to 5 (holly_maple.sv), as Flycast's per-game tables (naomi_roms_input.h):
+//   Block Pong-Pong: X inverted, Y, X, Y of the player's paddle: the position aw_guns.sv holds, moved by the stick
+//     (its position), the d-pad (four steps a field) or the mouse
+//   the driving games: the wheel, the accelerator, the brake, 0x80. The wheel is the stick's X, or all the way while
+//     the d-pad is held; the pedals are buttons 2 and 3, all the way down
+wire [15:0] pdl_pos [0:1];
+function automatic [7:0] ainv(input [7:0] v);
+	ainv = (v == 8'd0) ? 8'hFF : 8'd0 - v;
+endfunction
+function automatic [31:0] whl_axis(input [31:0] j, input [15:0] a);
+	logic [7:0] m, st;
+	begin
+		m = a[7] ? 8'd0 - a[7:0] : a[7:0];
+		st = j[1] ? 8'h00 : j[0] ? 8'hFF : (m >= 8'd8) ? a[7:0] ^ 8'h80 : 8'h80;
+		whl_axis = {8'h80, {8{j[6]}}, {8{j[5]}}, st};
+	end
+endfunction
+wire [31:0] pad_axis [0:1];
+assign pad_axis[0] = whl_game ? whl_axis(joystick_0, joystick_l_analog_0)
+                              : {pdl_pos[0][15:8], pdl_pos[0][7:0], pdl_pos[0][15:8], ainv(pdl_pos[0][7:0])};
+assign pad_axis[1] = whl_game ? whl_axis(joystick_1, joystick_l_analog_1)
+                              : {pdl_pos[1][15:8], pdl_pos[1][7:0], pdl_pos[1][15:8], ainv(pdl_pos[1][7:0])};
 
 ///////////////////////   THE MACHINE   ///////////////////////
 
@@ -323,7 +349,7 @@ wire signed [15:0] audio_l, audio_r;
 aw_sys #(.PCLK_NUM(55), .PCLK_DEN(81), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
 	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(~pll_locked), .rst(hold), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
-	.pad(pad), .pad_present(4'b0011), .coin(coin), .gun_aim(gun_aim), .gun_trig(gun_trig), .hdr_flags(hdr_flags),
+	.pad(pad), .pad_present(4'b0011), .coin(coin), .gun_aim(gun_aim), .gun_trig(gun_trig), .pad_axis(pad_axis), .hdr_flags(hdr_flags),
 	.p240(status[2]), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(~gun_game), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
 	.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
 	.audio_l, .audio_r,
@@ -350,7 +376,7 @@ assign AUDIO_R = audio_r;
 wire [23:0] gun_rgb;
 aw_guns u_guns
 (
-	.clk(clk_sys), .rst(hold | ~gun_game),
+	.clk(clk_sys), .rst(hold | ~(gun_game | pdl_game)), .fast(pdl_game), .pos0(pdl_pos[0]), .pos1(pdl_pos[1]),
 	.joy0(joystick_0), .joy1(joystick_1), .ana0(joystick_l_analog_0), .ana1(joystick_l_analog_1), .mouse(ps2_mouse),
 	.mode0(status[48:47]), .mode1(status[50:49]), .ms_who(status[52:51]), .flip(status[14]),
 	.aim0(gun_aim[0]), .aim1(gun_aim[1]), .trig(gun_trig), .pump(gun_pump),

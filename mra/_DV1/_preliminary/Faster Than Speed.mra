@@ -3,7 +3,7 @@
   <setname>ftspeed</setname>
   <rbf>AtomiswaveDV1</rbf>
   <mameversion>0289</mameversion>
-  <buttons names="Boost,-,-,-,-,Start,Coin,Test,Service" default="A,Start,Select,-,-" count="1"/>
+  <buttons names="Boost,Gas,Brake,-,-,Start,Coin,Test,Service" default="Y,A,B,Start,Select,-,-" count="3"/>
   <!-- made by tools/aw_rom/mkmra.py: the BIOS and the cartridge into DDR3, then the header, which starts the
        machine; your own ROM sets in games/mame (ftspeed.zip and awbios.zip) -->
   <rom index="2" zip="awbios.zip|ftspeed.zip" md5="none" address="0x24020000">
@@ -34,6 +34,6 @@
   <!-- the backup SRAM (settings, scores) from and to config/nvram/<this file name>.nvm, before the header -->
   <nvram index="4" size="131072"/>
   <rom index="1" md5="none" address="0x24000000">
-    <part>41 57 47 31 6B 00 00 00 00 00 00 09 00 00 00 00 66 74 73 70 65 65 64 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
+    <part>41 57 47 31 6B 00 00 00 00 00 00 09 04 00 00 00 66 74 73 70 65 65 64 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
   </rom>
 </misterromdescription>

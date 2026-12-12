@@ -8,7 +8,8 @@
 // one word and do nothing here. With SB_MMSEL 0 every frame word is byte-swapped both ways.
 // A controller on bus b (present[b]) answers a frame for its main unit (recipient bits 4:0 clear; nothing is plugged into
 // its expansion slots): device request (1) and all-status (2) with its fixed status, get condition (9) with its buttons
-// (pad[b], the AW key bits, 1 = pressed; opposite directions both held read as neither) and six axes at 0x80, reset (3)
+// (pad[b], the AW key bits, 1 = pressed; opposite directions both held read as neither), two axes at 0x80 and the
+// bus's four analogue axes (axis[b], axis 2 in bits 7:0 to axis 5 in 31:24; 0x80 each when it has none), reset (3)
 // and kill (4) with a bare reply, anything else "unknown command". Elsewhere the answer is 0xFFFFFFFF (no device).
 // The answer's header: reply code, the frame's sender and recipient swapped, its words.
 // A light gun on bus b (gun[b]; the gun games have theirs on buses 2 and 3, their buttons' controllers on 0 and 1) is
@@ -30,6 +31,7 @@ module holly_maple
 	input  logic [3:0]  present,        // a controller on each bus
 	input  logic [15:0] pad [0:3],      // AW key bits, 1 = pressed: 0 BTN2, 1 BTN1, 2 BTN0, 3 START, 4 UP, 5 DOWN,
 	                                    // 6 LEFT, 7 RIGHT, 9 BTN4, 10 BTN3, 13 SERVICE, 14 TEST
+	input  logic [31:0] axis [0:3],     // the controller's analogue axes 2 to 5
 	input  logic [3:0]  gun,            // the bus's device is a light gun
 	input  logic [3:0]  gun_trig,       // its trigger
 	output logic        occ_set,        // a gun is aimed (pattern 2 on its bus)
@@ -169,7 +171,7 @@ module holly_maple
 			case (i)
 				6'd1: ans = 32'h0100_0000;
 				6'd2: ans = isgun ? {16'h0000, 13'h1FFF, !gun_trig[bus], 2'b11} : {16'h8080, buttons(pad[bus])};
-				default: ans = 32'h8080_8080;
+				default: ans = isgun ? 32'h8080_8080 : axis[bus];
 			endcase
 		else ans = isgun ? gun_word(i - 6'd1) : status_word(i - 6'd1);
 		if (!mmsel) ans = swap32(ans);

@@ -16,6 +16,7 @@
 // The machine takes the aim as a place in its 640 x 480 picture (holly_maple.sv, holly_pvr.sv): x = v * 640 / 256,
 // y = v * 480 / 256, turned about the centre when the screen is flipped (the crosshair stays where it is aimed).
 // Button 1 is the trigger, button 2 the pump. The crosshair (OSD) marks v / 256 of the scan-out's 640 x 240 field.
+// The paddle games (Block Pong-Pong) take the held position itself as their controller's analogue axes (pos0, pos1).
 `default_nettype none
 module aw_guns (
     input  wire        clk,
@@ -26,7 +27,9 @@ module aw_guns (
     input  wire  [1:0] mode0, mode1,        // the sticks: 0 Auto, 1 Aim, 2 D-pad
     input  wire  [1:0] ms_who,              // the mouse: 0 P1, 1 P2, 2 off
     input  wire        flip,                // the screen is flipped
+    input  wire        fast,                // the d-pad's steps doubled (the paddle games)
     output reg  [18:0] aim0, aim1,          // { y of 480, x of 640 }
+    output wire [15:0] pos0, pos1,          // { vy, vx } as held
     output reg   [1:0] trig, pump,          // { P2, P1 }
 
     // the crosshair, drawn into the picture
@@ -65,6 +68,7 @@ module aw_guns (
         end
     endfunction
 
+    wire signed [9:0] dstep = fast ? 10'sd4 : 10'sd2;
     reg  [7:0] vx [0:1];
     reg  [7:0] vy [0:1];
     reg  [7:0] ax, ay;
@@ -86,10 +90,10 @@ module aw_guns (
                 vy[g] <= step(vy[g], -$signed({ {2{ms[5]}}, ms[23:16] }));
             end else begin
                 if (dir[1:0] != 2'b00) begin
-                    if (frame) vx[g] <= step(vx[g], dir[0] ? 10'sd2 : -10'sd2);
+                    if (frame) vx[g] <= step(vx[g], dir[0] ? dstep : -dstep);
                 end else if (lx) vx[g] <= ax ^ 8'h80;
                 if (dir[3:2] != 2'b00) begin
-                    if (frame) vy[g] <= step(vy[g], dir[2] ? 10'sd2 : -10'sd2);
+                    if (frame) vy[g] <= step(vy[g], dir[2] ? dstep : -dstep);
                 end else if (ly) vy[g] <= ay ^ 8'h80;
             end
         end
@@ -102,6 +106,8 @@ module aw_guns (
 
     // the machine's side: v * 640 / 256 = v * 5 / 2, v * 480 / 256 = v * 15 / 8
     wire [7:0] vx0 = vx[0], vx1 = vx[1], vy0 = vy[0], vy1 = vy[1];
+    assign pos0 = { vy0, vx0 };
+    assign pos1 = { vy1, vx1 };
     function [18:0] place(input [7:0] x, input [7:0] y);
         reg [7:0]  fx, fy;
         reg [10:0] x5;

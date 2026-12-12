@@ -97,8 +97,8 @@ BUTTONS = {
     'basschal': (('Rotate Left', 'Rotate Right'), ('Y', 'A')),
     'xtrmhunt': (('Trigger', 'Pump'), ('A', 'B')), 'xtrmhnt2': (('Trigger', 'Pump'), ('A', 'B')),
     'rangrmsn': (('Trigger', 'Pump'), ('A', 'B')), 'claychal': (('Trigger', 'Pump'), ('A', 'B')),
-    'sprtshot': (('Trigger', 'Pump'), ('A', 'B')), 'ftspeed': (('Boost',), ('A',)),
-    'blokpong': ((), ()), 'maxspeed': ((), ()), 'salmankt': ((), ()), 'vfurlong': ((), ()),
+    'sprtshot': (('Trigger', 'Pump'), ('A', 'B')), 'ftspeed': (('Boost', 'Gas', 'Brake'), ('Y', 'A', 'B')),
+    'blokpong': ((), ()), 'maxspeed': (('-', 'Gas', 'Brake'), ('Y', 'A', 'B')), 'salmankt': ((), ()), 'vfurlong': ((), ()),
     # no reliable description of their controls: the core's own names and places, so that Test and Service have no
     # default place here either (as in every other game's MRA)
     'anmlbskt': (('A', 'B', 'C', 'D', 'E'), ('A', 'B', 'X', 'Y', 'R')),
@@ -108,12 +108,17 @@ BUTTONS = {
 
 
 # The header's fourth word, the game's controls for the core (Atomiswave.sv's hdr_flags): bit 0 the light-gun games
-# (guns on Maple buses 2 and 3, flycast's createAtomiswaveDevices; rtl/aw_guns.sv). A clone has its parent's.
+# (guns on Maple buses 2 and 3, flycast's createAtomiswaveDevices; rtl/aw_guns.sv); bits 2:1 the games that read
+# analogue axes from controllers on buses 2 and 3: 1 paddles (Block Pong-Pong), 2 a wheel and pedals (the driving
+# games; the pedals are buttons 2 and 3). A clone has its parent's.
 GUNS = {'xtrmhunt', 'xtrmhnt2', 'rangrmsn', 'claychal', 'sprtshot'}
+PADDLES = {'blokpong'}
+WHEELS = {'ftspeed', 'maxspeed'}
 
 
 def flags(game):
-    return 1 if PARENT.get(game, game) in GUNS else 0
+    g = PARENT.get(game, game)
+    return 1 if g in GUNS else 2 if g in PADDLES else 4 if g in WHEELS else 0
 
 
 def buttons(game):

@@ -99,7 +99,19 @@ the DMA then stays busy, SPG_TRIGGER_POS takes {line, dot} when the screen's lin
 and the DMA's interrupt comes with the next vblank-out (`holly_maple.sv`, `holly_pvr.sv`). The line's and the dot's
 lowest bits change from one aim to the next, as in Flycast: the games read the same place twice as a miss. The
 elastic vblank is off in these games. Benches: `sim/holly/run_dma.sh` (the guns' answers and the held DMA against
-Flycast's, 22,992 checks), `sim/sys/run_pvr.sh -gun` (120 aims in the three video modes).
+Flycast's, 23,016 checks), `sim/sys/run_pvr.sh -gun` (120 aims in the three video modes).
+
+### Paddles and wheels (2026-12-12; not yet tried on the board)
+
+Block Pong-Pong, Faster Than Speed and Maximum Speed read analogue axes from two more controllers, on Maple buses 2
+and 3 (player 1's and player 2's, as Flycast makes them): until now those were absent and every axis read centred, so
+nothing moved. The header's fourth word says which (bits 2:1: 1 paddles, 2 a wheel), so these too need the MRAs of this
+date or later.
+
+| Game | With a normal controller |
+|---|---|
+| Block Pong-Pong | the paddle is a held position, as a gun's aim: the left stick sets it (its position), the d-pad moves it (four steps a field), the mouse moves it; the **P1 stick**, **P2 stick** and **Mouse aims** lines choose as for the guns |
+| Faster Than Speed, Maximum Speed | the wheel is the left stick's X, or all the way left or right while the d-pad is held; the accelerator is button 2, the brake button 3, each all the way down (Faster Than Speed's button 1 is its boost, up and down its gears) |
 
 ## The menu
 

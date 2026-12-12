@@ -93,6 +93,8 @@ int main(int argc, char **argv)
 		// guns on some buses, in one round of four (the gun games have theirs on 2 and 3)
 		const u32 gun = (rnd() % 4 == 0) ? (rnd() & 15) & present : 0, trig = rnd() & 15;
 		t->gun = gun; t->gun_trig = trig;
+		const u32 axes[4] = { rnd(), rnd(), rnd(), rnd() };
+		t->axis0 = axes[0]; t->axis1 = axes[1]; t->axis2 = axes[2]; t->axis3 = axes[3];
 		t->mmsel = mmsel; t->present = present;
 		int wantSets = 0, wantBus = -1;
 		t->pad0 = pads[0]; t->pad1 = pads[1]; t->pad2 = pads[2]; t->pad3 = pads[3];
@@ -133,8 +135,8 @@ int main(int argc, char **argv)
 				{
 				case 1: resp = 5; pay.assign(status.begin(), status.begin() + 28); if ((gun >> bus) & 1) pay = gstatus; break;
 				case 2: resp = 6; pay = ((gun >> bus) & 1) ? gstatus : status; break;
-				case 9: resp = 8; pay = { 0x01000000, 0x80800000u | buttons(pads[bus]), 0x80808080 };
-					if ((gun >> bus) & 1) pay[1] = ((trig >> bus) & 1) ? 0x0000FFFB : 0x0000FFFF;
+				case 9: resp = 8; pay = { 0x01000000, 0x80800000u | buttons(pads[bus]), axes[bus] };
+					if ((gun >> bus) & 1) { pay[1] = ((trig >> bus) & 1) ? 0x0000FFFB : 0x0000FFFF; pay[2] = 0x80808080; }
 					break;
 				case 3: case 4: resp = 7; break;
 				default: resp = 0xFD; break;
