@@ -36,6 +36,9 @@ module aw_sys
 
 	input  logic [15:0] pad [0:3],      // AW key bits, 1 = pressed (holly_maple.sv)
 	input  logic [3:0]  pad_present,
+	input  logic [18:0] gun_aim [0:1],  // the light guns (aw_guns.sv): { y of 480, x of 640 }
+	input  logic [1:0]  gun_trig,
+	output logic [7:0]  hdr_flags,      // the header's fourth word: bit 0 a light-gun game (guns on Maple buses 2 and 3)
 	input  logic [3:0]  coin,
 
 	input  logic        p240,
@@ -348,6 +351,8 @@ module aw_sys
 	logic        aica_irq;
 	logic [31:0] c2dstat, c2dlen, mdstar, gdstar, gdlen, adstag, adstar, adlen;
 	logic        c2d_start, c2d_done, md_start, md_done, gd_start, gd_done, gddir, ad_start, ad_done, addir, mmsel;
+	logic        lg_set, lg_mdclr, lg_vbo;  // the light guns: holly_maple.sv, holly_pvr.sv
+	logic [1:0]  lg_bus;
 	logic [31:0] c2dstat_end;
 	wire  [28:0] sb_off = r_addr - 29'h005F_6800;
 	logic [159:0] sb_dbg;
@@ -355,7 +360,7 @@ module aw_sys
 		.clk, .rst(rst_core), .req(r_req[0]), .we(r_we), .widx(sb_off[12:2]), .wdata(r_wdata), .ack(ack[0]), .rdata(rd[0]),
 		.nrm_ev, .ext_lvl({2'b00, aica_irq, 1'b0}), .err_ev(28'd0), .irl,
 		.c2dstat, .c2dlen, .c2d_start, .c2d_done, .c2dstat_end,
-		.mdstar, .md_start, .md_done,
+		.mdstar, .md_start, .md_done, .md_clr(lg_mdclr),
 		.gdstar, .gdlen, .gddir, .gd_start, .gd_done,
 		.adstag, .adstar, .adlen, .addir, .ad_start, .ad_done,
 		.lmmode0, .lmmode1, .mmsel, .sfres(cpu_rst), .dbg(sb_dbg)
@@ -381,6 +386,7 @@ module aw_sys
 	logic        snap_flip, snap_req, snap_busy, snap_hold, snap_merge;
 	holly_pvr #(.TEX_BASE(SNAP_BASE)) u_pvr (
 		.clk, .rst(rst_core), .rst_video(rst_mem), .p240, .swap, .filt, .flip, .elastic, .ta_late, .spg_fast,
+		.lg_set, .lg_off(1'b0), .lg_x(gun_aim[lg_bus[0]][9:0]), .lg_y(gun_aim[lg_bus[0]][18:10]), .lg_mdclr, .lg_vbo,
 		.r_req(r_req[2]), .r_we, .r_addr(r_addr[12:0]), .r_wdata, .r_ack(ack[2]), .r_rdata(rd[2]),
 		.tw_valid, .tw_ready, .tw_data, .tw_last, .c2_valid, .c2_ready, .c2_data,
 		.nrm_ev(pvr_ev), .snap_flip, .snap_req, .snap_busy, .snap_merge, .snap_hold, .ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
@@ -479,8 +485,11 @@ module aw_sys
 		.m_busy(m_busy[8]), .m_rvalid(m_rvalid[8]), .m_rdata(r_ch2)
 	);
 	assign ch2_done = c2d_done;
+	// a light-gun game's guns are on buses 2 and 3 (Flycast's createAtomiswaveDevices)
+	wire [3:0] gun_bus = hdr_flags[0] ? 4'b1100 : 4'b0000;
 	holly_maple u_maple (
-		.clk, .rst(rst_core), .start(md_start), .mdstar, .mmsel, .present(pad_present), .pad, .done(md_done),
+		.clk, .rst(rst_core), .start(md_start), .mdstar, .mmsel, .present(pad_present | gun_bus), .pad, .done(md_done),
+		.gun(gun_bus), .gun_trig({gun_trig, 2'b00}), .occ_set(lg_set), .occ_bus(lg_bus), .occ_end(lg_vbo),
 		.m_rd(m_rd[10]), .m_we(m_we[10]), .m_addr(m_addr[10]), .m_burst(m_burst[10]), .m_wdata(m_wdata[10]),
 		.m_be(m_be[10]), .m_busy(m_busy[10]), .m_rvalid(m_rvalid[10]), .m_rdata(r_maple)
 	);
@@ -541,7 +550,7 @@ module aw_sys
 				begin
 					hbeat <= 1'b1;
 					if (!hbeat) begin hdr_ok <= m_rdata[31:0] == 32'h3147_5741; cart_key <= m_rdata[39:32]; end
-					else begin cart_size <= m_rdata[31:0]; hph <= 2'd3; vclr <= 20'd0; end
+					else begin cart_size <= m_rdata[31:0]; hdr_flags <= m_rdata[39:32]; hph <= 2'd3; vclr <= 20'd0; end
 				end
 			2'd3:
 				if (!m_busy[12])

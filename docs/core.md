@@ -76,6 +76,31 @@ its "Load game" line for `.aw` images was taken out on 2026-11-29.
 Players 1 and 2 are on Maple buses 0 and 1. Guilty Gear Isuka's players 3 and 4 and WaiWai Drive's trackballs are not
 connected in this build.
 
+### Light guns (2026-12-12; not yet tried on the board)
+
+The five gun games (Sports Shooting USA, Sega Clay Challenge, Ranger Mission, Extreme Hunting 1 and 2) have two guns,
+from the owner's Slap Shot core's gun input (`rtl/aw_guns.sv`). Their MRAs say so in the header's fourth word (bit 0,
+`tools/aw_rom/mkmra.py`): load them with the MRAs of this date or later. Then the menu shows four more lines:
+
+| Line | What it does |
+|---|---|
+| **Crosshair** | Off, P1, P2 or both: a red (P1) or green (P2) cross where the gun aims |
+| **P1 stick**, **P2 stick** | how the left stick aims: **Aim**, the stick's position is the place on the screen (Sinden and GUN4IR guns); **D-pad**, the stick moves the aim as the d-pad does; **Auto**, a stick pushed far moves the aim, a small deflection is a position |
+| **Mouse aims** | P1, P2 or Off: the mouse moves that player's aim; its left button is the trigger, its right the pump |
+
+The d-pad always moves the aim (two steps a field). Button 1 is the trigger, button 2 the pump (the games' second
+input: reload in most). With the screen flipped the aim follows the picture.
+
+The machine's side is Flycast's (`maple_cfg.cpp` createAtomiswaveDevices, `maple_devs.cpp` atomiswave_lightgun,
+`maple_if.cpp`, `spg.cpp`): the buttons' controllers stay on Maple buses 0 and 1, the guns are on 2 and 3 and answer
+as a "Dreamcast Gun" whose only key is the trigger. A game asks where a gun points with Maple pattern 2 on its bus;
+the DMA then stays busy, SPG_TRIGGER_POS takes {line, dot} when the screen's line counter reaches the aimed line
+(vblank-out's line plus y, the dot x + 286, both of the 640 x 480 picture), SB_MDST clears there or at vblank-in,
+and the DMA's interrupt comes with the next vblank-out (`holly_maple.sv`, `holly_pvr.sv`). The line's and the dot's
+lowest bits change from one aim to the next, as in Flycast: the games read the same place twice as a miss. The
+elastic vblank is off in these games. Benches: `sim/holly/run_dma.sh` (the guns' answers and the held DMA against
+Flycast's, 22,992 checks), `sim/sys/run_pvr.sh -gun` (120 aims in the three video modes).
+
 ## The menu
 
 - **Video:** 480i (default) or 240p, for a 15 kHz CRT; **480i fields**, **480i flicker filter** (on: the games' own

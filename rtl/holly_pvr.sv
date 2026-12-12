@@ -48,6 +48,13 @@ module holly_pvr
 	input  logic        elastic,            // the vblank-in interrupt waits for a scene still being sent (below)
 	input  logic        ta_late,            // the end-of-list interrupts as before 2026-12-10 (below; a debug switch)
 	input  logic        spg_fast,       // simulation only: the sync generator's lines two pixels long (the BIOS's waits pass)
+	// a light gun (holly_maple.sv), as Flycast's read_lightgun_position and spg_line_sched
+	input  logic        lg_set,         // aimed at (lg_x, lg_y) of 640 x 480, or off the screen
+	input  logic        lg_off,
+	input  logic [9:0]  lg_x,
+	input  logic [8:0]  lg_y,
+	output logic        lg_mdclr,       // SB_MDST cleared: at the aimed line, or at vblank-in
+	output logic        lg_vbo,         // vblank-out raised
 
 	// registers
 	input  logic        r_req,
@@ -99,7 +106,7 @@ module holly_pvr
 	localparam logic [10:0]
 		A_ID = 11'h000, A_REVISION = 11'h001, A_SOFTRESET = 11'h002, A_STARTRENDER = 11'h005, A_PARAM_BASE = 11'h008,
 		A_FB_R_CTRL = 11'h011, A_VO_CONTROL = 11'h03A, A_ISP_BACKGND_D = 11'h022, A_ISP_BACKGND_T = 11'h023, A_FPU_SHAD_SCALE = 11'h01D,
-		A_SPG_HBLANK_INT = 11'h032, A_SPG_VBLANK_INT = 11'h033, A_SPG_CONTROL = 11'h034, A_SPG_LOAD = 11'h036,
+		A_SPG_TRIGGER_POS = 11'h031, A_SPG_HBLANK_INT = 11'h032, A_SPG_VBLANK_INT = 11'h033, A_SPG_CONTROL = 11'h034, A_SPG_LOAD = 11'h036,
 		A_SPG_VBLANK = 11'h037, A_PAL_RAM_CTRL = 11'h042, A_SPG_STATUS = 11'h043, A_TA_ISP_BASE = 11'h04A,
 		A_TA_ITP_CURRENT = 11'h04E, A_TA_LIST_INIT = 11'h051, A_TA_NEXT_OPB = 11'h04D, A_TA_NEXT_OPB_INIT = 11'h059,
 		A_FB_R_SOF1 = 11'h014, A_FB_R_SOF2 = 11'h015, A_FB_R_SIZE = 11'h017, A_FB_W_SOF1 = 11'h018,
@@ -216,6 +223,7 @@ module holly_pvr
 				A_PARAM_BASE: r_rdata <= param_base;
 				A_ISP_BACKGND_D: r_rdata <= isp_backgnd_d;
 				A_ISP_BACKGND_T: r_rdata <= isp_backgnd_t;
+				A_SPG_TRIGGER_POS: r_rdata <= {6'd0, lg_tline, 6'd0, lg_tpos};
 				A_SPG_HBLANK_INT: r_rdata <= spg_hblank_int;
 				A_SPG_VBLANK_INT: r_rdata <= spg_vblank_int;
 				A_SPG_CONTROL: r_rdata <= spg_control;
@@ -278,6 +286,38 @@ module holly_pvr
 	wire  ev_quiet = (ev_q == '0);
 	wire  ev_open;
 	always_comb nxt = (scanline == spg_load[25:16]) ? 10'd0 : scanline + 10'd1;
+	// The light gun: an aim sets the line the gun sees its spot on, vblank-out's line plus y (halved when interlaced),
+	// and the dot, x + 286; on reaching that line SPG_TRIGGER_POS takes both and SB_MDST is cleared. Off the screen, or
+	// the line not reached, vblank-in clears SB_MDST and SPG_TRIGGER_POS stays. The same place twice reads as off the
+	// screen in the games, so the line's and the dot's lowest bits change from one aim to the next (Flycast: Sega Clay
+	// Challenge needs both).
+	logic [9:0]  lg_line, lg_hpos, lg_tline, lg_tpos, lg_sl;
+	logic        lg_on, lg_pend;
+	logic [1:0]  lg_flip;
+	assign lg_vbo = ev_spg[1];
+	always_ff @(posedge clk)
+	begin
+		lg_mdclr <= 1'b0;
+		lg_sl <= scanline;
+		if (lg_on && scanline != lg_sl && scanline == lg_line)
+		begin
+			lg_tline <= lg_line; lg_tpos <= lg_hpos;
+			lg_on <= 1'b0; lg_pend <= 1'b0; lg_mdclr <= 1'b1;
+		end
+		if (ev_spg[0] && lg_pend) begin lg_pend <= 1'b0; lg_mdclr <= 1'b1; end
+		if (lg_set)
+		begin
+			lg_pend <= 1'b1;
+			lg_on <= !lg_off;
+			if (!lg_off)
+			begin
+				lg_line <= ((spg_control[4] ? {2'd0, lg_y[8:1]} : {1'b0, lg_y}) + spg_vblank_int[25:16]) ^ {9'd0, lg_flip[1]};
+				lg_hpos <= (lg_x + 10'd286) ^ {9'd0, lg_flip[0]};
+				lg_flip <= lg_flip + 2'd1;
+			end
+		end
+		if (rst) begin lg_on <= 1'b0; lg_pend <= 1'b0; lg_tline <= '0; lg_tpos <= '0; lg_flip <= '0; end
+	end
 	// how far the counter is past SPG_VBLANK.vstart (modulo the lines)
 	always_comb dvb = (scanline >= spg_vblank[9:0]) ? scanline - spg_vblank[9:0] : scanline + spg_load[25:16] + 10'd1 - spg_vblank[9:0];
 	wire in_step = (dvb <= 10'd4) || (dvb >= spg_load[25:16] - 10'd3);

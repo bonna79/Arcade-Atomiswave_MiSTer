@@ -11,6 +11,12 @@
 // (pad[b], the AW key bits, 1 = pressed; opposite directions both held read as neither) and six axes at 0x80, reset (3)
 // and kill (4) with a bare reply, anything else "unknown command". Elsewhere the answer is 0xFFFFFFFF (no device).
 // The answer's header: reply code, the frame's sender and recipient swapped, its words.
+// A light gun on bus b (gun[b]; the gun games have theirs on buses 2 and 3, their buttons' controllers on 0 and 1) is
+// Flycast's atomiswave_lightgun: its own status (function 0x81000000, "Dreamcast Gun"; all-status gives the same 28
+// words), get condition with only BTN0, the trigger (gun_trig), and no axes. Pattern 2 on its bus aims it: occ_set
+// with the bus (holly_pvr.sv then latches SPG_TRIGGER_POS at the aimed line), and the list's end is not signalled
+// until the next vblank-out (occ_end) or a pattern 4: SB_MDST stays set meanwhile (holly_pvr.sv clears it at the aimed
+// line or at vblank-in, without the interrupt), as Flycast's SDCKBOccupied.
 // SB_MDST's done (holly_sb md_done, ISTNRM bit 12) when the last transfer is answered. One word at a time over DDR3.
 `default_nettype none
 module holly_maple
@@ -24,6 +30,11 @@ module holly_maple
 	input  logic [3:0]  present,        // a controller on each bus
 	input  logic [15:0] pad [0:3],      // AW key bits, 1 = pressed: 0 BTN2, 1 BTN1, 2 BTN0, 3 START, 4 UP, 5 DOWN,
 	                                    // 6 LEFT, 7 RIGHT, 9 BTN4, 10 BTN3, 13 SERVICE, 14 TEST
+	input  logic [3:0]  gun,            // the bus's device is a light gun
+	input  logic [3:0]  gun_trig,       // its trigger
+	output logic        occ_set,        // a gun is aimed (pattern 2 on its bus)
+	output logic [1:0]  occ_bus,
+	input  logic        occ_end,        // vblank-out
 	output logic        done,
 
 	output logic        m_rd,
@@ -103,6 +114,21 @@ module holly_maple
 	logic [5:0]  n, i;                  // the answer's words after its header; the word being written
 	logic [7:0]  resp;
 	logic        nodev;
+	logic        isgun;                 // the frame's device is a gun
+	logic        occ;                   // a gun holds the bus: the list's end waits for vblank-out
+	// a gun's status where it differs from the controller's
+	function automatic logic [31:0] gun_word(input logic [5:0] i);
+		case (i)
+			6'd0: return 32'h81000000;
+			6'd1: return 32'h00000000;
+			6'd2: return 32'hFE000000;
+			6'd4: return 32'h72440001;
+			6'd7: return 32'h206E7547;
+			6'd8, 6'd9: return 32'h20202020;
+			6'd27: return 32'h01200069;
+			default: return status_word(i);
+		endcase
+	endfunction
 	logic [31:0] w;                     // the word being written
 	logic [28:0] wa;
 
@@ -142,16 +168,18 @@ module holly_maple
 		else if (resp == 8'd8)
 			case (i)
 				6'd1: ans = 32'h0100_0000;
-				6'd2: ans = {16'h8080, buttons(pad[bus])};
+				6'd2: ans = isgun ? {16'h0000, 13'h1FFF, !gun_trig[bus], 2'b11} : {16'h8080, buttons(pad[bus])};
 				default: ans = 32'h8080_8080;
 			endcase
-		else ans = status_word(i - 6'd1);
+		else ans = isgun ? gun_word(i - 6'd1) : status_word(i - 6'd1);
 		if (!mmsel) ans = swap32(ans);
 	end
 
 	always_ff @(posedge clk)
 	begin
 		done <= 1'b0;
+		occ_set <= 1'b0;
+		if (occ_end && occ) begin done <= 1'b1; occ <= 1'b0; end
 		case (st)
 			S_IDLE:
 				if (start) begin addr <= {mdstar[28:5], 5'd0}; st <= S_H1; end
@@ -161,6 +189,11 @@ module holly_maple
 				begin
 					h1 <= rword;
 					st <= (rword[10:8] == 3'd0) ? S_H2 : S_NEXT;
+					if (rword[10:8] == 3'd2 && gun[rword[17:16]])
+					begin
+						occ <= 1'b1; occ_set <= 1'b1; occ_bus <= rword[17:16];
+					end
+					if (rword[10:8] == 3'd4) occ <= 1'b0;
 				end
 			S_H2: if (rd_take) begin ra <= raddr; st <= S_H2W; end
 			S_H2W:
@@ -175,9 +208,10 @@ module holly_maple
 					fh <= f;
 					dev = present[h1[17:16]] && (f[12:8] == 5'd0);
 					nodev <= !dev;
+					isgun <= gun[h1[17:16]];
 					case (f[7:0])
 						8'd1: begin resp <= 8'd5; n <= 6'd28; end
-						8'd2: begin resp <= 8'd6; n <= 6'd48; end
+						8'd2: begin resp <= 8'd6; n <= gun[h1[17:16]] ? 6'd28 : 6'd48; end
 						8'd9: begin resp <= 8'd8; n <= 6'd3; end
 						8'd3, 8'd4: begin resp <= 8'd7; n <= 6'd0; end
 						default: begin resp <= 8'hFD; n <= 6'd0; end
@@ -205,12 +239,12 @@ module holly_maple
 			end
 			S_DONE:
 			begin
-				done <= 1'b1;
+				if (!occ) done <= 1'b1;
 				st <= S_IDLE;
 			end
 			default: st <= S_IDLE;
 		endcase
-		if (rst) st <= S_IDLE;
+		if (rst) begin st <= S_IDLE; occ <= 1'b0; end
 	end
 endmodule
 `default_nettype wire

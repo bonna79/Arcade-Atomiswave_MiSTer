@@ -118,6 +118,11 @@ localparam CONF_STR = {
 	"T[11],Save NVRAM;",
 	"T[12],Service menu;",
 	"-;",
+	"H2O[46:45],Crosshair,Off,P1,P2,P1+P2;",
+	"H2O[48:47],P1 stick,Auto,Aim,D-pad;",
+	"H2O[50:49],P2 stick,Auto,Aim,D-pad;",
+	"H2O[52:51],Mouse aims,P1,P2,Off;",
+	"H2-;",
 `ifndef MISTER_DEBUG_NOHDMI
 	"O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
 	"O[34:32],Scale,Normal,V-Integer,HV-Integer,Narrower HV-Integer,HV-Integer+;",
@@ -157,6 +162,10 @@ wire  [15:0] ioctl_index;
 wire  [26:0] ioctl_addr;
 wire   [7:0] ioctl_dout;
 wire  [31:0] joystick_0, joystick_1, joystick_2, joystick_3;
+wire  [15:0] joystick_l_analog_0, joystick_l_analog_1;
+wire  [24:0] ps2_mouse;
+wire   [7:0] hdr_flags;         // the game's header (tools/aw_rom/mkmra.py): bit 0 a light-gun game
+wire         gun_game;          // a light-gun game is loaded: its OSD lines, its inputs (below)
 
 wire         ioctl_upload;
 wire   [7:0] nv_rdata;
@@ -171,7 +180,8 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 
 	.buttons(buttons),
 	.status(status),
-	.status_menumask({14'd0, status[2], direct_video}),   // 1: 240p chosen, the 480i lines greyed out
+	.status_menumask({13'd0, ~gun_game, status[2], direct_video}),   // 1: 240p chosen, the 480i lines greyed out;
+	                                                                  // 2: not a gun game, its lines hidden
 	.forced_scandoubler(forced_scandoubler),
 	.direct_video(direct_video),
 	.gamma_bus(gamma_bus),
@@ -180,6 +190,9 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 	.joystick_1(joystick_1),
 	.joystick_2(joystick_2),
 	.joystick_3(joystick_3),
+	.joystick_l_analog_0(joystick_l_analog_0),
+	.joystick_l_analog_1(joystick_l_analog_1),
+	.ps2_mouse(ps2_mouse),
 
 	.ioctl_download(ioctl_download),
 	.ioctl_index(ioctl_index),
@@ -211,6 +224,7 @@ begin
 	if (part_dl || (game_dl && !game_dl_d)) loaded <= 1'b0;
 	if (game_dl_d && !game_dl) loaded <= 1'b1;
 end
+assign gun_game = loaded && hdr_flags[0];
 
 // The backup SRAM to and from the SD card (as the owner's PGM2 and Atari GX2 cores): a game's load clears it first (the
 // last game's must not stay), Main_MiSTer then sends the saved file if there is one (index 4); the core asks it to
@@ -267,8 +281,15 @@ begin
 	if (status[12] && !svc_d) svc_n <= 25'd20_000_000;
 	else if (svc_n != 25'd0) svc_n <= svc_n - 25'd1;
 end
-assign pad[0] = awpad(joystick_0) | ((svc_n != 25'd0) ? 16'h4000 : 16'h0000);
-assign pad[1] = awpad(joystick_1);
+// A light-gun game (aw_guns.sv): button 1 is the gun's trigger, on the gun's own bus; button 2 (and the mouse's right)
+// the pump, the controller's BTN0, as Flycast's awavelg_button_mapping
+wire [18:0] gun_aim [0:1];
+wire  [1:0] gun_trig, gun_pump;
+function automatic [15:0] gunpad(input [15:0] p, input pump);
+	gunpad = {p[15:3], pump, 2'b00};
+endfunction
+assign pad[0] = (gun_game ? gunpad(awpad(joystick_0), gun_pump[0]) : awpad(joystick_0)) | ((svc_n != 25'd0) ? 16'h4000 : 16'h0000);
+assign pad[1] = gun_game ? gunpad(awpad(joystick_1), gun_pump[1]) : awpad(joystick_1);
 assign pad[2] = awpad(joystick_2);
 assign pad[3] = awpad(joystick_3);
 wire  [3:0] coin = {joystick_3[10], joystick_2[10], joystick_1[10], joystick_0[10]};
@@ -302,8 +323,8 @@ wire signed [15:0] audio_l, audio_r;
 aw_sys #(.PCLK_NUM(55), .PCLK_DEN(81), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
 	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(~pll_locked), .rst(hold), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
-	.pad(pad), .pad_present(4'b0011), .coin(coin),
-	.p240(status[2]), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(1'b1), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
+	.pad(pad), .pad_present(4'b0011), .coin(coin), .gun_aim(gun_aim), .gun_trig(gun_trig), .hdr_flags(hdr_flags),
+	.p240(status[2]), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(~gun_game), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
 	.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
 	.audio_l, .audio_r,
 	.ld_we(1'b0), .ld_addr(26'd0), .ld_data(64'd0), .ld_be(8'd0), .ld_busy(),
@@ -325,7 +346,17 @@ assign AUDIO_R = audio_r;
 
 // (status bits 5 and 7 were the diagnostic overlay and the second-level cache's switch, taken out 2026-11-29 for the
 // room they took: the debug builds' register log, AW_DBGLOG, shows what the overlay did)
-wire [23:0] ovl_rgb = hold ? 24'd0 : rgb;
+// the guns' crosshairs (OSD) over the picture
+wire [23:0] gun_rgb;
+aw_guns u_guns
+(
+	.clk(clk_sys), .rst(hold | ~gun_game),
+	.joy0(joystick_0), .joy1(joystick_1), .ana0(joystick_l_analog_0), .ana1(joystick_l_analog_1), .mouse(ps2_mouse),
+	.mode0(status[48:47]), .mode1(status[50:49]), .ms_who(status[52:51]), .flip(status[14]),
+	.aim0(gun_aim[0]), .aim1(gun_aim[1]), .trig(gun_trig), .pump(gun_pump),
+	.show(gun_game ? status[46:45] : 2'b00), .ce(ce_pix), .hblank(hblank), .vblank(vblank), .rgb_in(rgb), .rgb_out(gun_rgb)
+);
+wire [23:0] ovl_rgb = hold ? 24'd0 : gun_rgb;
 
 wire        vga_de_mix;
 assign CLK_VIDEO = clk_sys;

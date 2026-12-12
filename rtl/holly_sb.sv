@@ -47,6 +47,7 @@ module holly_sb (
 	output logic [31:0] mdstar,
 	output logic        md_start,
 	input  logic        md_done,        // SB_MDST 0, ISTNRM bit 12
+	input  logic        md_clr,         // SB_MDST 0 alone (a light gun's line, holly_maple.sv)
 	// G1 DMA (the cartridge into RAM)
 	output logic [31:0] gdstar, gdlen,
 	output logic        gddir,
@@ -200,7 +201,7 @@ module holly_sb (
 			if (c2d_start) c2dst <= 1'b1;
 			if (c2d_done) begin c2dst <= 1'b0; c2dlen <= '0; c2dstat <= c2dstat_end; end
 			if (md_start) mdst <= 1'b1;
-			if (md_done) mdst <= 1'b0;
+			if (md_done || md_clr) mdst <= 1'b0;
 			if (gd_start) gdst <= 1'b1;
 			if (gd_done) gdst <= 1'b0;
 			if (ad_start) adst <= 1'b1;

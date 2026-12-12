@@ -9,6 +9,10 @@ module tb_pvr_top #(
 	input  logic        clk,
 	input  logic        rst,
 	input  logic        p240, swap, filt, elastic,
+	input  logic        lg_set, lg_off,
+	input  logic [9:0]  lg_x,
+	input  logic [8:0]  lg_y,
+	output logic        lg_mdclr, lg_vbo,
 	input  logic        r_req,
 	input  logic        r_we,
 	input  logic [12:0] r_addr,
@@ -41,7 +45,7 @@ module tb_pvr_top #(
 	logic [6:0][7:0] m_burst, m_be;
 	logic [6:0][63:0] m_wdata;
 	logic [63:0] m_rdata;
-	holly_pvr #(.TAF_LB(TAF_LB)) u_pvr (.clk, .rst, .rst_video(rst), .p240, .swap, .filt, .flip(1'b0), .elastic, .ta_late(TA_LATE), .spg_fast(1'b0), .r_req, .r_we, .r_addr, .r_wdata, .r_ack, .r_rdata,
+	holly_pvr #(.TAF_LB(TAF_LB)) u_pvr (.clk, .rst, .rst_video(rst), .p240, .swap, .filt, .flip(1'b0), .elastic, .ta_late(TA_LATE), .spg_fast(1'b0), .lg_set, .lg_off, .lg_x, .lg_y, .lg_mdclr, .lg_vbo, .r_req, .r_we, .r_addr, .r_wdata, .r_ack, .r_rdata,
 		.tw_valid, .tw_ready, .tw_data, .tw_last, .c2_valid, .c2_ready, .c2_data, .nrm_ev, .snap_flip(), .snap_req(), .snap_busy(1'b0), .snap_merge(1'b0), .snap_hold(),
 		.ce_pix(), .hblank(), .vblank, .hsync(), .vsync(), .field, .rgb(),
 		.m_rd, .m_we, .m_addr, .m_burst, .m_wdata, .m_be, .m_busy, .m_rvalid, .m_rdata, .dbg);

@@ -7,6 +7,10 @@ module tb_dma_top (
 	input  logic [31:0] mdstar,
 	input  logic        mmsel,
 	input  logic [3:0]  present,
+	input  logic [3:0]  gun, gun_trig,
+	input  logic        occ_end,
+	output logic        occ_set,
+	output logic [1:0]  occ_bus,
 	input  logic [15:0] pad0, pad1, pad2, pad3,
 	output logic        md_done,
 	input  logic        ad_start,
@@ -38,6 +42,7 @@ module tb_dma_top (
 	logic [15:0] pads [0:3];
 	assign pads[0] = pad0; assign pads[1] = pad1; assign pads[2] = pad2; assign pads[3] = pad3;
 	holly_maple u_maple (.clk, .rst, .start(md_start), .mdstar, .mmsel, .present, .pad(pads), .done(md_done),
+		.gun, .gun_trig, .occ_set, .occ_bus, .occ_end,
 		.m_rd(m_rd[0]), .m_we(m_we[0]), .m_addr(m_addr[0]), .m_burst(m_burst[0]), .m_wdata(m_wdata[0]), .m_be(m_be[0]),
 		.m_busy(m_busy[0]), .m_rvalid(m_rvalid[0]), .m_rdata);
 	holly_g2dma u_g2 (.clk, .rst, .start(ad_start), .adstag, .adstar, .adlen, .addir, .done(ad_done),

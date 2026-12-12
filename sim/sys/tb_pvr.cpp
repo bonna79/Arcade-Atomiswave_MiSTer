@@ -107,6 +107,72 @@ int main(int argc, char **argv)
 		printf("%s: sync generator, %d of 3 modes wrong\n", fails ? "FAIL" : "PASS", fails);
 		return fails ? 1 : 0;
 	}
+	if (argc >= 2 && !strcmp(argv[1], "-gun"))
+	{
+		// the light gun's line (Flycast's read_lightgun_position and spg_line_sched): an aim at a random moment, then
+		// SB_MDST's clear at the aimed line with SPG_TRIGGER_POS = {line, x + 286}, the lowest bits changing from aim
+		// to aim; off the screen, or a line the counter never reaches, the clear comes with vblank-in and the register
+		// stays
+		struct Mode { const char *name; u32 ctrl, fbctrl, load, vblank, vint; };
+		const Mode modes[] = {
+			{ "31 kHz progressive", 0x00, 0x800005, 0x020C0359, 0x00280208, 0x00150208 },
+			{ "480i", 0x10, 0x5, 0x020C0359, 0x00240204, 0x00150204 },
+			{ "240p", 0x00, 0x5, 0x01060359, 0x00120102, 0x00150102 },
+		};
+		int fails = 0, aims = 0, hits = 0;
+		u32 rng = 4711;
+		auto rnd = [&] { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; };
+		for (const Mode &m : modes)
+		{
+			t = new Vtb_pvr_top;
+			t->p240 = 0; t->swap = 0; t->filt = 0;
+			t->rst = 1; for (int i = 0; i < 10; i++) tick(); t->rst = 0; tick();
+			reg(true, 0x044, m.fbctrl); reg(true, 0x0D0, m.ctrl); reg(true, 0x0D8, m.load); reg(true, 0x0DC, m.vblank);
+			reg(true, 0x0CC, m.vint); reg(true, 0x0C8, 0x2000);
+			for (int f = 0; f < 3; f++) { while (!t->vblank) tick(); while (t->vblank) tick(); }
+			u32 flip = 0, pos = reg(false, 0x0C4, 0);
+			const u32 total = (m.load >> 16) + 1;
+			for (int k = 0; k < 40; k++)
+			{
+				for (u32 w = rnd() % 900000; w; w--) tick();
+				const bool off = rnd() % 5 == 0;
+				const u32 x = rnd() % 640, y = rnd() % 480;
+				u32 line = 0, hpos = 0;
+				if (!off)
+				{
+					line = (y / ((m.ctrl & 0x10) ? 2 : 1) + (m.vint >> 16)) ^ ((flip >> 1) & 1);
+					hpos = (x + 286) ^ (flip & 1);
+					flip++;
+				}
+				const bool reach = !off && line < total;
+				t->lg_set = 1; t->lg_off = off; t->lg_x = x; t->lg_y = y; tick(); t->lg_set = 0;
+				u64 vbi = evSeen[3];
+				int n = 0;
+				bool atVbi = false, ok0 = true;
+				while (!t->lg_mdclr && n < 4000000) { tick(); n++; }
+				atVbi = evSeen[3] != vbi;
+				// the aimed line already passed in this field: vblank-in's clear first (the register as it was), the
+				// line's in the next field
+				if (reach && atVbi && (reg(false, 0x10C, 0) & 0x3FF) != line)
+				{
+					if (reg(false, 0x0C4, 0) != pos) { ok0 = false; }
+					tick();
+					while (!t->lg_mdclr && n < 4000000) { tick(); n++; }
+				}
+				const u32 cur = reg(false, 0x10C, 0) & 0x3FF, got = reg(false, 0x0C4, 0);
+				aims++;
+				bool ok = ok0 && n < 4000000;
+				if (reach) { ok = ok && got == ((line << 16) | hpos) && cur == line; pos = (line << 16) | hpos; hits++; }
+				else ok = ok && got == pos && atVbi;
+				if (!ok && fails++ < 10)
+					printf("  FAIL %s aim %d (%u, %u)%s: SPG_TRIGGER_POS %08X (want %08X), line %u, %d clocks, vblank-in %d\n", m.name, k, x, y,
+						off ? " off the screen" : "", got, reach ? (line << 16) | hpos : pos, cur, n, atVbi);
+			}
+			delete t;
+		}
+		printf("%s: light gun, %d aims (%d on a line), %d wrong\n", fails ? "FAIL" : "PASS", aims, hits, fails);
+		return fails ? 1 : 0;
+	}
 	if (argc >= 2 && (!strcmp(argv[1], "-fbcopy") || !strcmp(argv[1], "-fbcopy-vga")))
 	{
 		// the CPU's own frame buffer: a 565 picture over the 32-bit path, 640 x 480 interlaced (SOF2 the odd lines), or

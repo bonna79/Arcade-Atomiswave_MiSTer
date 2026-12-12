@@ -13,7 +13,7 @@ What Main_MiSTer does with it (support/arcade/mra_loader.cpp): each <rom> is ass
 checked), written straight into DDR3 at its `address`, and freed before the next one, so no more than 32 MB is held
 at a time. The layout is mkgame.py's: the BIOS at 0x24020000, the cartridge region from 0x24040000 (each part at its
 offset in MAME's driver, the gaps filled as the driver fills them), each <rom> as download index 2; then the header
-(0x24000000: "AWG1", the key, the region's size, the name) as index 1, last: the core starts when it is in.
+(0x24000000: "AWG1", the key, the region's size, the controls' flags, the name) as index 1, last: the core starts when it is in.
 Before it the backup SRAM's file, <nvram index="4" size="131072"/> (Main_MiSTer's config/nvram/<name>.nvm: the core
 clears the SRAM when a load begins and takes the file, if there is one, through aw_nvram.sv).
 
@@ -95,15 +95,25 @@ BUTTONS = {
     'rumblef2': (('Light Punch', 'Strong Punch', 'Dodge', 'Light Kick', 'Strong Kick'), FIGHT5),
     'samsptk':  (('Light Slash', 'Medium Slash', 'Heavy Slash', 'Kick', 'Special'), ('Y', 'X', 'A', 'B', 'R')),
     'basschal': (('Rotate Left', 'Rotate Right'), ('Y', 'A')),
-    'xtrmhunt': (('Pump',), ('A',)), 'xtrmhnt2': (('Pump',), ('A',)), 'rangrmsn': (('Pump',), ('A',)),
-    'claychal': (('Pump',), ('A',)), 'sprtshot': (('Pump',), ('A',)), 'ftspeed': (('Boost',), ('A',)),
+    'xtrmhunt': (('Trigger', 'Pump'), ('A', 'B')), 'xtrmhnt2': (('Trigger', 'Pump'), ('A', 'B')),
+    'rangrmsn': (('Trigger', 'Pump'), ('A', 'B')), 'claychal': (('Trigger', 'Pump'), ('A', 'B')),
+    'sprtshot': (('Trigger', 'Pump'), ('A', 'B')), 'ftspeed': (('Boost',), ('A',)),
     'blokpong': ((), ()), 'maxspeed': ((), ()), 'salmankt': ((), ()), 'vfurlong': ((), ()),
     # no reliable description of their controls: the core's own names and places, so that Test and Service have no
     # default place here either (as in every other game's MRA)
     'anmlbskt': (('A', 'B', 'C', 'D', 'E'), ('A', 'B', 'X', 'Y', 'R')),
-    'sushibar': (('A', 'B', 'C', 'D', 'E'), ('A', 'B', 'X', 'Y', 'R')),
+    'sushibar': (('Rotate Left', 'Rotate Right', 'Drop'), ('A', 'B', 'X')),
     'waidrive': (('A', 'B', 'C', 'D', 'E'), ('A', 'B', 'X', 'Y', 'R')),
 }
+
+
+# The header's fourth word, the game's controls for the core (Atomiswave.sv's hdr_flags): bit 0 the light-gun games
+# (guns on Maple buses 2 and 3, flycast's createAtomiswaveDevices; rtl/aw_guns.sv). A clone has its parent's.
+GUNS = {'xtrmhunt', 'xtrmhnt2', 'rangrmsn', 'claychal', 'sprtshot'}
+
+
+def flags(game):
+    return 1 if PARENT.get(game, game) in GUNS else 0
 
 
 def buttons(game):
@@ -178,7 +188,7 @@ def mra(game, core='AtomiswaveDV1'):
     size, fill, key, parts = GAMES[game]
     name = NAMES[game]
     zips = '|'.join(g + '.zip' for g in [game] + ([PARENT[game]] if game in PARENT else []))
-    hdr = struct.pack('<4I', 0x31475741, key, size, 0) + game.encode().ljust(32, b'\0')
+    hdr = struct.pack('<4I', 0x31475741, key, size, flags(game)) + game.encode().ljust(32, b'\0')
     L = ['<misterromdescription>',
          '  <name>%s</name>' % name,
          '  <setname>%s</setname>' % game,
