@@ -17,7 +17,9 @@
 // first file's record (two decrypted words). A write is answered when that is done.
 //
 // G1 DMA (holly_sb gd_start; SB_GDSTAR, SB_GDLEN rounded up to 32 bytes): in chunks of up to 32 bytes (fewer at the
-// DMA's limit), decrypted from the DMA offset and written to main RAM from SB_GDSTAR; at the limit the rest is zeros
+// DMA's limit), decrypted from the DMA offset and written to main RAM from SB_GDSTAR, a 64-bit beat read, its words
+// decrypted one in two clocks and each four written as a beat (2026-12-12, for room: a chunk's five beats and sixteen
+// words were held in registers; about 25 MB/s now, Flycast's pace is 7); at the limit the rest is zeros
 // (a chunk the limit cuts short is its data words, then zeros: Flycast writes zeros in 8-byte steps from the cut, up to
 // 6 bytes past the transfer's end).
 // No speed limit (Flycast paces it at 7 MB/s; this runs at DDR3 speed).
@@ -223,8 +225,8 @@ module aw_cart #(
 		return ({wa[30:0], 1'b0} >= sz) ? wa - {1'b0, sz[31:1]} : wa;
 	endfunction
 
-	typedef enum logic [3:0] { S_INIT, S_INITW, S_INIT2, S_IDLE, S_RD, S_RDW, S_FOFS, S_FILE, S_ADJ, S_DMA, S_DMARD, S_DMADEC,
-	                           S_DMAWR, S_DMAZ, S_DONE } st_t;
+	typedef enum logic [4:0] { S_INIT, S_INITW, S_INIT2, S_IDLE, S_RD, S_RDW, S_FOFS, S_FILE, S_ADJ, S_DMA, S_DMARD, S_DMAIN,
+	                           S_DMASEL, S_DMADEC, S_DMAWR, S_DMAZ, S_DONE } st_t;
 	st_t st;
 	logic [31:0] wa;                    // the word asked for (S_RD)
 	logic [15:0] wget;                  // its raw value
@@ -239,12 +241,11 @@ module aw_cart #(
 	logic [31:0] d_dst;                 // main RAM byte address
 	logic [31:0] d_left;                // bytes still to write
 	logic [5:0]  d_chunk;               // data bytes in this 32-byte chunk (even; the rest zeros)
-	logic [2:0]  d_beats;               // DDR3 beats read for it
-	logic [63:0] d_in [0:4];
-	logic [2:0]  d_n;
-	logic [15:0] d_w [0:15];            // the chunk's words, decrypted
-	logic [4:0]  d_i;
-	logic [1:0]  d_wb;                  // beats written
+	logic [63:0] d_in;                  // the image's beat being decrypted
+	logic [1:0]  d_p;                   // the next word in it
+	logic [63:0] d_acc;                 // the decrypted words of a beat to write, the newest on top
+	logic [3:0]  d_i;                   // the chunk's next word
+	logic [1:0]  d_wb;                  // S_DMAZ: beats written
 	logic [31:0] adj_o, adj_l;          // S_ADJ: the DMA offset and limit before the bank's adjustment
 
 	// One decryption for the header's and a file record's words, its word and word address chosen by the state, and one
@@ -253,10 +254,8 @@ module aw_cart #(
 	// system clock in the whole design). The decryption uses the address's low 16 bits only.
 	wire  [15:0] rd_w = (wa[1:0] == 2'd0) ? m_rdata[15:0] : (wa[1:0] == 2'd1) ? m_rdata[31:16] :
 	                    (wa[1:0] == 2'd2) ? m_rdata[47:32] : m_rdata[63:48];   // S_RDW: the word asked for
-	wire  [5:0]  dd_p = 6'(dma_offset[2:1]) + 6'(d_i);                         // S_DMADEC: chunk word d_i's place
-	wire  [63:0] dd_b = d_in[dd_p[4:2]];
-	wire  [15:0] dd_c = (dd_p[1:0] == 2'd0) ? dd_b[15:0] : (dd_p[1:0] == 2'd1) ? dd_b[31:16] :
-	                    (dd_p[1:0] == 2'd2) ? dd_b[47:32] : dd_b[63:48];
+	wire  [15:0] dd_c = (d_p == 2'd0) ? d_in[15:0] : (d_p == 2'd1) ? d_in[31:16] :      // S_DMASEL: the beat's word
+	                    (d_p == 2'd2) ? d_in[47:32] : d_in[63:48];
 	logic [15:0] dec_c, dec_a;
 	always_comb
 		case (st)
@@ -265,11 +264,10 @@ module aw_cart #(
 			default:  begin dec_c = rd_w;          dec_a = wa[15:0]; end
 		endcase
 	wire  [15:0] dec_o = decrypt(dec_c, {16'd0, dec_a}, key);
-	// S_DMADEC's, a clock behind the word's choice (2026-12-09: dma_offset through the place's add, the five beats' and
-	// the four words' muxes and the decryption into d_w was build 20261209b seed 2's worst system path, -0.383 ns)
+	// S_DMADEC's, a clock behind the word's choice (S_DMASEL)
 	logic [15:0] dq_c, dq_a;             // the chosen word and its word address
 	logic [3:0]  dq_i;                   // its place in the chunk
-	logic        dq_v, dq_z;             // a word to write; it is past the chunk's data (a zero)
+	logic        dq_z;                   // it is past the chunk's data (a zero)
 	wire  [15:0] dec_d = decrypt(dq_c, {16'd0, dq_a}, key);
 
 	// recalc_dma_offset for EPR and MPR_RECORD (the file case comes from S_FILE)
@@ -295,12 +293,18 @@ module aw_cart #(
 		m_rd = 1'b0; m_we = 1'b0; m_addr = rd_addr; m_burst = {5'd0, rd_len}; m_wdata = '0; m_be = 8'hFF;
 		case (st)
 			S_INIT, S_RD, S_DMARD: m_rd = !rst;          // (S_INIT is held in reset: no request until it ends)
-			S_DMAWR, S_DMAZ:
+			S_DMAWR:                                     // the chunk's beat dq_i[3:2]
+			begin
+				m_we = 1'b1;
+				m_addr = MAIN_BASE + {5'd0, d_dst[23:5], dq_i[3:2]};
+				m_burst = 8'd1;
+				m_wdata = d_acc;
+			end
+			S_DMAZ:
 			begin
 				m_we = 1'b1;
 				m_addr = MAIN_BASE + {5'd0, d_dst[23:3]};
 				m_burst = 8'd4;
-				m_wdata = (st == S_DMAZ) ? 64'd0 : {d_w[{d_wb, 2'd3}], d_w[{d_wb, 2'd2}], d_w[{d_wb, 2'd1}], d_w[{d_wb, 2'd0}]};
 			end
 			default: ;
 		endcase
@@ -450,49 +454,57 @@ module aw_cart #(
 						st <= S_DMAZ;
 					else
 					begin
-						// the words dma_offset/2 .. +15, from the 64-bit word holding the first (5 beats)
+						// the words dma_offset/2 .. +15, from the 64-bit beat holding the first, a beat at a time
 						rd_addr <= CART_BASE + dma_offset[28:3];
-						rd_len <= 3'd5;
-						d_n <= 3'd0;
-						d_i <= 5'd0;
+						rd_len <= 3'd1;
+						d_p <= dma_offset[2:1];
+						d_i <= 4'd0;
 						st <= S_DMARD;
 					end
 				end
 			S_DMARD:
-				if (rd_take) st <= S_DMADEC;
-			S_DMADEC:
-			begin
+				if (rd_take) st <= S_DMAIN;
+			S_DMAIN:
 				if (m_rvalid)
 				begin
-					d_in[d_n] <= m_rdata;
-					d_n <= d_n + 3'd1;
+					d_in <= m_rdata;
+					rd_addr <= rd_addr + 26'd1;
+					st <= S_DMASEL;
 				end
-				// decrypt the chunk's words, one a clock: word i of the chunk is word (dma_offset/2 + i) of the image,
-				// chosen (dd_c) in one clock and decrypted into d_w in the next (dec_d)
-				dq_v <= 1'b0;
-				if (d_n == 3'd5 && !d_i[4])
+			// word i of the chunk is word (dma_offset/2 + i) of the image, chosen (dd_c) in one clock and decrypted onto
+			// the top of d_acc in the next (dec_d); the fourth makes a beat to write
+			S_DMASEL:
+			begin
+				dq_c <= dd_c; dq_a <= dma_offset[16:1] + 16'(d_i); dq_i <= d_i;
+				dq_z <= !(6'({d_i, 1'b0}) < d_chunk);
+				d_i <= d_i + 4'd1;
+				d_p <= d_p + 2'd1;
+				st <= S_DMADEC;
+			end
+			S_DMADEC:
+			begin
+				d_acc <= {dq_z ? 16'd0 : dec_d, d_acc[63:16]};
+				st <= (dq_i[1:0] == 2'd3) ? S_DMAWR : (d_p == 2'd0) ? S_DMARD : S_DMASEL;
+			end
+			S_DMAWR:
+				if (wr_take)
 				begin
-					dq_c <= dd_c; dq_a <= dma_offset[16:1] + 16'(d_i[3:0]); dq_i <= d_i[3:0];
-					dq_z <= !(6'({d_i[3:0], 1'b0}) < d_chunk); dq_v <= 1'b1;
-					d_i <= d_i + 5'd1;
-				end
-				if (dq_v)
-				begin
-					d_w[dq_i] <= dq_z ? 16'd0 : dec_d;
 					if (dq_i == 4'd15)
 					begin
-						d_wb <= 2'd0;
-						st <= S_DMAWR;
+						dma_offset <= dma_offset + {26'd0, d_chunk};
+						d_dst <= d_dst + 32'd32;
+						d_left <= d_left - 32'd32;
+						st <= S_DMA;
 					end
+					else
+						st <= (d_p == 2'd0) ? S_DMARD : S_DMASEL;
 				end
-			end
-			S_DMAWR, S_DMAZ:
+			S_DMAZ:
 				if (wr_take)
 				begin
 					d_wb <= d_wb + 2'd1;
 					if (d_wb == 2'd3)
 					begin
-						if (st == S_DMAWR) dma_offset <= dma_offset + {26'd0, d_chunk};
 						d_dst <= d_dst + 32'd32;
 						d_left <= d_left - 32'd32;
 						st <= S_DMA;
