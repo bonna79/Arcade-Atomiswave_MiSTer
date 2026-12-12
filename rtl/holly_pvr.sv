@@ -226,10 +226,14 @@ module holly_pvr
 
 	// ---------------------------------------------------------------- the scan-out and the sync generator
 	logic        vbl_start, fld, sc_late, sc_flt, dpar, wpar, ce_spg;
+	logic        sfb, wfb;              // 240p: the frame buffer (of two) shown and drawn into (with dpar and wpar)
+	logic        copy_done;             // the CPU's frame buffer copy has written all of frame buffer 0 once
+	// 480i, and the CPU's frame buffer copy once it has written a whole picture: frame buffer 0
+	wire         sfb_eff = sfb && built_p240 && !(copy_mode && copy_done);
 	logic        built_p240;
 	logic [24:0] sc_addr;
 	aw2d_scanout u_scan (
-		.clk, .rst(rst_video), .fb_base(25'd0), .p240(built_p240), .p480, .swap, .filt, .dpar, .vbl_start, .fld,
+		.clk, .rst(rst_video), .fb_base({6'd0, sfb_eff, 18'd0}), .p240(built_p240), .p480, .swap, .filt, .dpar, .vbl_start, .fld,
 		.late(sc_late), .flt(sc_flt), .ce_pix, .ce_spg, .hblank, .vblank, .hsync, .vsync, .field, .rgb(sc_rgb),
 		.mem_rd(m_rd[0]), .mem_addr(sc_addr), .mem_burst(m_burst[0]), .mem_busy(m_busy[0]), .mem_rvalid(m_rvalid[0]),
 		.mem_rdata(m_rdata)
@@ -689,7 +693,7 @@ module holly_pvr
 	);
 	// the frame buffer, or video memory for a render to texture (one drawing at a time: the switch waits for both idle)
 	assign m_we[1] = rtt_job ? rw_we : fbw_we;
-	assign m_addr[1] = rtt_job ? rw_addr : FB_BASE + {1'b0, fbw_addr};
+	assign m_addr[1] = rtt_job ? rw_addr : FB_BASE + {1'b0, fbw_addr} + {7'd0, wfb && built_p240, 18'd0};
 	assign m_burst[1] = rtt_job ? 8'd8 : fbw_burst;
 	assign m_wdata[1] = rtt_job ? rw_wdata : fbw_wdata;
 	assign m_rd[1] = 1'b0;
@@ -722,26 +726,51 @@ module holly_pvr
 	// rows of both parities, the coming field's first at the vertical blank; the other parity's follow as soon as
 	// those are done if no new picture waits, else at a later blank. Which parities are still missing is kept: when a
 	// field's drawing ran past a blank, the next start used to be two fields on, the same parity again, and the other
-	// parity's rows kept an old picture for as long as that went on (Metal Slug 6's demo on the board). 240p: two
-	// draws at two blanks (the rows written are shown from the draw after).
+	// parity's rows kept an old picture for as long as that went on (Metal Slug 6's demo on the board).
+	// 240p (and 480p, which shows the 240p picture): one draw a picture, started as soon as the picture is handed over
+	// and nothing else runs, not at a blank, into one of four places (two frame buffers, each with its two row
+	// parities): neither the one shown nor a finished one waiting to be shown. A finished picture is shown from the next
+	// blank (the scan-out takes the place at the end of the blank; its lines were all fetched before the blank, so the
+	// place shown until then is free from the blank on). A drawing longer than a field then costs one field and a bit,
+	// not two: before, a draw started only at a blank and its rows were shown from the draw after, so a picture that
+	// took 1.4 fields to draw was shown every second field at best.
 	// At a blank with both parities to draw, the one whose rows hold the older picture goes first, the coming field's
 	// when they hold the same: a draw longer than a field with a new picture waiting at every blank drew the coming
 	// field's parity every time, and the other parity's rows kept a picture seconds old (Dolphin Blue's demo on the
 	// board: about 1.5 fields a parity, a new picture each time).
-	logic [1:0] need;                   // 480i: parities still to draw; 240p: draws still to make (one a bit)
+	logic [1:0] need;                   // 480i: parities still to draw; 240p: a draw to make (bit 0)
+	logic       rdy, rdy_fb, rdy_par;   // 240p: a finished picture waits to be shown, and its place
+	logic       pjob;                   // 240p: the drawing running is a picture's (not a render to texture's)
+	// 240p: a place to draw into, {frame buffer, parity}: the first that is neither shown nor waiting to be shown,
+	// frame buffer 1's first (480i shows frame buffer 0: a scan-out still in 480i, after reset or a change of mode,
+	// does not show the picture being drawn)
+	logic [1:0] wslot;
+	always_comb
+	begin
+		wslot = 2'd0;
+		for (int k = 3; k >= 0; k--)
+		begin
+			logic [1:0] s;
+			s = 2'(k) ^ 2'b10;              // 3, 2, 1, 0 -> 1, 0, 3, 2: the last one allowed wins, 2 before 3, 0, 1
+			if (s != {sfb, dpar} && !(rdy && s == {rdy_fb, rdy_par})) wslot = s;
+		end
+	end
 	logic       copy_d;
 	logic [7:0] pic;                    // the shown picture's number (one on at each swap)
 	logic [7:0] dpic [0:1];             // 480i: the picture a parity's rows were last drawn from
-	wire  swap_now = vbl_start && !rendering && have_pend && tst != T_SHOW && !snap_busy && !pal_busy;   // the waiting picture becomes the shown one
-	wire  [1:0] need_v = swap_now ? 2'b11 : (have_shown ? need : 2'b00);
+	// the waiting picture becomes the shown one (the one drawn from): 480i at a blank, 240p as soon as nothing runs
+	wire  swap_now = (vbl_start || built_p240) && !rendering && have_pend && tst != T_SHOW && !snap_busy && !pal_busy;
+	wire  [1:0] need_v = swap_now ? (built_p240 ? 2'b01 : 2'b11) : (have_shown ? need : 2'b00);
 	wire  [7:0] pic_v = swap_now ? pic + 8'd1 : pic;
 	wire        cpar = fld ^ swap;      // the coming field's parity
 	wire  [7:0] age_c = pic_v - dpic[cpar];
 	wire  [7:0] age_o = pic_v - dpic[!cpar];
 	wire  par_v = (need_v[!cpar] && (!need_v[cpar] || age_o > age_c)) ? !cpar : cpar;
-	wire  go_v = vbl_start && !rendering && need_v != 2'b00 && !copy_mode && !snap_busy && !pal_busy;
+	wire  go_v = vbl_start && !built_p240 && !rendering && need_v != 2'b00 && !copy_mode && !snap_busy && !pal_busy;
 	// a render to texture's parity: between blanks, before a parity left over
 	wire  go_r = !vbl_start && !rendering && !c_start && rtt_need != 2'b00 && !snap_busy && !pal_busy;
+	// 240p: a picture's draw, at once (a render to texture first)
+	wire  go_p = built_p240 && !rendering && !c_start && need_v[0] && !copy_mode && !snap_busy && !pal_busy && !go_r;
 	wire  go_m = !vbl_start && !rendering && !c_start && !built_p240 && have_shown && !have_pend && need != 2'b00
 		&& !copy_mode && !snap_busy && !pal_busy && !go_r;                                  // between blanks: the parity left over
 	assign rtt_held = rtt_need != 2'b00 || rtt_job || rtt_new;
@@ -754,17 +783,29 @@ module holly_pvr
 			rclk <= rclk + 24'd1;
 			if (!c_busy && !c_start && fbw_idle && rw_idle) begin rendering <= 1'b0; rtt_job <= 1'b0; if (!rtt_job) rclk_last <= rclk; end
 		end
+		// 240p: a finished picture is shown from this blank (a newer one finished meanwhile takes its turn, below)
+		if (vbl_start && rdy) begin sfb <= rdy_fb; dpar <= rdy_par; rdy <= 1'b0; end
+		if (rendering && pjob && !c_busy && !c_start && fbw_idle && rw_idle)
+		begin
+			pjob <= 1'b0;
+			rdy <= 1'b1; rdy_fb <= wfb; rdy_par <= wpar;
+		end
 		if (vbl_start && rendering && lates != 8'hFF) lates <= lates + 8'd1;
-		if (swap_now) begin need <= 2'b11; pic <= pic + 8'd1; end
+		if (swap_now) begin need <= built_p240 ? 2'b01 : 2'b11; pic <= pic + 8'd1; end
+		if (go_p)
+		begin
+			wfb <= wslot[1]; wpar <= wslot[0];
+			c_field <= 1'b0;
+			need <= 2'b00;
+			pjob <= 1'b1;
+			c_start <= 1'b1;
+			rendering <= 1'b1;
+			rclk <= 24'd0;
+			fields <= fields + 8'd1;
+		end
 		if (go_v || go_m)
 		begin
-			if (built_p240)
-			begin
-				dpar <= wpar; wpar <= !wpar;
-				c_field <= 1'b0;
-				need <= need_v[1] ? {1'b0, need_v[0]} : 2'b00;
-			end
-			else if (go_v) begin c_field <= par_v; need <= need_v & ~(2'b01 << par_v); dpic[par_v] <= pic_v; end
+			if (go_v) begin c_field <= par_v; need <= need_v & ~(2'b01 << par_v); dpic[par_v] <= pic_v; end
 			else begin c_field <= need[1]; need <= need[1] ? {1'b0, need[0]} : 2'b00; dpic[need[1]] <= pic; end
 			c_start <= 1'b1;
 			rendering <= 1'b1;
@@ -783,10 +824,11 @@ module holly_pvr
 		end
 		if (rtt_new) rtt_need <= 2'b11;
 		copy_d <= copy_mode;
-		if (copy_d && !copy_mode) need <= 2'b11;    // the copy wrote over the frame buffer
+		if (copy_d && !copy_mode) need <= built_p240 ? 2'b01 : 2'b11;   // the copy wrote over the frame buffer
 		if (rst)
 		begin
 			rendering <= 1'b0; fields <= '0; lates <= '0; wpar <= 1'b1; dpar <= 1'b0; need <= 2'b00;
+			sfb <= 1'b0; wfb <= 1'b0; rdy <= 1'b0; rdy_fb <= 1'b0; rdy_par <= 1'b0; pjob <= 1'b0;
 			pic <= 8'd0; dpic[0] <= 8'd0; dpic[1] <= 8'd0;
 			rtt_job <= 1'b0; rtt_need <= 2'b00; rtts <= 4'd0;
 		end
@@ -913,11 +955,13 @@ module holly_pvr
 					begin
 						frow <= frow + 9'd1;
 						fs <= (frow == 9'd479) ? F_IDLE : F_LINE;
+						if (frow == 9'd479) copy_done <= 1'b1;
 					end
 				end
 			default: fs <= F_IDLE;
 		endcase
-		if (rst) fs <= F_IDLE;
+		if (!copy_mode) copy_done <= 1'b0;
+		if (rst) begin fs <= F_IDLE; copy_done <= 1'b0; end
 	end
 
 	assign dbg_ta = {lb_start, lb_eol, lb_eol_list, take && !sel_c2, take && sel_c2, sink, ta_data};
