@@ -137,35 +137,43 @@ module aw_guns (
         act_l <= !hblank && !vblank;
     end
 
-    // v / 256 of the field: x of 640 (as above, not flipped), y of 240
-    reg  [9:0] cx0, cx1;
-    reg  [8:0] cy0, cy1;
+    // v / 256 of the field: x of 640 (as above, not flipped), y of 240. A field's dot is twice as high as wide: the
+    // arms are 13 dots and 6 lines, open at the centre. Each distance is one add: the dot's (line's) number plus
+    // 13 (6) less the cross's place, held in a register, is 0..26 (0..12) on the cross (2026-12-12, for room: four
+    // absolute differences were 240 LUTs).
     function [9:0] x640(input [7:0] v);
         reg [10:0] t;
         begin t = {3'd0, v} + {1'b0, v, 2'd0}; x640 = t[10:1]; end
     endfunction
-    function [8:0] y240(input [7:0] v);
+    function [7:0] y240(input [7:0] v);
         reg [11:0] t;
-        begin t = {v, 4'd0} - {4'd0, v}; y240 = {1'b0, t[11:4]}; end
+        begin t = {v, 4'd0} - {4'd0, v}; y240 = t[11:4]; end
     endfunction
+    reg  [10:0] kx0, kx1;
+    reg  [9:0]  ky0, ky1;
     always @(posedge clk) begin
-        cx0 <= x640(vx0); cy0 <= y240(vy0);
-        cx1 <= x640(vx1); cy1 <= y240(vy1);
+        kx0 <= 11'd13 - {1'b0, x640(vx0)}; kx1 <= 11'd13 - {1'b0, x640(vx1)};
+        ky0 <= 10'd6 - {2'd0, y240(vy0)};  ky1 <= 10'd6 - {2'd0, y240(vy1)};
     end
-
-    // a field's dot is twice as high as wide: the arms are 12 dots and 6 lines, open at the centre
-    function on_cross(input [9:0] x, input [8:0] y, input [9:0] cx, input [8:0] cy);
-        reg [9:0] dx;
-        reg [8:0] dy;
+    function on_cross(input [10:0] kx, input [9:0] ky);
+        reg [10:0] e;
+        reg [9:0]  f;
+        reg        xin, yin, xmid, ymid, xgap, ygap;
         begin
-            dx = x >= cx ? x - cx : cx - x;
-            dy = y >= cy ? y - cy : cy - y;
-            on_cross = (dx <= 10'd1 && dy <= 9'd6 && dy >= 9'd2) || (dy == 9'd0 && dx <= 10'd13 && dx >= 10'd4);
+            e = {1'b0, hc} + kx;                    // dx + 13
+            f = {1'b0, vc} + ky;                    // dy + 6
+            xin  = e[10:5] == 6'd0 && e[4:0] <= 5'd26;
+            yin  = f[9:4] == 6'd0 && f[3:0] <= 4'd12;
+            xmid = xin && e[4:0] >= 5'd12 && e[4:0] <= 5'd14;       // |dx| <= 1
+            ymid = yin && f[3:0] == 4'd6;                           // dy = 0
+            xgap = e[4:0] >= 5'd10 && e[4:0] <= 5'd16;              // |dx| <= 3
+            ygap = f[3:0] >= 4'd5 && f[3:0] <= 4'd7;                // |dy| <= 1
+            on_cross = (xmid && yin && !ygap) || (ymid && xin && !xgap);
         end
     endfunction
 
-    wire c0 = show[0] && on_cross(hc, vc, cx0, cy0);
-    wire c1 = show[1] && on_cross(hc, vc, cx1, cy1);
+    wire c0 = show[0] && on_cross(kx0, ky0);
+    wire c1 = show[1] && on_cross(kx1, ky1);
     always @* begin
         rgb_out = rgb_in;
         if (!hblank && !vblank) begin
