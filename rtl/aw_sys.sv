@@ -32,6 +32,7 @@ module aw_sys
 	input  logic [3:0]  coin,
 
 	input  logic        p240,
+	input  logic        p480,           // with p240: the video at 480p, 31 kHz (aw2d_scanout.sv)
 	input  logic        swap,
 	input  logic        filt,
 	input  logic        spg_fast,       // simulation only (holly_pvr.sv); 0 on the board
@@ -322,7 +323,7 @@ module aw_sys
 	logic [6:0][63:0]  p_wdata;
 	logic        snap_req, snap_busy, snap_hold, snap_merge;
 	holly_pvr #(.TEX_BASE(SNAP_BASE)) u_pvr (
-		.clk, .rst(rst_core), .rst_video(rst_mem), .p240, .swap, .filt, .spg_fast,
+		.clk, .rst(rst_core), .rst_video(rst_mem), .p240, .p480, .swap, .filt, .spg_fast,
 		.r_req(r_req[2]), .r_we, .r_addr(r_addr[12:0]), .r_wdata, .r_ack(ack[2]), .r_rdata(rd[2]),
 		.tw_valid, .tw_ready, .tw_data, .tw_last, .c2_valid, .c2_ready, .c2_data,
 		.nrm_ev(pvr_ev), .snap_req, .snap_busy, .snap_merge, .snap_hold, .ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,

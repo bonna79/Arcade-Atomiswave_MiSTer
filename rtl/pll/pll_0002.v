@@ -3,20 +3,22 @@ module pll_0002(
 	input  wire refclk,
 	input  wire rst,
 	output wire outclk_0,
+	output wire outclk_1,
 	output wire locked
 );
 
-	// 81 MHz: the 2D renderer and everything else (six clocks a 13.5 MHz pixel). The SH-4 has a PLL of its own, set from
-	// the OSD (cpu_clk.sv). Quartus picks the counters.
+	// 81 MHz: the 2D renderer and everything else (six clocks a 13.5 MHz pixel). 27 MHz (a third of it, from the same
+	// VCO, so the two are related and timed): the video clock, CLK_VIDEO (Atomiswave.sv). The SH-4 has a PLL of its
+	// own, set from the OSD (cpu_clk.sv). Quartus picks the counters.
 	altera_pll #(
 		.fractional_vco_multiplier("false"),
 		.reference_clock_frequency("50.0 MHz"),
 		.operation_mode("direct"),
-		.number_of_clocks(1),
+		.number_of_clocks(2),
 		.output_clock_frequency0("81.000000 MHz"),
 		.phase_shift0("0 ps"),
 		.duty_cycle0(50),
-		.output_clock_frequency1("0 MHz"),
+		.output_clock_frequency1("27.000000 MHz"),
 		.phase_shift1("0 ps"),
 		.duty_cycle1(50),
 		.output_clock_frequency2("0 MHz"),
@@ -71,7 +73,7 @@ module pll_0002(
 		.pll_subtype("General")
 	) altera_pll_i (
 		.rst	(rst),
-		.outclk	({outclk_0}),
+		.outclk	({outclk_1, outclk_0}),
 		.locked	(locked),
 		.fboutclk	( ),
 		.fbclk	(1'b0),

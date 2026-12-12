@@ -5,7 +5,8 @@
 //  The whole machine (rtl/aw_sys.sv): the SH-4 (HS3-derived, rtl/sh4/) on its own clock, Holly's system block and DMA
 //  engines, the cartridge board, the PowerVR2 as a lean 2D renderer, the AICA (its ARM and voices, no DSP yet), every
 //  memory in DDR3. A game is loaded by its .mra (tools/aw_rom/mkmra.py) from your own MAME ROM zips straight into DDR3
-//  at 0x24000000 (header, BIOS, cartridge). Video at 480i or 240p for a 15 kHz CRT.
+//  at 0x24000000 (header, BIOS, cartridge). Video at 480i or 240p for a 15 kHz CRT, or 480p (31 kHz, CEA-861's
+//  720 x 480p) for an HDMI monitor or a VGA display.
 //
 //  This program is free software; you can redistribute it and/or modify it
 //  under the terms of the GNU General Public License as published by the Free
@@ -84,7 +85,8 @@ wire        fs_int = (ar == 2'd1) && (scale_sel != 3'd0) && (HDMI_WIDTH != 12'd0
 // Aspect ratio and Scale lines and video_freak, and the scandoubler (31 kHz VGA). The HDMI build keeps them.
 localparam CONF_STR = {
 	"Atomiswave;;",
-	"O[2],Video,480i,240p;",
+	"O[13],Video output,15 kHz (CRT),480p (HDMI monitor);",
+	"D2O[2],Video,480i,240p;",
 	"D1O[3],480i fields,Normal,Swapped;",
 	"D1O[6],480i flicker filter,On,Off;",
 `ifndef MISTER_DEBUG_NOHDMI
@@ -124,6 +126,7 @@ localparam CONF_STR = {
 ////////////////////   CLOCKS   ///////////////////
 
 wire clk_sys;           // 81 MHz: the machine (pixels 81 / 6 = 13.5 MHz)
+wire clk_vid;           // 27 MHz: the video out (CLK_VIDEO), a third of clk_sys from the same PLL (edges aligned)
 wire clk_cpu;           // the SH-4: 73.6, 90, 101.25 or 115.7 MHz by the OSD (cpu_clk.sv), set while the machine is held
 wire pll_locked;
 
@@ -132,6 +135,7 @@ pll pll
 	.refclk(CLK_50M),
 	.rst(0),
 	.outclk_0(clk_sys),
+	.outclk_1(clk_vid),
 	.locked(pll_locked)
 );
 
@@ -163,7 +167,8 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 
 	.buttons(buttons),
 	.status(status),
-	.status_menumask({14'd0, status[2], direct_video}),   // 1: 240p chosen, the 480i lines greyed out
+	// 1: 240p or 480p chosen, the 480i lines greyed out; 2: 480p chosen, the 15 kHz Video line greyed out
+	.status_menumask({13'd0, status[13], status[2] | status[13], direct_video}),
 	.forced_scandoubler(forced_scandoubler),
 	.direct_video(direct_video),
 	.gamma_bus(gamma_bus),
@@ -279,7 +284,7 @@ aw_sys #(.PCLK_NUM(55), .PCLK_DEN(81), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
 	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(~pll_locked), .rst(hold), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
 	.pad(pad), .pad_present(4'b0011), .coin(coin),
-	.p240(status[2]), .swap(status[3]), .filt(~status[6]), .spg_fast(1'b0), .l2_dis(1'b0),
+	.p240(status[2] | status[13]), .p480(status[13]), .swap(status[3]), .filt(~status[6]), .spg_fast(1'b0), .l2_dis(1'b0),
 	.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
 	.audio_l, .audio_r,
 	.ld_we(1'b0), .ld_addr(26'd0), .ld_data(64'd0), .ld_be(8'd0), .ld_busy(),
@@ -303,16 +308,47 @@ assign AUDIO_R = audio_r;
 // room they took: the debug builds' register log, AW_DBGLOG, shows what the overlay did)
 wire [23:0] ovl_rgb = hold ? 24'd0 : rgb;
 
+// The scan-out runs on clk_sys and changes its outputs on a pixel tick (ce_pix the clock after): every 6 clocks at
+// 15 kHz (13.5 MHz), every 3 in 480p (27 MHz). They are taken into the 27 MHz video clock, so that HDMI's clock (the
+// framework's direct video: HDMI_TX_CLK is CLK_VIDEO) is the true pixel clock in 480p: a pixel each video clock in
+// 480p, every other one at 15 kHz. clk_vid is clk_sys / 3 from the same PLL: the paths are timed as related clocks
+// (12.3 ns at worst), no synchronizers. v81 and its toggle change on the same edge; the toggle seen changed in the
+// video clock marks a new pixel there (ce_vid, with it in v_q).
+reg  [28:0] v81;
+reg         t81 = 1'b0;
+always @(posedge clk_sys)
+	if (ce_pix)
+	begin
+		v81 <= {ovl_rgb, hsync, vsync, hblank, vblank, field};
+		t81 <= !t81;
+	end
+reg  [28:0] v_s, v_q;
+reg         t_s, t_d, ce_vid;
+reg         dv_de_core;
+always @(posedge clk_vid)
+begin
+	v_s <= v81;
+	t_s <= t81;
+	t_d <= t_s;
+	v_q <= v_s;
+	ce_vid <= t_s ^ t_d;
+	dv_de_core <= status[13];
+end
+wire [23:0] vid_rgb = v_q[28:5];
+wire        vid_hs = v_q[4], vid_vs = v_q[3], vid_hb = v_q[2], vid_vb = v_q[1], vid_f1 = v_q[0];
+
 wire        vga_de_mix;
-assign CLK_VIDEO = clk_sys;
-assign VGA_F1 = field;
+assign CLK_VIDEO = clk_vid;
+assign VGA_F1 = vid_f1;
+// direct video's HDMI DE from the core's blanking in 480p (CEA-861's 720 x 480), else made from the syncs (sys_top.v)
+assign HDMI_DV_DE = dv_de_core;
 assign VGA_SL = 2'd0;
 assign HDMI_BOB_DEINT = status[4];
 video_mixer #(.LINE_LENGTH(640), .HALF_DEPTH(0), .GAMMA(1)) video_mixer
 (
-	.CLK_VIDEO(clk_sys),
+	.CLK_VIDEO(clk_vid),
 	.CE_PIXEL(CE_PIXEL),
-	.ce_pix(ce_pix),
+	.ce_pix(ce_vid),
 `ifdef MISTER_DEBUG_NOHDMI
 	.scandoubler(1'b0),
 `else
@@ -320,13 +356,13 @@ video_mixer #(.LINE_LENGTH(640), .HALF_DEPTH(0), .GAMMA(1)) video_mixer
 `endif
 	.hq2x(1'b0),
 	.gamma_bus(gamma_bus),
-	.R(ovl_rgb[23:16]),
-	.G(ovl_rgb[15:8]),
-	.B(ovl_rgb[7:0]),
-	.HSync(hsync),
-	.VSync(vsync),
-	.HBlank(hblank),
-	.VBlank(vblank),
+	.R(vid_rgb[23:16]),
+	.G(vid_rgb[15:8]),
+	.B(vid_rgb[7:0]),
+	.HSync(vid_hs),
+	.VSync(vid_vs),
+	.HBlank(vid_hb),
+	.VBlank(vid_vb),
 	.HDMI_FREEZE(1'b0),
 	.freeze_sync(),
 	.VGA_R(VGA_R),

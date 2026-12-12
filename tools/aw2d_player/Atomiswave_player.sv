@@ -35,6 +35,7 @@ assign VGA_SCALER  = 0;
 assign VGA_DISABLE = 0;
 assign HDMI_FREEZE = 0;
 assign HDMI_BLACKOUT = 0;
+assign HDMI_DV_DE = 0;
 
 assign AUDIO_S   = 1;
 assign AUDIO_MIX = 0;

@@ -1206,6 +1206,8 @@ cyclonev_hps_interface_peripheral_i2c hdmi_i2c
 
 reg [23:0] dv_data;
 reg        dv_hs, dv_vs, dv_de;
+wire       dv_de_core;    // the core's HDMI_DV_DE: DE from its own blanking
+wire       dv_de_osd;     // vga_de_osd (declared below)
 wire [23:0] dv_data_osd;
 wire dv_hs_osd, dv_vs_osd, dv_cs_osd;
 
@@ -1237,6 +1239,8 @@ always @(posedge clk_vid) begin
 
 		dv_de1 <= !{hss,dv_hs_osd} && vde;
 	end
+	// the core's own CEA mode: DE from its blanking (with the OSD's data, as vga_data_osd)
+	if(dv_de_core) dv_de1 <= dv_de_osd;
 
 	dv_d1  <= dv_data_osd;
 	dv_hs1 <= csync_en ? dv_cs_osd : dv_hs_osd;
@@ -1400,6 +1404,7 @@ scanlines #(0) VGA_scanlines
 
 wire [23:0] vga_data_osd;
 wire        vga_vs_osd, vga_hs_osd, vga_de_osd;
+assign dv_de_osd = vga_de_osd;
 osd vga_osd
 (
 	.clk_sys(clk_sys),
@@ -1780,6 +1785,7 @@ emu emu
 	.HDMI_FREEZE(freeze),
 	.HDMI_BLACKOUT(hdmi_blackout),
 	.HDMI_BOB_DEINT(bob_deint),
+	.HDMI_DV_DE(dv_de_core),
 
 	.CLK_VIDEO(clk_vid),
 	.CE_PIXEL(ce_pix),

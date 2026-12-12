@@ -122,6 +122,11 @@ with Test, so map both in the OSD's input mapping to use it.
 
 ## OSD
 
+* **Video output**: 15 kHz (CRT, the default) or **480p** (31 kHz, CEA-861's 720 x 480p at 59.94 Hz) for an HDMI
+  monitor or TV, or a VGA display. 480p shows the 240p picture with each line twice (the 640 pixels in the middle of
+  the 720), on the HDMI socket and the analogue output alike: a 15 kHz CRT shows nothing then, so set it per game for
+  the display you use. The HDMI socket's direct video at 15 kHz needs a DAC or a scaler that takes it (most monitors
+  and TVs show no picture).
 * **Video**: 480i (the default) or 240p; **480i fields** (normal or swapped) and **480i flicker filter** (the games' own
   vertical filter), greyed out in 240p.
 * **CPU clock (overclock)**, a page of its own: **Clock** 73.6 MHz (No OC, safe: the default), 90 MHz (Min OC), 101 MHz

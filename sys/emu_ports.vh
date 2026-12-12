@@ -36,6 +36,9 @@ input  [11:0] HDMI_HEIGHT,
 output        HDMI_FREEZE,
 output        HDMI_BLACKOUT,
 output        HDMI_BOB_DEINT,
+// direct video (the HDMI socket without the scaler): 1 = HDMI's DE is the core's VGA_DE (a core's own CEA mode for an
+// HDMI monitor), 0 = the framework's DE made from the syncs
+output        HDMI_DV_DE,
 
 `ifdef MISTER_FB
 // Use framebuffer in DDRAM
