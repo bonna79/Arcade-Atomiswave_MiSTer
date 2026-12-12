@@ -53,8 +53,13 @@ jobs:
             grep -A1 -E '^Type' "$f" | grep -v '^--' | paste - - | sed 's/Type  : //; s/Slack : //'
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          # the whole summary as one annotation too (readable through the API without the logs)
+          msg=$(grep -A1 -E '^Type' "$f" | grep -v '^--' | paste - - | sed 's/Type  : //; s/Slack : //' | grep -E "^(Setup|Hold|Recovery|Removal)" | awk -F'\t' '{printf "%s %s%%0A", $2, $1}')
+          fit=$(grep -E 'Logic utilization|Total RAM Blocks|Total DSP' output_files/Atomiswave.fit.summary | sed 's/  */ /g' | awk '{printf "%s%%0A", $0}')
           if grep -q 'Slack : -' "$f"; then
-            echo "::warning::Seed ${{ matrix.seed }}: timing NOT met (negative slack)"
+            echo "::warning title=Seed ${{ matrix.seed }} timing NOT met::${msg}${fit}"
+          else
+            echo "::notice title=Seed ${{ matrix.seed }} timing met::${msg}${fit}"
           fi
 
       - name: Name the RBF
