@@ -1016,6 +1016,33 @@ The Rumble Fish 2 -1.9%, Demolish Fist -1.9%, Metal Slug 6 -0.7%, the others -0.
 for the main unit now sits behind: Knights of Valour 199k clocks (FMAC 72k, FTRV 48k, FLOAT 27k), Dolphin Blue
 265k (FADD 49k, FIPR 47k, FMUL 43k, FMAC 40k, FTRV 33k), Demolish Fist 227k (FSUB 70k, FMUL 61k, FTRV 51k).
 
+## Speed work: division with multipliers (2026-12-12)
+
+FDIV took 17 clocks (two quotient bits a clock, restoring). It now takes 8, with the same result bit for bit: the 28
+quotient bits and the remainder's "anything left" are those of the restoring division, found another way
+(`sh4_fpu.sv`, the `DIVU` unit):
+
+1. a 10-bit reciprocal x of the divisor's significand from a 256-entry table (addressed in every idle clock);
+2. n = mb * x and d = 1 - ma * x in one clock (d is under 2^-8);
+3. n += n * d, and d squared;
+4. n += n * d^2: n is now the quotient within one unit of its 28 bits;
+5. the remainder's low 27 bits, mb << 27 - q * ma;
+6. q moved by one if the remainder is below zero or not below the divisor; the sticky bit from what is left.
+
+Then the unit's normaliser and rounder as before. `work/fdiv/fdivm.c` is this arithmetic in C against integer
+division: 8.2 billion divisions (random, every table interval's edges, exact quotients), none wrong; the first value is
+one low in 9% of them and one high in 0.06%. `tb_fpu` (200,000 FDIVs and FSRRAs against the reference, 0 differ; FSRRA
+39 clocks from 47) and the trace bench (14 recordings, every result as recorded) agree.
+
+Clocks on the recordings, before and after (busy code's share in brackets): Dolphin Blue 3,534k to 3,478k (-1.9%),
+Knights of Valour 3,249k to 3,195k (-2.5%), Demolish Fist 3,916k to 3,899k (-0.8%), The Rumble Fish 2,995k to 2,982k
+(-0.8%), The Rumble Fish 2 2,942k to 2,931k (-0.7%). The games that divide and use the quotient at once gain; the
+others had the division in the background already.
+
+Room, the CPU alone: 12,868 to 12,928 ALMs (+60; the table is logic), 12 to 18 DSP blocks, no memory block. The
+divider's slowest path got shorter (the two chained subtractions are gone); its new states are not among the unit's
+slowest.
+
 ## Speed work: FCMP compares in MA (2026-12-05)
 
 FCMP/EQ and FCMP/GT no longer go through the unit (two clocks there after it started): they compare in MA, from the
