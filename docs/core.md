@@ -281,6 +281,9 @@ Since then the SH-4 has SGR and DBR (found on the board, see above).
 
 ## Ideas for later
 
+- **A CPU clock option above 115.7 MHz** (125 MHz, say), labelled as one that may not work on every board, to try on
+  boards that have margin. An idea only (the owner, 2026-12-12): speed, room, the light guns and the open picture
+  items all come first.
 - **An output level option in the OSD.** Done as a fixed level before the core's clamp instead: the clipping was inside
   the core, where MiSTer's Core Volume cannot reach it. -6 dB (257dcb5) still clipped in the fighting games' hits (The
   Rumble Fish 2's demo fight 5,446 clipped samples on the owner's Aero City, Demolish Fist's attract up to 3.5 times full
