@@ -74,6 +74,8 @@ module aw_guns (
     reg  [7:0] ax, ay;
     reg        sx, sy, lx, ly;
     reg  [3:0] dir;                         // up, down, left, right
+    reg        mg;                          // the mouse moves this gun now
+    reg signed [9:0] dx, dy;                // the step: the mouse's, else the d-pad's (one adder an axis)
     integer g;
     always @(posedge clk) begin
         for (g = 0; g < 2; g = g + 1) begin
@@ -83,18 +85,16 @@ module aw_guns (
             sy = mode[g] == 2'd2 ? ly : mode[g] == 2'd1 ? 1'b0 : mag(ay) >= FULL;
             dir = { j[g][3] | (ay[7] & sy), j[g][2] | (!ay[7] & sy),
                     j[g][1] | (ax[7] & sx), j[g][0] | (!ax[7] & sx) };
+            mg = ms_ev && ms_sel[g];
+            dx = mg ? $signed({ {2{ms[4]}}, ms[15:8] }) : dir[0] ? dstep : -dstep;
+            dy = mg ? -$signed({ {2{ms[5]}}, ms[23:16] }) : dir[2] ? dstep : -dstep;
             if (rst) begin
                 vx[g] <= 8'h80; vy[g] <= 8'h80;
-            end else if (ms_ev && ms_sel[g]) begin
-                vx[g] <= step(vx[g], $signed({ {2{ms[4]}}, ms[15:8] }));
-                vy[g] <= step(vy[g], -$signed({ {2{ms[5]}}, ms[23:16] }));
             end else begin
-                if (dir[1:0] != 2'b00) begin
-                    if (frame) vx[g] <= step(vx[g], dir[0] ? dstep : -dstep);
-                end else if (lx) vx[g] <= ax ^ 8'h80;
-                if (dir[3:2] != 2'b00) begin
-                    if (frame) vy[g] <= step(vy[g], dir[2] ? dstep : -dstep);
-                end else if (ly) vy[g] <= ay ^ 8'h80;
+                if (mg || (dir[1:0] != 2'b00 && frame)) vx[g] <= step(vx[g], dx);
+                else if (dir[1:0] == 2'b00 && lx) vx[g] <= ax ^ 8'h80;
+                if (mg || (dir[3:2] != 2'b00 && frame)) vy[g] <= step(vy[g], dy);
+                else if (dir[3:2] == 2'b00 && ly) vy[g] <= ay ^ 8'h80;
             end
         end
     end
