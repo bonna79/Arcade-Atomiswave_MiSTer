@@ -321,6 +321,12 @@ Since then the SH-4 has SGR and DBR (found on the board, see above).
 - **A CPU clock option above 115.7 MHz** (125 MHz, say), labelled as one that may not work on every board, to try on
   boards that have margin. An idea only (the owner, 2026-12-12): speed, room, the light guns and the open picture
   items all come first.
+- **The word "overclock" in the menu may mislead** (the owner, 2026-12-12). The real board's SH-4 runs at 200 MHz
+  and the builds are timing-checked and qualified with the CPU at 115.7 MHz, so the highest setting is the one
+  nearest the arcade and inside what a build is verified for, yet the page reads as if 73.6 MHz were the right clock
+  and the others a risk. The page could be called "CPU speed", with the plain clock values, 115.7 MHz marked as
+  recommended, and the long note cut to a line (a lower clock is there in case a game misbehaves on a board with
+  less margin than the owner's). Menu text only, no logic. Not decided.
 - **An output level option in the OSD.** Done as a fixed level before the core's clamp instead: the clipping was inside
   the core, where MiSTer's Core Volume cannot reach it. -6 dB (257dcb5) still clipped in the fighting games' hits (The
   Rumble Fish 2's demo fight 5,446 clipped samples on the owner's Aero City, Demolish Fist's attract up to 3.5 times full
