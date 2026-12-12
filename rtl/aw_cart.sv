@@ -220,18 +220,13 @@ module aw_cart #(
 	logic [15:0] mpr_record_index, mpr_first_file_index;
 	logic [1:0]  mpr_bank;
 
-	// one word of the image, raw, by word address (as Flycast's address % (size / 2): one wrap)
-	function automatic logic [31:0] wrapw(input logic [31:0] wa, input logic [31:0] sz);
-		return ({wa[30:0], 1'b0} >= sz) ? wa - {1'b0, sz[31:1]} : wa;
-	endfunction
-
-	typedef enum logic [4:0] { S_INIT, S_INITW, S_INIT2, S_INIT3, S_IDLE, S_RD, S_RDW, S_RDD, S_FOFS, S_FILE, S_ADJ, S_DMA, S_DMARD, S_DMAIN,
-	                           S_DMASEL, S_DMADEC, S_DMAWR, S_DMAZ, S_DONE } st_t;
+	typedef enum logic [4:0] { S_INIT, S_INITW, S_INIT2, S_INIT3, S_IDLE, S_PIO0, S_PIO1, S_PIO2, S_RDA, S_RD, S_RDW, S_RDD,
+	                           S_WRAP, S_FILE, S_F1, S_F2, S_FOFS, S_FO1, S_FO2, S_ADJ, S_ADJ1, S_ADJ2, S_ADJ3, S_ADJ4,
+	                           S_DMA, S_DMARD, S_DMAIN, S_DMASEL, S_DMADEC, S_DMAWR, S_DMAZ, S_DONE } st_t;
 	st_t st;
-	logic [31:0] wa;                    // the word asked for (S_RD)
-	logic [15:0] wget;                  // its raw value
-	logic [1:0]  rwhy;                  // why: 0 mpr_offset low, 1 high, 2 file record low, 3 high
-	logic        rdec;                  // the read is to be decrypted
+	logic [31:0] t;                     // the sums' register (below); a word read is word t[31:1]
+	logic        adj_f;                 // S_ADJ: the offset lies in the MPR area (the bank is added)
+	logic [1:0]  rwhy;                  // why: 2 file record low, 3 high
 	logic [31:0] dtmp;
 	logic [1:0]  recalc;                // the mode a write asked for: 0 EPR, 1 MPR record, 2 MPR file
 	logic        pio;                   // the read is a PIO read (answered with the raw word)
@@ -246,14 +241,13 @@ module aw_cart #(
 	logic [63:0] d_acc;                 // the decrypted words of a beat to write, the newest on top
 	logic [3:0]  d_i;                   // the chunk's next word
 	logic [1:0]  d_wb;                  // S_DMAZ: beats written
-	logic [31:0] adj_o, adj_l;          // S_ADJ: the DMA offset and limit before the bank's adjustment
 
 	// One decryption for the header's and a file record's words, its word and word address chosen by the state, and one
 	// for the DMA's (2026-12-05: written into five places, it was five copies, most of this block's 1,100 ALMs; with the
 	// DMA's in the shared one too, the state's mux before the decryption put the DMA's chunk writes 0.17 ns over the
 	// system clock in the whole design). The decryption uses the address's low 16 bits only.
-	wire  [15:0] rd_w = (wa[1:0] == 2'd0) ? m_rdata[15:0] : (wa[1:0] == 2'd1) ? m_rdata[31:16] :
-	                    (wa[1:0] == 2'd2) ? m_rdata[47:32] : m_rdata[63:48];   // S_RDW: the word asked for
+	wire  [15:0] rd_w = (t[2:1] == 2'd0) ? m_rdata[15:0] : (t[2:1] == 2'd1) ? m_rdata[31:16] :
+	                    (t[2:1] == 2'd2) ? m_rdata[47:32] : m_rdata[63:48];   // S_RDW: the word asked for
 	wire  [15:0] dd_c = (d_p == 2'd0) ? d_in[15:0] : (d_p == 2'd1) ? d_in[31:16] :      // S_DMASEL: the beat's word
 	                    (d_p == 2'd2) ? d_in[47:32] : d_in[63:48];
 	// One decryption (2026-12-12; two before, the registers' and the DMA's): every word decrypted is put in dq_c with
@@ -264,18 +258,45 @@ module aw_cart #(
 	logic        dq_z;                   // it is past the chunk's data (a zero)
 	wire  [15:0] dec_d = decrypt(dq_c, {16'd0, dq_a}, key);
 
-	// recalc_dma_offset for EPR and MPR_RECORD (the file case comes from S_FILE)
-	function automatic logic [63:0] bank_adj(input logic [31:0] off, input logic [31:0] lim);
-		logic [31:0] o, l, bb;
-		o = off; l = lim;
-		if (o >= mpr_offset)
-		begin
-			bb = {3'd0, mpr_bank, 27'd0};
-			o = o + bb;
-			l = (l + bb < rom_size) ? l + bb : rom_size;
-		end
-		return {o, l};
-	endfunction
+	// The registers' sums (2026-12-12, for room: recalc_dma_offset's three forms, the bank's adjustment and the word
+	// addresses' wraps were a dozen 32-bit adders and comparators, some 450 LUTs): one adder and one comparator, a step
+	// a clock, on t, in bytes (a word address is t[31:1]; where Flycast counts words, bit 0 is carried along and left
+	// out of the comparison). The state chooses what is added (a_y), whether t or 0 is what it is added to (a_ld)
+	// and what t is compared with.
+	//   a PIO read      t = EPR offset[25:0] * 2; in the MPR area (t >= mpr_offset, its bit 0 off) + the bank; past the
+	//                   image's end (t >= rom_size) the answer is 0, else word t / 2, raw
+	//   EPR             offset = EPR offset * 2, limit = mpr_offset; then the bank's adjustment
+	//   MPR record      offset = mpr_offset + index * 64, limit = min(rom_size, 128 MB); the adjustment
+	//   MPR file        the first file's record, two decrypted words (dtmp) at word ((bank + mpr_offset + first file
+	//                   index * 64 + 8) / 2) and the next, each wrapped once (% (rom_size / 2));
+	//                   offset = (mpr_offset + dtmp + file offset * 2)[26:0], limit as a record's; the adjustment
+	//   the adjustment  an offset >= mpr_offset: + the bank, and the limit + the bank, at most rom_size
+	wire  [31:0] bank_y = {3'd0, mpr_bank, 27'd0};
+	wire  [31:0] lim_y  = (rom_size[31:27] == 5'd0) ? rom_size : 32'h0800_0000;
+	logic [31:0] a_y;
+	logic        a_ld, a_ci;
+	always_comb
+	begin
+		a_y = '0; a_ld = 1'b0; a_ci = 1'b0;
+		case (st)
+			S_PIO0:  begin a_ld = 1'b1; a_y = {5'd0, epr_offset[25:0], 1'b0}; end
+			S_PIO1, S_F1, S_ADJ3: a_y = bank_y;
+			S_ADJ1:  a_y = adj_f ? bank_y : 32'd0;
+			S_FILE:  begin a_ld = 1'b1; a_y = (recalc == 2'd0) ? {epr_offset[30:0], 1'b0} : mpr_offset; end
+			S_F2:    a_y = (recalc == 2'd1) ? {10'd0, mpr_record_index, 6'd0} : {10'd0, mpr_first_file_index, 6'd8};
+			S_WRAP:  begin a_y = ~{rom_size[31:1], 1'b0}; a_ci = 1'b1; end     // - (rom_size / 2) words
+			S_RDD:   a_y = 32'd2;                                              // the next word
+			S_FOFS:  begin a_ld = 1'b1; a_y = mpr_offset; end
+			S_FO1:   a_y = dtmp;
+			S_FO2:   a_y = {mpr_file_offset[30:0], 1'b0};
+			S_ADJ2:  begin a_ld = 1'b1; a_y = (recalc == 2'd0) ? mpr_offset : lim_y; end
+			default: ;
+		endcase
+	end
+	wire  [31:0] a_s = (a_ld ? 32'd0 : t) + a_y + {31'd0, a_ci};
+	wire         c_mpr = st == S_ADJ || st == S_PIO1;
+	wire  [31:0] c_d = c_mpr ? {mpr_offset[31:1], mpr_offset[0] && st == S_ADJ} : rom_size;
+	wire         c_ge = {t[31:1], t[0] && st != S_WRAP} >= c_d;
 
 	wire rd_take = m_rd && !m_busy;
 	wire wr_take = m_we && !m_busy;
@@ -311,16 +332,16 @@ module aw_cart #(
 		if (r_req) req_p <= 1'b1;
 		if (gd_start) gd_p <= 1'b1;
 		case (st)
-			S_INIT:                                     // mpr_offset: the decrypted longword at byte 0x58
+			S_INIT:                                     // mpr_offset: the decrypted longword at byte 0x58 (t from reset)
 			begin
-				wa <= 32'h2C; rwhy <= 2'd0; rdec <= 1'b1; pio <= 1'b0;
+				pio <= 1'b0;
 				rd_addr <= CART_BASE + 26'h0B; rd_len <= 3'd1;
 				if (rd_take) st <= S_INITW;
 			end
-			S_INITW:                                    // its low word now, the high one the clock after
+			S_INITW:                                    // its low word, the high one after it
 				if (m_rvalid)
 				begin
-					dq_c <= rd_w; dq_a <= wa[15:0];     // (word 0x2C: the beat's low word)
+					dq_c <= rd_w; dq_a <= t[16:1];      // (word 0x2C: the beat's low word)
 					dtmp[31:16] <= m_rdata[31:16];
 					st <= S_INIT2;
 				end
@@ -355,18 +376,8 @@ module aw_cart #(
 					end
 					else if (r_addr[7:2] == 6'h20)
 					begin
-						// PIO read: the raw word at the EPR offset (+ the bank in the MPR area)
-						logic [31:0] ro;
-						ro = {6'd0, epr_offset[25:0]};
-						if (ro >= {1'b0, mpr_offset[31:1]}) ro = ro + {4'd0, mpr_bank, 26'd0};
-						wa <= ro; pio <= 1'b1; rdec <= 1'b0;
-						rd_addr <= CART_BASE + ro[28:2]; rd_len <= 3'd1;
-						if ({ro[30:0], 1'b0} >= rom_size)
-						begin
-							r_rdata <= 32'd0; r_ack <= 1'b1;
-						end
-						else
-							st <= S_RD;
+						pio <= 1'b1;                    // PIO read: the raw word at the EPR offset
+						st <= S_PIO0;
 					end
 					else
 					begin
@@ -380,6 +391,29 @@ module aw_cart #(
 					d_left <= {gdlen[31:5] + {26'd0, |gdlen[4:0]}, 5'd0};
 					st <= S_DMA;
 				end
+			S_PIO0:
+			begin
+				t <= a_s;
+				st <= S_PIO1;
+			end
+			S_PIO1:                                     // (+ the bank in the MPR area)
+			begin
+				if (c_ge) t <= a_s;
+				st <= S_PIO2;
+			end
+			S_PIO2:
+				if (c_ge)
+				begin
+					r_rdata <= 32'd0; r_ack <= 1'b1;
+					st <= S_IDLE;
+				end
+				else
+					st <= S_RDA;
+			S_RDA:                                      // the word t / 2: its beat
+			begin
+				rd_addr <= CART_BASE + t[28:3]; rd_len <= 3'd1;
+				st <= S_RD;
+			end
 			S_RD:
 				if (rd_take) st <= S_RDW;
 			S_RDW:
@@ -392,62 +426,91 @@ module aw_cart #(
 					end
 					else
 					begin
-						dq_c <= rd_w; dq_a <= wa[15:0];
+						dq_c <= rd_w; dq_a <= t[16:1];
 						st <= S_RDD;
 					end
 				end
-			S_RDD:
+			S_RDD:                                      // the first file's record: two decrypted words
+				if (rwhy == 2'd2)
 				begin
-					logic [31:0] wn;
-					begin
-						// the first file's record: two decrypted words
-						if (rwhy == 2'd2)
-						begin
-							dtmp[15:0] <= dec_d;
-							wn = wrapw(wa + 32'd1, rom_size);
-							wa <= wn;
-							rd_addr <= CART_BASE + wn[28:2];
-							rwhy <= 2'd3;
-							st <= S_RD;
-						end
-						else
-						begin
-							dtmp[31:16] <= dec_d;           // the record's second word; its sum the clock after (S_FOFS)
-							st <= S_FOFS;
-						end
-					end
+					dtmp[15:0] <= dec_d;
+					t <= a_s;
+					rwhy <= 2'd3;
+					st <= S_WRAP;
 				end
+				else
+				begin
+					dtmp[31:16] <= dec_d;
+					st <= S_FOFS;
+				end
+			S_WRAP:                                     // a word address past the image's end wraps once
+			begin
+				if (c_ge) t <= a_s;
+				st <= S_RDA;
+			end
+			S_FILE:
+			begin
+				t <= a_s;
+				pio <= 1'b0; rwhy <= 2'd2;
+				case (recalc)
+					2'd0: st <= S_ADJ;
+					2'd1: st <= S_F2;
+					2'd2: st <= S_F1;
+					default: begin r_ack <= 1'b1; st <= S_IDLE; end
+				endcase
+			end
+			S_F1:
+			begin
+				t <= a_s;
+				st <= S_F2;
+			end
+			S_F2:
+			begin
+				t <= a_s;
+				st <= (recalc == 2'd1) ? S_ADJ : S_WRAP;
+			end
 			S_FOFS:
 			begin
-				logic [31:0] o;
-				o = mpr_offset + dtmp + {mpr_file_offset[30:0], 1'b0};
-				adj_o <= {5'd0, o[26:0]};
-				adj_l <= (rom_size < 32'h0800_0000) ? rom_size : 32'h0800_0000;
+				t <= a_s;
+				st <= S_FO1;
+			end
+			S_FO1:
+			begin
+				t <= a_s;
+				st <= S_FO2;
+			end
+			S_FO2:
+			begin
+				t <= {5'd0, a_s[26:0]};
 				st <= S_ADJ;
 			end
-			// the DMA's offset and limit, adjusted for the bank (one bank_adj for the three recalculations), and the answer
+			// the DMA's offset and limit, adjusted for the bank, and the answer
 			S_ADJ:
 			begin
-				{dma_offset, dma_limit} <= bank_adj(adj_o, adj_l);
+				adj_f <= c_ge;
+				st <= S_ADJ1;
+			end
+			S_ADJ1:
+			begin
+				dma_offset <= a_s;
+				st <= S_ADJ2;
+			end
+			S_ADJ2:                                     // the limit before the adjustment
+			begin
+				t <= a_s;
+				st <= S_ADJ3;
+			end
+			S_ADJ3:
+			begin
+				if (adj_f) t <= a_s;
+				st <= S_ADJ4;
+			end
+			S_ADJ4:
+			begin
+				dma_limit <= (adj_f && c_ge) ? rom_size : t;
 				r_ack <= 1'b1;
 				st <= S_IDLE;
 			end
-			S_FILE:
-				case (recalc)
-					2'd0: begin adj_o <= {epr_offset[30:0], 1'b0}; adj_l <= mpr_offset; st <= S_ADJ; end
-					2'd1: begin adj_o <= mpr_offset + {10'd0, mpr_record_index, 6'd0};
-					          adj_l <= (rom_size < 32'h0800_0000) ? rom_size : 32'h0800_0000; st <= S_ADJ; end
-					2'd2:
-					begin
-						logic [31:0] fo;
-						fo = ({3'd0, mpr_bank, 27'd0} + mpr_offset + {10'd0, mpr_first_file_index, 6'd0} + 32'd8) >> 1;
-						fo = wrapw(fo, rom_size);
-						wa <= fo; rwhy <= 2'd2; rdec <= 1'b1; pio <= 1'b0;
-						rd_addr <= CART_BASE + fo[28:2]; rd_len <= 3'd1;
-						st <= S_RD;
-					end
-					default: begin r_ack <= 1'b1; st <= S_IDLE; end
-				endcase
 			S_DMA:                                      // the next chunk: 32 bytes, d_chunk of them data, the rest zeros
 				if (d_left == 32'd0)
 					st <= S_DONE;
@@ -527,6 +590,7 @@ module aw_cart #(
 		if (rst)
 		begin
 			st <= S_INIT;
+			t <= 32'h58;
 			req_p <= 1'b0; gd_p <= 1'b0;
 			epr_offset <= '0; mpr_record_index <= '0; mpr_first_file_index <= '0; mpr_file_offset <= '0;
 			mpr_bank <= '0; dma_offset <= '0; dma_limit <= '0;
