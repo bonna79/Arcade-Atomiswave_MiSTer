@@ -1,0 +1,88 @@
+# Builds the core with Quartus Prime Lite 17.0.2 (MiSTer's toolchain) in Docker.
+# Every push and pull request builds with the qsf's own seed; "Run workflow" can
+# build several fitter seeds at once (e.g. [1,2,6]).
+name: Build core
+
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['docs/**', '**.md', 'mra/**', 'releases/**']
+  pull_request:
+    paths-ignore: ['docs/**', '**.md', 'mra/**', 'releases/**']
+  workflow_dispatch:
+    inputs:
+      seeds:
+        description: 'Fitter seeds as a JSON list, e.g. [6] or [1,2,3,6]'
+        required: false
+        default: '[6]'
+
+concurrency:
+  group: build-${{ github.ref }}-${{ github.event.inputs.seeds || 'default' }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: ${{ fromJSON(github.event.inputs.seeds || '[6]') }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set the fitter seed
+        run: |
+          sed -i 's/^set_global_assignment -name SEED .*/set_global_assignment -name SEED ${{ matrix.seed }}/' Atomiswave.qsf
+          grep -n 'name SEED' Atomiswave.qsf
+
+      - name: Compile (Quartus Prime Lite 17.0.2)
+        run: |
+          docker run --rm -v "$PWD":/project -w /project \
+            theypsilon/quartus-lite-c5:17.0.2 \
+            quartus_sh --flow compile Atomiswave
+
+      - name: Timing summary
+        if: always()
+        run: |
+          f=output_files/Atomiswave.sta.summary
+          if [ ! -f "$f" ]; then echo "No timing summary (the compile failed)"; exit 0; fi
+          {
+            echo "## Seed ${{ matrix.seed }}"
+            echo '```'
+            grep -A1 -E '^Type' "$f" | grep -v '^--' | paste - - | sed 's/Type  : //; s/Slack : //'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if grep -q 'Slack : -' "$f"; then
+            echo "::warning::Seed ${{ matrix.seed }}: timing NOT met (negative slack)"
+          fi
+
+      - name: Name the RBF
+        if: success()
+        run: |
+          d=$(date -u +%Y%m%d)
+          sha=$(git rev-parse --short HEAD)
+          cp output_files/Atomiswave.rbf "AtomiswaveDV1_${d}.rbf"
+          echo "RBF_NAME=AtomiswaveDV1_${d}_${sha}_seed${{ matrix.seed }}" >> "$GITHUB_ENV"
+
+      - name: Upload the core
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.RBF_NAME }}
+          path: |
+            AtomiswaveDV1_*.rbf
+            output_files/Atomiswave.fit.summary
+            output_files/Atomiswave.sta.summary
+          retention-days: 30
+
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports_seed${{ matrix.seed }}
+          path: |
+            output_files/*.rpt
+            output_files/*.summary
+          if-no-files-found: ignore
+          retention-days: 14
