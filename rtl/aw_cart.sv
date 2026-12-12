@@ -225,7 +225,7 @@ module aw_cart #(
 		return ({wa[30:0], 1'b0} >= sz) ? wa - {1'b0, sz[31:1]} : wa;
 	endfunction
 
-	typedef enum logic [4:0] { S_INIT, S_INITW, S_INIT2, S_IDLE, S_RD, S_RDW, S_FOFS, S_FILE, S_ADJ, S_DMA, S_DMARD, S_DMAIN,
+	typedef enum logic [4:0] { S_INIT, S_INITW, S_INIT2, S_INIT3, S_IDLE, S_RD, S_RDW, S_RDD, S_FOFS, S_FILE, S_ADJ, S_DMA, S_DMARD, S_DMAIN,
 	                           S_DMASEL, S_DMADEC, S_DMAWR, S_DMAZ, S_DONE } st_t;
 	st_t st;
 	logic [31:0] wa;                    // the word asked for (S_RD)
@@ -256,15 +256,9 @@ module aw_cart #(
 	                    (wa[1:0] == 2'd2) ? m_rdata[47:32] : m_rdata[63:48];   // S_RDW: the word asked for
 	wire  [15:0] dd_c = (d_p == 2'd0) ? d_in[15:0] : (d_p == 2'd1) ? d_in[31:16] :      // S_DMASEL: the beat's word
 	                    (d_p == 2'd2) ? d_in[47:32] : d_in[63:48];
-	logic [15:0] dec_c, dec_a;
-	always_comb
-		case (st)
-			S_INITW:  begin dec_c = m_rdata[15:0]; dec_a = 16'h2C; end
-			S_INIT2:  begin dec_c = dtmp[31:16];   dec_a = 16'h2D; end
-			default:  begin dec_c = rd_w;          dec_a = wa[15:0]; end
-		endcase
-	wire  [15:0] dec_o = decrypt(dec_c, {16'd0, dec_a}, key);
-	// S_DMADEC's, a clock behind the word's choice (S_DMASEL)
+	// One decryption (2026-12-12; two before, the registers' and the DMA's): every word decrypted is put in dq_c with
+	// its word address in dq_a, and is decrypted (dec_d) the clock after: S_DMADEC's, a clock behind the word's choice
+	// (S_DMASEL); the registers' words (mpr_offset at reset, a file's record) in S_INIT2 / S_INIT3 / S_RDD.
 	logic [15:0] dq_c, dq_a;             // the chosen word and its word address
 	logic [3:0]  dq_i;                   // its place in the chunk
 	logic        dq_z;                   // it is past the chunk's data (a zero)
@@ -326,13 +320,19 @@ module aw_cart #(
 			S_INITW:                                    // its low word now, the high one the clock after
 				if (m_rvalid)
 				begin
-					mpr_offset[15:0] <= dec_o;
+					dq_c <= rd_w; dq_a <= wa[15:0];     // (word 0x2C: the beat's low word)
 					dtmp[31:16] <= m_rdata[31:16];
 					st <= S_INIT2;
 				end
 			S_INIT2:
 			begin
-				mpr_offset[31:16] <= dec_o;
+				mpr_offset[15:0] <= dec_d;
+				dq_c <= dtmp[31:16]; dq_a <= 16'h2D;
+				st <= S_INIT3;
+			end
+			S_INIT3:
+			begin
+				mpr_offset[31:16] <= dec_d;
 				st <= S_IDLE;
 			end
 			S_IDLE:
@@ -385,7 +385,6 @@ module aw_cart #(
 			S_RDW:
 				if (m_rvalid)
 				begin
-					logic [31:0] wn;
 					if (pio)
 					begin
 						r_rdata <= {16'd0, rd_w}; r_ack <= 1'b1;
@@ -393,10 +392,18 @@ module aw_cart #(
 					end
 					else
 					begin
+						dq_c <= rd_w; dq_a <= wa[15:0];
+						st <= S_RDD;
+					end
+				end
+			S_RDD:
+				begin
+					logic [31:0] wn;
+					begin
 						// the first file's record: two decrypted words
 						if (rwhy == 2'd2)
 						begin
-							dtmp[15:0] <= dec_o;
+							dtmp[15:0] <= dec_d;
 							wn = wrapw(wa + 32'd1, rom_size);
 							wa <= wn;
 							rd_addr <= CART_BASE + wn[28:2];
@@ -405,8 +412,8 @@ module aw_cart #(
 						end
 						else
 						begin
-							dtmp[31:16] <= dec_o;           // the record's second word; its sum the clock after (S_FOFS:
-							st <= S_FOFS;                   // the decryption's mux heads DMA address paths too)
+							dtmp[31:16] <= dec_d;           // the record's second word; its sum the clock after (S_FOFS)
+							st <= S_FOFS;
 						end
 					end
 				end
