@@ -32,8 +32,8 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Sushi Bar | `sushibar` | Works |
 | The King of Fighters NeoWave | `kofnw`, `kofnwj` (Japan) | Works |
 | The King of Fighters XI | `kofxi` | Works |
-| The Rumble Fish | `rumblef`, `rumblefp` (prototype) | Slow gameplay |
-| The Rumble Fish 2 | `rumblef2`, `rumblf2p` (prototype) | Slow gameplay |
+| The Rumble Fish | `rumblef`, `rumblefp` (prototype) | Works |
+| The Rumble Fish 2 | `rumblef2`, `rumblf2p` (prototype) | Works |
 | WaiWai Drive | `waidrive` | Works |
 
 **Preliminary** (in `_preliminary/`): Block Pong-Pong, Extreme Hunting 1 and 2, Faster Than Speed,
