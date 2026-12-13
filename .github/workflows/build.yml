@@ -48,6 +48,10 @@ jobs:
               exit 1
             }
 
+      - name: Entity usage
+        if: always()
+        run: sh .github/scripts/entity_usage.sh ${{ matrix.seed }} || true
+
       - name: Timing summary
         if: always()
         run: |
