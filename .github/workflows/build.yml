@@ -85,7 +85,8 @@ jobs:
             quartus_sta -t .github/scripts/cpu_115.tcl || true
           if [ -f output_files/cpu_115.txt ]; then
             cat output_files/cpu_115.txt
-            msg=$(head -c 3800 output_files/cpu_115.txt | cut -c1-200 | awk '{printf "%s%%0A", $0}')
+            # every corner's summary line first, then the details (an annotation holds about 4 KB)
+            msg=$( { grep '^==' output_files/cpu_115.txt; grep -v '^==' output_files/cpu_115.txt; } | head -c 3800 | cut -c1-200 | awk '{printf "%s%%0A", $0}')
             echo "::notice title=Seed ${{ matrix.seed }} CPU at 115.7 MHz::${msg}"
           fi
 
