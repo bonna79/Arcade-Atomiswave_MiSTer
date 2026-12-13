@@ -90,6 +90,23 @@ jobs:
             echo "::notice title=Seed ${{ matrix.seed }} CPU at 115.7 MHz::${msg}"
           fi
 
+      - name: CPU paths at 115.7 MHz
+        if: always()
+        run: |
+          [ -f output_files/Atomiswave.sta.summary ] || exit 0
+          docker run --rm -v "$PWD":/project -w /project \
+            theypsilon/quartus-lite-c5:17.0.2 \
+            quartus_sta -t .github/scripts/cpu_paths.tcl || true
+          [ -f output_files/cpu_paths.txt ] || exit 0
+          cat output_files/cpu_paths.txt
+          # one annotation per section (an annotation holds about 4 KB)
+          awk '/^== /{n++} {print > ("/tmp/cp_" n ".txt")}' output_files/cpu_paths.txt
+          for f in /tmp/cp_*.txt; do
+            t=$(head -1 "$f" | cut -c4-60 | tr -d ',:')
+            msg=$(head -c 3800 "$f" | cut -c1-180 | awk '{printf "%s%%0A", $0}')
+            echo "::notice title=Seed ${{ matrix.seed }} paths ${t}::${msg}"
+          done
+
       - name: Name the RBF
         if: success()
         run: |
