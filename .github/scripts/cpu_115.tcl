@@ -4,8 +4,12 @@
 project_open Atomiswave
 create_timing_netlist
 read_sdc
-set cpu [get_clocks {*u_cpuclk*general[0]*divclk}]
-set_clock_uncertainty -setup -add -from $cpu -to $cpu 4.938
+# a build whose CPU runs on outclk_3 alone (fixed 115.71 MHz) is analysed as it is; otherwise outclk_0 + 4.938 ns
+set cpu [get_clocks {*u_cpuclk*general[3]*divclk}]
+if {[get_collection_size [get_registers -nowarn {*u_cpuclk|cs[*]}]] > 0} {
+	set cpu [get_clocks {*u_cpuclk*general[0]*divclk}]
+	set_clock_uncertainty -setup -add -from $cpu -to $cpu 4.938
+}
 update_timing_netlist
 set out [open "output_files/cpu_115.txt" w]
 foreach oc [get_available_operating_conditions] {

@@ -92,21 +92,6 @@ localparam CONF_STR = {
 `ifndef MISTER_DEBUG_NOHDMI
 	"O[4],HDMI deinterlace,Weave,Bob;",
 `endif
-	"P1,CPU clock (overclock);",
-	"P1O[9:8],Clock,73.6 MHz: No OC (Safe),90 MHz: Min OC,101 MHz: Avg OC,115.7 MHz: Max OC;",
-	"P1R0,Reset to apply;",
-	"P1-;",
-	"P1-,Above 73.6 MHz the CPU runs;",
-	"P1-,faster than the FPGA design;",
-	"P1-,is verified for. Games may;",
-	"P1-,then hang or restart or show;",
-	"P1-,glitches: if one does lower;",
-	"P1-,the clock for that game.;",
-	"P1-,Overclocking is generally;",
-	"P1-,safe to try: only the clock;",
-	"P1-,is raised (no voltage) so it;",
-	"P1-,should not harm the MiSTer.;",
-	"P1-,Use it at your own risk.;",
 	"-;",
 	"O[10],Autosave NVRAM,On,Off;",
 	"T[11],Save NVRAM;",
@@ -127,7 +112,7 @@ localparam CONF_STR = {
 
 wire clk_sys;           // 81 MHz: the machine (pixels 81 / 6 = 13.5 MHz)
 wire clk_vid;           // 27 MHz: the video out (CLK_VIDEO), a third of clk_sys from the same PLL (edges aligned)
-wire clk_cpu;           // the SH-4: 73.6, 90, 101.25 or 115.7 MHz by the OSD (cpu_clk.sv), set while the machine is held
+wire clk_cpu;           // the SH-4: 115.7 MHz, fixed (cpu_clk.sv)
 wire pll_locked;
 
 pll pll
@@ -142,8 +127,7 @@ pll pll
 wire       cpu_clk_busy;
 wire [7:0] cpu_pclk;    // the timers' tick: cpu_pclk / 81 of the CPU's clocks
 reg        hold = 1'b1;
-cpu_clk u_cpuclk (.clk_50(CLK_50M), .sel(status[9:8]), .hold(hold), .clk_cpu(clk_cpu), .busy(cpu_clk_busy),
-	.pclk_num(cpu_pclk));
+cpu_clk u_cpuclk (.clk_50(CLK_50M), .clk_cpu(clk_cpu), .busy(cpu_clk_busy), .pclk_num(cpu_pclk));
 
 ///////////////////////////////////////////////////
 
