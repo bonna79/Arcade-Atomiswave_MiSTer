@@ -76,6 +76,19 @@ jobs:
             echo "::notice title=Seed ${{ matrix.seed }} worst paths::${msg}"
           fi
 
+      - name: CPU at 115.7 MHz
+        if: always()
+        run: |
+          [ -f output_files/Atomiswave.sta.summary ] || exit 0
+          docker run --rm -v "$PWD":/project -w /project \
+            theypsilon/quartus-lite-c5:17.0.2 \
+            quartus_sta -t .github/scripts/cpu_115.tcl || true
+          if [ -f output_files/cpu_115.txt ]; then
+            cat output_files/cpu_115.txt
+            msg=$(head -c 3800 output_files/cpu_115.txt | cut -c1-200 | awk '{printf "%s%%0A", $0}')
+            echo "::notice title=Seed ${{ matrix.seed }} CPU at 115.7 MHz::${msg}"
+          fi
+
       - name: Name the RBF
         if: success()
         run: |
@@ -104,5 +117,6 @@ jobs:
             output_files/*.rpt
             output_files/*.summary
             output_files/worst_paths.txt
+            output_files/cpu_115.txt
           if-no-files-found: ignore
           retention-days: 14
