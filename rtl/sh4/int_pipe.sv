@@ -852,50 +852,83 @@ always_comb begin
     end
     wbf_oa = wbf_ea;
 end
+//The halves' write ports: WB's word where its packet holds the half (wb_he, wb_ho: registered), else the background's
+//(they never meet in a half: bg_free). Address and data are chosen by those registered fields alone; the commit's late
+//terms (the interrupt redirect, cen) reach only the two write enables, not every MLAB copy's 36 address and data inputs
+//(the 115.7 MHz FPR paths: o_EXC_VALID -> redirect -> fpu_commit -> fr_*_wd). A WB holding a half but not committing
+//writes nothing there: the background stayed off that half all the same (bg_free, bgd_wr).
+wire            fwb_e   = fpu_commit && mawb.fw_he;     //= fw_wb on an even FPU word, or a FOP_INT move's even half
+wire            fwb_o   = fpu_commit && mawb.fw_ho;
 always_comb begin
-    logic [31:0] wv;
-    wv = 32'd0;
-    fr_e_we = 1'b0; fr_e_wa = 4'd0; fr_e_wd = 32'd0;
-    fr_o_we = 1'b0; fr_o_wa = 4'd0; fr_o_wd = 32'd0;
-    //the background first, WB over it (they never meet in a half: bg_free)
+    logic       bge_we, bgo_we;
+    logic [3:0] bge_wa, bgo_wa;
+    logic [31:0] bge_wd, bgo_wd;
+    bge_we = 1'b0; bge_wa = 4'd0; bge_wd = 32'd0;
+    bgo_we = 1'b0; bgo_wa = 4'd0; bgo_wd = 32'd0;
     if(bgd_wr) begin
-        if(bgd_dst[0]) begin fr_o_we = 1'b1; fr_o_wa = bgd_dst[4:1]; fr_o_wd = div_res; end
-        else           begin fr_e_we = 1'b1; fr_e_wa = bgd_dst[4:1]; fr_e_wd = div_res; end
+        if(bgd_dst[0]) begin bgo_we = 1'b1; bgo_wa = bgd_dst[4:1]; bgo_wd = div_res; end
+        else           begin bge_we = 1'b1; bge_wa = bgd_dst[4:1]; bge_wd = div_res; end
     end
     if(bgf_wr && !bgf_dst[5]) begin
-        if(bgf_dst[0]) begin fr_o_we = 1'b1; fr_o_wa = {bgf_dst[4], bgf_dst[3:1]}; fr_o_wd = fpu_res; end
-        else           begin fr_e_we = 1'b1; fr_e_wa = {bgf_dst[4], bgf_dst[3:1]}; fr_e_wd = fpu_res; end
+        if(bgf_dst[0]) begin bgo_we = 1'b1; bgo_wa = {bgf_dst[4], bgf_dst[3:1]}; bgo_wd = fpu_res; end
+        else           begin bge_we = 1'b1; bge_wa = {bgf_dst[4], bgf_dst[3:1]}; bge_wd = fpu_res; end
     end
     if((bgf_wr && bgf_dst[5]) || fr4_go) begin
-        fr_e_we = 1'b1; fr_e_wa = {bgf_dst[4], bgf_dst[3:2], fr4_ph}; fr_e_wd = fpu_res4[64 * fr4_ph +: 32];
-        fr_o_we = 1'b1; fr_o_wa = {bgf_dst[4], bgf_dst[3:2], fr4_ph}; fr_o_wd = fpu_res4[64 * fr4_ph + 32 +: 32];
+        bge_we = 1'b1; bge_wa = {bgf_dst[4], bgf_dst[3:2], fr4_ph}; bge_wd = fpu_res4[64 * fr4_ph +: 32];
+        bgo_we = 1'b1; bgo_wa = {bgf_dst[4], bgf_dst[3:2], fr4_ph}; bgo_wd = fpu_res4[64 * fr4_ph + 32 +: 32];
+    end
+    fr_e_we = wb_he ? fwb_e : bge_we;
+    fr_e_wa = wb_he ? wbf_ea : bge_wa;
+    fr_e_wd = wb_he ? wbf_ed : bge_wd;
+    fr_o_we = wb_ho ? fwb_o : bgo_we;
+    fr_o_wa = wb_ho ? wbf_oa : bgo_wa;
+    fr_o_wd = wb_ho ? wbf_od : bgo_wd;
+end
+// synthesis translate_off
+//the old form (commit-ordered), checked against the new every clock
+always_ff @(posedge i_CLK) begin
+    logic       ce, co; logic [3:0] ae, ao; logic [31:0] de, dO, wv;
+    ce = 1'b0; co = 1'b0; ae = 4'd0; ao = 4'd0; de = 32'd0; dO = 32'd0;
+    if(bgd_wr) begin
+        if(bgd_dst[0]) begin co = 1'b1; ao = bgd_dst[4:1]; dO = div_res; end
+        else           begin ce = 1'b1; ae = bgd_dst[4:1]; de = div_res; end
+    end
+    if(bgf_wr && !bgf_dst[5]) begin
+        if(bgf_dst[0]) begin co = 1'b1; ao = {bgf_dst[4], bgf_dst[3:1]}; dO = fpu_res; end
+        else           begin ce = 1'b1; ae = {bgf_dst[4], bgf_dst[3:1]}; de = fpu_res; end
+    end
+    if((bgf_wr && bgf_dst[5]) || fr4_go) begin
+        ce = 1'b1; ae = {bgf_dst[4], bgf_dst[3:2], fr4_ph}; de = fpu_res4[64 * fr4_ph +: 32];
+        co = 1'b1; ao = {bgf_dst[4], bgf_dst[3:2], fr4_ph}; dO = fpu_res4[64 * fr4_ph + 32 +: 32];
     end
     if(fw_wb) begin
-        if(mawb.fpu_dst[0]) begin fr_o_we = 1'b1; fr_o_wa = {wb_fr ^ mawb.fpu_dst[4], mawb.fpu_dst[3:1]}; fr_o_wd = mawb.gpr0_data; end
-        else                begin fr_e_we = 1'b1; fr_e_wa = {wb_fr ^ mawb.fpu_dst[4], mawb.fpu_dst[3:1]}; fr_e_wd = mawb.gpr0_data; end
+        if(mawb.fpu_dst[0]) begin co = 1'b1; ao = {wb_fr ^ mawb.fpu_dst[4], mawb.fpu_dst[3:1]}; dO = mawb.gpr0_data; end
+        else                begin ce = 1'b1; ae = {wb_fr ^ mawb.fpu_dst[4], mawb.fpu_dst[3:1]}; de = mawb.gpr0_data; end
     end
     if(fpu_commit && wb_int) begin
         if(wb_pair) begin
-            //FMOV with SZ = 1: a pair, bit 0 of each field picking XD (the other bank)
-            fr_e_we = 1'b1; fr_e_wa = {wb_fr ^ wb_fn[0], wb_fn[3:1]}; fr_e_wd = fr_mv_e;
-            fr_o_we = 1'b1; fr_o_wa = {wb_fr ^ wb_fn[0], wb_fn[3:1]}; fr_o_wd = fr_mv_o;
+            ce = 1'b1; ae = {wb_fr ^ wb_fn[0], wb_fn[3:1]}; de = fr_mv_e;
+            co = 1'b1; ao = {wb_fr ^ wb_fn[0], wb_fn[3:1]}; dO = fr_mv_o;
         end
         else begin
-            //one register: FRn, or DRn's first for FABS with PR = 1
             wv = 32'd0;
-            if(wb_fmov) wv = mv_src;                                    //FMOV FRm,FRn
-            else case(wb_fm)                                            //the F.D group, as Flycast's interpreter does them
-                4'h0:    wv = fpul_r;                                   //FSTS FPUL,FRn
-                4'h4:    wv = mv_src ^ 32'h8000_0000;                   //FNEG
-                4'h5:    wv = mv_src & 32'h7FFF_FFFF;                   //FABS FRn, DRn
-                4'h9:    wv = 32'h3F80_0000;                            //FLDI1 (FLDI0: 0)
+            if(wb_fmov) wv = mv_src;
+            else case(wb_fm)
+                4'h0:    wv = fpul_r;
+                4'h4:    wv = mv_src ^ 32'h8000_0000;
+                4'h5:    wv = mv_src & 32'h7FFF_FFFF;
+                4'h9:    wv = 32'h3F80_0000;
                 default: wv = 32'd0;
             endcase
-            if(wi_e) begin fr_e_we = 1'b1; fr_e_wa = {wb_fr, wb_fn[3:1]}; fr_e_wd = wv; end
-            if(wi_o) begin fr_o_we = 1'b1; fr_o_wa = {wb_fr, wb_fn[3:1]}; fr_o_wd = wv; end
+            if(wi_e) begin ce = 1'b1; ae = {wb_fr, wb_fn[3:1]}; de = wv; end
+            if(wi_o) begin co = 1'b1; ao = {wb_fr, wb_fn[3:1]}; dO = wv; end
         end
     end
+    if(i_RST_n && (ce !== fr_e_we || co !== fr_o_we || (ce && (ae !== fr_e_wa || de !== fr_e_wd)) ||
+                   (co && (ao !== fr_o_wa || dO !== fr_o_wd))))
+        $fatal(1, "FPR write port differs from the commit-ordered form: inst=%04x", mawb.inst);
 end
+// synthesis translate_on
 
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin
