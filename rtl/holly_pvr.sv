@@ -1051,7 +1051,7 @@ module holly_pvr
 			rclk <= rclk + 24'd1;
 			if (!c_busy && !c_start && fbw_idle && rw_idle) begin rendering <= 1'b0; rtt_job <= 1'b0; if (!rtt_job) rclk_last <= rclk; end
 		end
-		if (vbl_start && rendering && lates != 8'hFF) lates <= lates + 8'd1;
+		if (vbl_start && rendering) lates <= lates + 8'd1;   // (wraps: Atomiswave.sv's speed monitor counts its steps)
 		if (swap_now) begin need <= 2'b11; pic <= pic + 8'd1; end
 		if (go_v || go_m)
 		begin

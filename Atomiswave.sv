@@ -91,9 +91,8 @@ wire        fs_int = (ar == 2'd1) && (scale_sel != 3'd0) && (HDMI_WIDTH != 12'd0
 // Aspect ratio and Scale lines and video_freak, and the scandoubler (31 kHz VGA). The HDMI build keeps them.
 localparam CONF_STR = {
 	"Atomiswave;;",
-	"O[2],Video,480i,240p;",
-	"D1O[3],480i fields,Normal,Swapped;",
-	"D1O[6],480i flicker filter,On,Off;",
+	"O[3],480i fields,Normal,Swapped;",
+	"O[6],480i flicker filter,On,Off;",
 	"O[14],Flip screen,Off,On;",
 `ifndef MISTER_DEBUG_NOHDMI
 	"O[4],HDMI deinterlace,Weave,Bob;",
@@ -117,6 +116,7 @@ localparam CONF_STR = {
 	"O[10],Autosave NVRAM,On,Off;",
 	"T[11],Save NVRAM;",
 	"T[12],Service menu;",
+	"O[15],Speed monitor,Off,On;",
 	"-;",
 	"H2O[46:45],Crosshair,Off,P1,P2,P1+P2;",
 	"H3O[48:47],P1 stick,Auto,Aim,D-pad;",
@@ -128,6 +128,7 @@ localparam CONF_STR = {
 	"O[34:32],Scale,Normal,V-Integer,HV-Integer,Narrower HV-Integer,HV-Integer+;",
 	"-;",
 `endif
+	"I,Slow: the CPU (game),Slow: the renderer;",
 	"R0,Reset;",
 	"J1,A,B,C,D,E,Start,Coin,Test,Service;",
 	"jn,A,B,X,Y,R,Start,Select,L,R2;",
@@ -173,6 +174,8 @@ wire   [7:0] nv_rdata;
 wire         nv_stall;
 reg          nv_req = 1'b0;
 localparam [7:0] NV_INDEX = 8'd4;     // the backup SRAM: the MRA's <nvram index="4" size="131072"/>
+reg        pm_info_req = 1'b0;   // the speed monitor's message (SPEED MONITOR, below)
+reg  [7:0] pm_info = 8'd1;
 hps_io #(.CONF_STR(CONF_STR)) hps_io
 (
 	.clk_sys(clk_sys),
@@ -181,9 +184,11 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 
 	.buttons(buttons),
 	.status(status),
-	.status_menumask({12'd0, ~(gun_game | pdl_game), ~gun_game, status[2], direct_video}),
-	// 1: 240p chosen, the 480i lines greyed out; 2: not a gun game, the crosshair's line hidden; 3: neither a gun nor
-	// a paddle game, the aim's lines hidden
+	.status_menumask({12'd0, ~(gun_game | pdl_game), ~gun_game, 1'b0, direct_video}),
+	// 2: not a gun game, the crosshair's line hidden; 3: neither a gun nor a paddle game, the aim's lines hidden
+	// (1, 240p greying the 480i lines: unused, the CRT build is 480i only)
+	.info_req(pm_info_req),
+	.info(pm_info),
 	.forced_scandoubler(forced_scandoubler),
 	.direct_video(direct_video),
 	.gamma_bus(gamma_bus),
@@ -350,7 +355,7 @@ aw_sys #(.PCLK_NUM(55), .PCLK_DEN(81), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
 	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(~pll_locked), .rst(hold), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
 	.pad(pad), .pad_present(4'b0011), .coin(coin), .gun_aim(gun_aim), .gun_trig(gun_trig), .pad_axis(pad_axis), .hdr_flags(hdr_flags),
-	.p240(status[2]), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(~gun_game), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
+	.p240(1'b0), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(~gun_game), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
 	.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
 	.audio_l, .audio_r,
 	.ld_we(1'b0), .ld_addr(26'd0), .ld_data(64'd0), .ld_be(8'd0), .ld_busy(),
@@ -441,6 +446,42 @@ video_freak video_freak
 	.SCALE(scale_sel)
 );
 `endif
+
+///////////////////////   SPEED MONITOR   ///////////////////////
+
+// The OSD's Speed monitor: once a second (60 fields), when fewer than 57 new pictures were shown and some were, a
+// message says which side was late: the renderer if its drawings ran past a vertical blank more than twice, else the
+// CPU (the game did not hand pictures over in time; a game's own 30 fps stretches show as that too). From holly_pvr's
+// debug word: pic (the shown picture's number, +1 at each swap) and lates (+1 at each blank a drawing runs into).
+reg  [7:0] pm_pic_d = 8'd0, pm_late_d = 8'd0;
+reg        pm_vb_d = 1'b0;
+reg  [5:0] pm_fields = 6'd0;
+reg  [6:0] pm_pics = 7'd0, pm_lates = 7'd0;
+always @(posedge clk_sys)
+begin
+	pm_pic_d  <= dbg[7:0];
+	pm_late_d <= dbg[119:112];
+	pm_vb_d   <= vblank;
+	pm_info_req <= 1'b0;
+	if (vblank && !pm_vb_d)
+	begin
+		if (pm_fields == 6'd59)
+		begin
+			pm_fields <= 6'd0; pm_pics <= 7'd0; pm_lates <= 7'd0;
+			if (status[15] && !hold && pm_pics != 7'd0 && pm_pics < 7'd57)
+			begin
+				pm_info <= (pm_lates > 7'd2) ? 8'd2 : 8'd1;
+				pm_info_req <= 1'b1;
+			end
+		end
+		else pm_fields <= pm_fields + 6'd1;
+	end
+	else
+	begin
+		if (dbg[7:0] != pm_pic_d && pm_pics != 7'd127) pm_pics <= pm_pics + 7'd1;
+		if (dbg[119:112] != pm_late_d && pm_lates != 7'd127) pm_lates <= pm_lates + 7'd1;
+	end
+end
 
 ///////////////////////   LED   ///////////////////////
 
