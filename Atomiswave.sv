@@ -351,6 +351,8 @@ video_mixer #(.LINE_LENGTH(640), .HALF_DEPTH(0), .GAMMA(1)) video_mixer
 	.ce_pix(ce_vid),
 `ifdef MISTER_DEBUG_NOHDMI
 	.scandoubler(1'b0),
+`elsif MISTER_HDMI_ONLY
+	.scandoubler(1'b0),        // the scaler takes the picture as it is; no 31 kHz analog output to double for
 `else
 	.scandoubler(forced_scandoubler),
 `endif

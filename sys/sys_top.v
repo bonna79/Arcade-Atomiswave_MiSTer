@@ -994,7 +994,18 @@ always @(posedge clk_vid) begin
 	vmax <= vmaxi;
 end
 
-`ifndef MISTER_DEBUG_NOHDMI
+`ifdef MISTER_HDMI_ONLY
+	// the HDMI-only build (Atomiswave): no low-lag PLL tuning (vsync_adjust=2), for room; the PLL's settings pass as
+	// they are
+	wire [15:0] lltune;
+	assign adj_waitrequest = cfg_waitrequest;
+	assign cfg_write       = adj_write;
+	assign cfg_address     = adj_address;
+	assign cfg_data        = adj_data;
+	assign led_locked      = 0;
+`elsif MISTER_DEBUG_NOHDMI
+	assign led_locked = 0;
+`else
 	wire [15:0] lltune;
 	pll_hdmi_adj pll_hdmi_adj
 	(
@@ -1013,8 +1024,6 @@ end
 		.o_address(cfg_address),
 		.o_writedata(cfg_data)
 	);
-`else
-	assign led_locked = 0;
 `endif
 
 wire [63:0] pal_data;
@@ -1187,6 +1196,9 @@ cyclonev_hps_interface_peripheral_i2c hdmi_i2c
 		.io_osd(io_osd_hdmi),
 		.io_strobe(io_strobe),
 		.io_din(io_din),
+`ifdef MISTER_HDMI_ONLY
+		.osd_status(osd_status),   // the VGA side's OSD, which gives it otherwise, is left out
+`endif
 
 		.clk_video(clk_hdmi),
 		.din(hdmi_data_mask),
@@ -1405,6 +1417,11 @@ scanlines #(0) VGA_scanlines
 wire [23:0] vga_data_osd;
 wire        vga_vs_osd, vga_hs_osd, vga_de_osd;
 assign dv_de_osd = vga_de_osd;
+`ifdef MISTER_HDMI_ONLY
+// the HDMI-only build (Atomiswave): no analog output and no direct video, for room: the VGA side's OSD and outputs
+// are left out (the scaler takes the picture before them, from VGA_scanlines)
+assign {vga_data_osd, vga_hs_osd, vga_vs_osd, vga_de_osd} = 0;
+`else
 osd vga_osd
 (
 	.clk_sys(clk_sys),
@@ -1425,6 +1442,7 @@ osd vga_osd
 	.vs_out(vga_vs_osd),
 	.de_out(vga_de_osd)
 );
+`endif
 
 wire vga_cs_osd;
 csync csync_vga(clk_vid, vga_hs_osd, vga_vs_osd, vga_cs_osd);
@@ -1474,7 +1492,11 @@ reg  [39:0] PhaseInc;
 	wire VGA_DISABLE;
 	wire [23:0] vgas_o;
 	wire vgas_hs, vgas_vs, vgas_cs, vgas_de;
-	`ifndef MISTER_DEBUG_NOHDMI
+	`ifdef MISTER_HDMI_ONLY
+		assign {vgas_o, vgas_hs, vgas_vs, vgas_cs, vgas_de} = 0;
+	`elsif MISTER_DEBUG_NOHDMI
+		assign {vgas_o, vgas_hs, vgas_vs, vgas_cs, vgas_de} = 0;
+	`else
 		vga_out vga_scaler_out
 		(
 			.clk(clk_hdmi),
@@ -1490,8 +1512,6 @@ reg  [39:0] PhaseInc;
 			.csync_o(vgas_cs),
 			.de_o(vgas_de)
 		);
-	`else
-		assign {vgas_o, vgas_hs, vgas_vs, vgas_cs, vgas_de} = 0;
 	`endif
 
 	wire [23:0] vga_o, vga_o_t;

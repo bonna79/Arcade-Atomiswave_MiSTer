@@ -59,6 +59,9 @@ set_global_assignment -name SEED 6
 # This branch is the HDMI build (with the scaler): AtomiswaveHDMI_<date>.rbf, MRAs in mra/_HDMI. The DV1 / CRT build
 # (no HDMI scaler, direct video and analogue only) sets the line below.
 #set_global_assignment -name VERILOG_MACRO "MISTER_DEBUG_NOHDMI=1"
+
+# the HDMI-only build: no analog VGA output, no direct video, no low-lag PLL tuning (sys_top.v), for room
+set_global_assignment -name VERILOG_MACRO "MISTER_HDMI_ONLY=1"
 # Without the scaler, sys_top's direct-video data is a plain chain of registers, which synthesis folds into a RAM shift
 # register: its output cannot sit in the HDMI_TX_D pins' I/O registers (FAST_OUTPUT_REGISTER, sys.tcl), so the data's
 # timing against HDMI_TX_CLK depends on the placement, and an unlucky one shows through direct video as colour fringes
