@@ -5,9 +5,12 @@
 > to a 15 kHz CRT are supported at this point**: the core puts out 480i or 240p at 15 kHz and has no HDMI scaler. An
 > HDMI build is planned for later. **An SDRAM module is needed** since release 20261213 (any size).
 
+**Requires an SDRAM module** (any of MiSTer's sizes), since release 20261213: the sound chip's memory is in it. The
+earlier releases needed none.
+
 **This is an FPGA-only core.** The whole Atomiswave board (CPU, graphics, sound) runs in the DE10-Nano's FPGA logic.
 Nothing is emulated in software: the DE10-Nano's ARM processor does only what it does for every MiSTer core (the menu,
-loading the ROMs, the controllers), and no external GPU or add-on processor board is used.
+loading the ROMs, the controllers), and no external GPU or add-on processor board is used (no Pinedra GPU).
 
 Sammy's Atomiswave (2003-2009), the arcade board derived from Sega's Dreamcast (a Hitachi SH-4 CPU at 200 MHz, NEC /
 VideoLogic PowerVR2 graphics, Yamaha's AICA sound chip with its ARM7 and 64 voices, the games on ROM cartridges), for the
@@ -115,6 +118,7 @@ start).
 
 ## Install
 
+0. An **SDRAM module** on the MiSTer (any size): required since release 20261213.
 1. Unzip `Atomiswave_MiSTer_<date>.zip` (from the GitHub release) over the root of the SD card: it puts the core in
    `_Arcade/cores/AtomiswaveDV1_<date>.rbf` and the MRAs in `_Arcade/_Atomiswave/_DV1/` (with `_alternatives/` and
    `_preliminary/`). From the repository instead: `releases/AtomiswaveDV1_<date>.rbf` to `/media/fat/_Arcade/cores/`, the
