@@ -52,6 +52,10 @@ jobs:
             theypsilon/quartus-lite-c5:17.0.2 \
             quartus_sh --flow compile Atomiswave
 
+      - name: Entity usage
+        if: always()
+        run: sh .github/scripts/entity_usage.sh ${{ matrix.seed }} || true
+
       - name: Timing summary
         if: always()
         run: |
