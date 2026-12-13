@@ -126,8 +126,8 @@ wire next_state_write;
 
 wire burst_write_start     = !state_write  && next_state_write;
 wire valid_write_data      = state_write && !waitrequest_master;
-wire burst_write_end       = state_write && (write_burstcounter == write_burstcount_latch - 1'd1);
-wire valid_non_burst_write = !state_write && write_slave && (burstcount_slave == 1) && !waitrequest_master;
+wire burst_write_end       = state_write && !waitrequest_master && (write_burstcounter == write_burstcount_latch - 1'd1);
+wire valid_non_burst_write = !state_write && write_master && (burstcount_master == 1) && !waitrequest_master;
 
 reg [BURSTCOUNT_WIDTH-1:0] write_burstcounter     = 0;
 reg [BURSTCOUNT_WIDTH-1:0] write_burstcount_latch = 0;
@@ -138,8 +138,8 @@ always_ff @(posedge clk) begin
 
 	if (burst_write_start) begin
 		write_burstcounter     <= waitrequest_master ? 1'd0 : 1'd1;
-		write_burstcount_latch <= burstcount_slave;
-		write_address_latch    <= address_slave;
+		write_burstcount_latch <= burstcount_master;
+		write_address_latch    <= address_master;
 	end
 	else if (valid_write_data) begin
 		write_burstcounter     <= write_burstcounter + 1'd1;
@@ -150,7 +150,7 @@ always_comb begin
 	if (!state_write) begin
 		if (valid_non_burst_write)
 			next_state_write = 1'b0;
-		else if (write_slave)
+		else if (write_master)
 			next_state_write = 1'b1;
 		else
 			next_state_write = 1'b0;
@@ -178,7 +178,7 @@ always_ff @(posedge clk) begin
 	if (rst_req_sync) begin
 		// Reset assert
 		if (init_reset_deasserted) begin
-			if (!lock_stage) begin
+			if (!lock_stage && !terminating) begin
 				// Even not knowing reading is in progress or not,
 				// if it is in progress, it will finish at some point, and no need to do anything.
 				// Assume that reading is in progress when we are not on write transaction.
@@ -217,7 +217,7 @@ always_ff @(posedge clk) begin
 	if (write_terminating) begin
 		// Continue write transaction until the end
 		if (!waitrequest_master) write_terminate_counter <= write_terminate_counter + 1'd1;
-		if (write_terminate_counter == burstcount_latch - 1'd1) write_terminating <= 0;
+		if (!waitrequest_master && write_terminate_counter == burstcount_latch - 1'd1) write_terminating <= 0;
 	end
 end
 
@@ -245,6 +245,6 @@ end
 assign writedata_master    = writedata_slave;
 assign readdata_slave      = readdata_master;
 assign readdatavalid_slave = readdatavalid_master;
-assign waitrequest_slave   = waitrequest_master;
+assign waitrequest_slave   = waitrequest_master || terminating;
 
 endmodule
