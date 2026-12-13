@@ -9,7 +9,8 @@
 
 module exc_handler #(
     parameter [31:0] RESET_PC = 32'hA000_0000,
-    parameter        SH4      = 1'b0            //SH-4 port: 1 = TRA, EXPEVT, INTEVT, TEA at the SH-4's addresses (CCN)
+    parameter        SH4      = 1'b0,           //SH-4 port: 1 = TRA, EXPEVT, INTEVT, TEA at the SH-4's addresses (CCN)
+    parameter        INT_PRE  = 1'b0            //1: the level compare taken a clock early from i_INT_LEVEL_NEXT (below)
 ) (
     /* CLOCK AND RESET */
     input   wire            i_POR_n,
@@ -46,6 +47,8 @@ module exc_handler #(
     input   wire            i_NMI_BLMSK,
     input   wire            i_INT_VALID,
     input   wire    [3:0]   i_INT_LEVEL,
+    input   wire    [3:0]   i_INT_LEVEL_NEXT,   //INT_PRE: the level i_INT_LEVEL takes at the next edge (its register's input)
+    input   wire            i_SR_WR,            //SR was written in full at the last edge (ctrl_reg o_SR_WR)
     input   wire    [11:0]  i_INT_CODE,
     output  wire            o_INT_ACK,      //interrupt accepted this cycle (INTC latches INTEVT2)
     output  wire            o_NMI_ACK,      //NMI accepted this cycle (INTC clears edge-pending)
@@ -187,7 +190,20 @@ assign  rte_accept         = i_PIPE_RTE_VALID;
 //stays pending at the INTC and is accepted after the handler. NMI beats INT.
 assign  nmi_accept         = interrupt_boundary && i_NMI_VALID && (!sr_bl || i_NMI_BLMSK) &&
                              !general_accept;
-assign  int_accept         = interrupt_boundary && i_INT_VALID && !sr_bl && (i_INT_LEVEL > sr_imask) &&
+//The level compare (INT_PRE): taken a clock early, from the level the request register is about to hold and the IMASK
+//of now; it stands for this clock's compare unless SR was rewritten at the edge between (i_SR_WR: then acceptance
+//waits a clock, invisible to software, which sees the interrupt after its LDC ...,SR either way). SR.BL stays live.
+//The compare was the head of the 115.7 MHz paths from o_SR[7:4] through int_accept into the redirect's fan-out.
+logic           lvl_gt_q;
+always_ff @(posedge i_CLK) lvl_gt_q <= i_INT_LEVEL_NEXT > sr_imask;
+wire            lvl_ok  = INT_PRE ? lvl_gt_q && !i_SR_WR : i_INT_LEVEL > sr_imask;
+// synthesis translate_off
+always_ff @(posedge i_CLK) begin
+    if(INT_PRE && i_RST_n && !i_SR_WR && lvl_gt_q !== (i_INT_LEVEL > sr_imask))
+        $fatal(1, "the early level compare differs from this clock's: level=%0d imask=%0d", i_INT_LEVEL, sr_imask);
+end
+// synthesis translate_on
+assign  int_accept         = interrupt_boundary && i_INT_VALID && !sr_bl && lvl_ok &&
                              !general_accept && !nmi_accept;
 //Accept strobes back to the INTC: it latches INTEVT2 from the code it presented this same
 //cycle (its own registered output - coherent by construction) and clears NMI edge-pending.

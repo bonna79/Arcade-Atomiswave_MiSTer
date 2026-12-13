@@ -105,13 +105,13 @@ module trace_top (
 	assign BUS.rsp_rdata2 = rsp_rdata2;
 	assign req_pairs = BUS.req_pairs;
 
-	cpu_core #(.RESET_PC(32'hA0E0_0000), .BIG_ENDIAN(1'b0)) u_core (
+	cpu_core #(.RESET_PC(32'hA0E0_0000), .BIG_ENDIAN(1'b0), .INT_PRE(1'b0)) u_core (
 		.i_POR_n(rst_n), .i_RST_n(rst_n), .i_CLK(clk), .i_CEN(1'b1),
 		.I_BUS(BUS),
 		.o_MON_VLD(), .o_MON_CGEN(), .o_MON_CSDR(), .o_MON_WR(), .o_MON_BST(),
 		.i_MON_A2SDR(1'b0), .i_MON_A3SDR(1'b0),
 		.i_NMI_VALID(1'b0), .i_NMI_BLMSK(1'b0),
-		.i_INT_VALID(int_valid), .i_INT_LEVEL(int_level), .i_INT_CODE(int_code), .o_INT_ACK(int_ack), .o_NMI_ACK(),
+		.i_INT_VALID(int_valid), .i_INT_LEVEL(int_level), .i_INT_LEVEL_NEXT(int_level), .i_INT_CODE(int_code), .o_INT_ACK(int_ack), .o_NMI_ACK(),
 		.dbg_o_RETIRE_VALID(ret_valid), .dbg_o_RETIRE_PC(ret_pc), .dbg_o_RETIRE_INST(ret_inst),
 		.dbg_o_RETIRE_GPR_WE(ret_we0), .dbg_o_RETIRE_GPR(ret_r0), .dbg_o_RETIRE_GPR_DATA(ret_d0),
 		.dbg_o_RETIRE_GPR1_WE(ret_we1), .dbg_o_RETIRE_GPR1(ret_r1), .dbg_o_RETIRE_GPR1_DATA(ret_d1),

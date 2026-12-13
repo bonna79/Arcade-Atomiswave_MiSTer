@@ -33,6 +33,7 @@ module ctrl_reg (
 
     /* CONTROL REGISTER OBSERVATION */
     output  logic   [31:0]  o_SR,
+    output  logic           o_SR_WR,    //SR was written in full at the last edge (reset, exception, RTE, LDC/LDC.L ...,SR): BL or IMASK may differ
     output  logic   [31:0]  o_GBR,
     output  logic   [31:0]  o_SSR,
     output  logic   [31:0]  o_SPC,
@@ -73,6 +74,7 @@ localparam logic [2:0] CTRL_DBR           = 3'd7;
 
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin
+        o_SR_WR <= 1'b1;
         o_SR  <= SR_RESET_VALUE;
         o_GBR <= 32'd0;
         o_SSR <= 32'd0;
@@ -81,12 +83,16 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         o_SGR <= 32'd0;
         o_DBR <= 32'd0;
     end
-    else begin if(i_CEN) begin
+    else begin
+    o_SR_WR <= 1'b0;
+    if(i_CEN) begin
         if(i_RESET_LIKE_VALID) begin
+            o_SR_WR <= 1'b1;
             o_SR  <= SR_RESET_VALUE;
             o_VBR <= 32'd0;
         end
         else if(i_EXC_ENTRY_VALID) begin
+            o_SR_WR <= 1'b1;
             o_SSR <= o_SR;
             o_SPC <= i_EXC_ENTRY_SPC;
             o_SGR <= i_R15;
@@ -99,6 +105,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             //of being dropped by the priority chain. Nonblocking order gives the RTE its
             //OLD SSR read even when the slot rewrites SSR itself.
             o_SR <= o_SSR & SR_MASK;
+            o_SR_WR <= 1'b1;
             if(i_PIPE_CTRL_WE) begin
                 unique case(i_PIPE_CTRL_DST)
                     CTRL_SR:  o_SR  <= i_PIPE_CTRL_DATA & SR_MASK;
@@ -119,6 +126,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             end
         end
         else if(i_PIPE_CTRL_WE) begin
+            if(i_PIPE_CTRL_DST == CTRL_SR) o_SR_WR <= 1'b1;
             unique case(i_PIPE_CTRL_DST)
                 CTRL_SR:  o_SR  <= i_PIPE_CTRL_DATA & SR_MASK;
                 CTRL_GBR: o_GBR <= i_PIPE_CTRL_DATA;

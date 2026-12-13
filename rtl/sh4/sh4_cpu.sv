@@ -68,7 +68,8 @@ end
 cpu_core #(
     .RESET_PC               (RESET_PC                               ),
     .BIG_ENDIAN             (BIG_ENDIAN                             ),
-    .SH4                    (1'b1                                   )
+    .SH4                    (1'b1                                   ),
+    .INT_PRE                (1'b1                                   )
 ) u_core (
     .i_POR_n                (i_RST_n                                ),
     .i_RST_n                (i_RST_n                                ),
@@ -86,6 +87,7 @@ cpu_core #(
     .i_NMI_BLMSK            (1'b0                                   ),
     .i_INT_VALID            (int_valid                              ),
     .i_INT_LEVEL            (int_level                              ),
+    .i_INT_LEVEL_NEXT       (int_level_p                            ),
     .i_INT_CODE             (int_code                               ),
     .o_INT_ACK              (                                       ),
     .o_NMI_ACK              (                                       ),
