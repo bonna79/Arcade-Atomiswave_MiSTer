@@ -1,15 +1,17 @@
 # Sammy Atomiswave for MiSTer
 
-> **Work in progress.** This is an early release of a core that is still being developed: 18 games play, six of them
+> **Work in progress.** This is an early release of a core that is still being developed: 18 games play, four of them
 > with known faults (below), and ten more are only preliminary. **Only direct video (DV1) and the analogue output
 > to a 15 kHz CRT are supported at this point**: the core puts out 480i or 240p at 15 kHz and has no HDMI scaler. An
-> HDMI build is planned for later.
+> HDMI build is planned for later. **An SDRAM module is needed** since release 20261213 (any size).
 
 Sammy's Atomiswave (2003-2009), the arcade board derived from Sega's Dreamcast (a Hitachi SH-4 CPU at 200 MHz, NEC /
 VideoLogic PowerVR2 graphics, Yamaha's AICA sound chip with its ARM7 and 64 voices, the games on ROM cartridges), for the
 MiSTer FPGA platform. The core runs the SH-4 at 73.6 MHz, or overclocked up to 115.7 MHz per game (the CPU clock page), and
 draws the PowerVR2's pictures with a lean renderer of its own; the AICA's ARM7 and voices are in (its DSP effects are not
-yet), and every memory of the board is in the DE10-Nano's DDR3, so **no SDRAM module is needed**.
+yet). The board's memories are in the DE10-Nano's DDR3, but for the sound chip's 2 MB: that is in the SDRAM module
+since release 20261213, to make room on the FPGA, so **an SDRAM module is needed** (any of MiSTer's sizes; the core is not
+expected to work without one).
 
 The SH-4 is built on [HS3](https://github.com/ika-musume/HS3) (ika-musume's SH-3 core for this FPGA), the renderer, the AICA
 and the rest of the machine are this core's own, checked against MAME 0.289 and Flycast. No ROMs are in this repository (the
@@ -38,8 +40,21 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 
 **Preliminary** (in `_preliminary/`): Block Pong-Pong, Extreme Hunting 1 and 2, Faster Than Speed,
 Maximum Speed, Ranger Mission, Sega Bass Fishing Challenge (both versions), Sega Clay Challenge, Sports Shooting USA and
-Victory Furlong. They boot and run their attract loops, but most need a controller the core does not have yet (a gun, a
-wheel, a fishing reel) and none has been tested for play.
+Victory Furlong. They boot and run their attract loops but are not ready for play. Release 20261213 brings their
+controllers for a normal pad, a mouse or a light gun that acts as a stick: two guns for the five gun games, a wheel and
+pedals for the two driving games, paddles for Block Pong-Pong (Controls, below). They were first tried on a MiSTer in
+this release, and most have faults:
+
+| Game | First test (2026-12-13) |
+|---|---|
+| Block Pong-Pong | Plays, with its paddles. In 240p the Atomiswave logo has stray marks |
+| Sega Clay Challenge | Shooting and the game work. In 240p the leaderboard is scrambled |
+| Extreme Hunting | The shot lands well below the aim |
+| Ranger Mission | The shots land up and left of the aim |
+| Sports Shooting USA | Every shot goes to the middle of the screen |
+| Faster Than Speed | Hangs when a race should start |
+| Maximum Speed | The buttons do not work. In 240p the intro is scrambled |
+| Extreme Hunting 2, Sega Bass Fishing Challenge, Victory Furlong | Not tested for play (the fishing reel is not in the core) |
 
 The pictures are the core's own frame buffer on a MiSTer (480i): each game's title and a moment of its attract demo.
 
@@ -67,19 +82,20 @@ The pictures are the core's own frame buffer on a MiSTer (480i): each game's tit
 ## Status
 
 **Tested on a real MiSTer** by the repository owner (a MiSTer Multisystem 2, a 15 kHz CRT): the games' states above are
-from those tests, in 480i, most games at the 115.7 MHz CPU clock. **Works** means works perfectly as far as tested; otherwise
+from those tests, in 480i and (on a MiSTercade) 240p, at the 115.7 MHz CPU clock. **Works** means works perfectly as far as tested; otherwise
 the state names what is wrong:
 
 | Game | What is wrong |
 |---|---|
-| Demolish Fist | Gameplay at about 50% speed |
-| Dirty Pigskin Football | Gameplay at about 60% speed |
-| Dolphin Blue | Gameplay's 3D parts at around 75% and 2D parts at full speed |
+| Demolish Fist | Gameplay below full speed in its heavy scenes |
+| Dirty Pigskin Football | Gameplay below full speed |
+| Dolphin Blue | Slowdowns in heavy 3D scenes. In 240p the continue screen is scrambled |
 | Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out |
-| The Rumble Fish | The fighters move at about 60% speed |
-| The Rumble Fish 2 | The fighters move at about 60% speed |
 
 Known in every game for now:
+
+* **In 240p a picture the game first draws into a texture is scrambled** (Dolphin Blue's continue screen, Maximum
+  Speed's intro): 480i shows them right. Fixed in the sources, in the next release.
 
 * The sound lacks the AICA's DSP effects (reverb, echo).
 * MiSTer's audio filter setting does nothing in this core: the filter is left out to make room on the FPGA. The core's
@@ -115,6 +131,18 @@ mapping if you want the games' test menus (or use the OSD's **Service menu** lin
 Drive keep the core's own A to E (no reliable description of their controls was found). Guilty Gear Isuka's players 3 and
 4 and WaiWai Drive's trackballs are not connected yet.
 
+The preliminary games' controllers (new in 20261213; their faults are in the table at the top):
+
+* **Light guns** (Extreme Hunting 1 and 2, Ranger Mission, Sega Clay Challenge, Sports Shooting USA), two players: the
+  d-pad moves the aim, the left stick moves it or sets it (a Sinden or GUN4IR gun that acts as a stick), and so can the
+  mouse. Button 1 is the trigger, button 2 the pump or reload (the mouse's left and right buttons). The OSD shows a
+  crosshair if asked.
+* **Paddles** (Block Pong-Pong): the left stick's position, the d-pad or the mouse.
+* **Wheel and pedals** (Faster Than Speed, Maximum Speed): the left stick or the d-pad steers; buttons are the
+  accelerator and the brake.
+
+These games need the MRAs of this release: the MRA tells the core which controller its game has.
+
 ## Service menu (game settings)
 
 The **Service menu** line in the OSD holds the board's Test button for a quarter of a second: the BIOS opens its test
@@ -134,6 +162,10 @@ with Test, so map both in the OSD's input mapping to use it.
 * **Autosave NVRAM**, **Save NVRAM**: the backup memory (settings, high scores, bookkeeping) to the SD card, as
   `config/nvram/<game>.nvm`; with Autosave on it is saved when the OSD is opened.
 * **Service menu**, **Reset**.
+* **Flip screen**: the picture turned 180 degrees (the upright games, by how the display is turned).
+* In the gun games: **Crosshair** (off, P1, P2 or both: a red and a green cross where the guns aim). In the gun games
+  and Block Pong-Pong: **P1 stick** and **P2 stick** (Auto, Aim: the stick's position is the place on the screen, or
+  D-pad: the stick moves the aim) and **Mouse aims** (P1, P2 or off).
 
 ## Timing
 
@@ -146,7 +178,9 @@ the game's two). The Atomiswave draws 640 x 480 progressive frames for its own 3
 ## Build
 
 Quartus Prime Lite 17.0.2 (MiSTer's toolchain): open `Atomiswave.qpf` or `quartus_sh --flow compile Atomiswave`. The
-release is the DV1 build (`MISTER_DEBUG_NOHDMI`, set in `Atomiswave.qsf`). The core fills 93% of the FPGA's logic, so the
+release is the DV1 build (`MISTER_DEBUG_NOHDMI`, set in `Atomiswave.qsf`) with the sound RAM in the SDRAM module
+(`AW_SND_SDRAM`, set there too; without it the sound RAM is in DDR3, no module is needed and the core is about 1,000
+ALMs larger). The core fills 95% of the FPGA's logic, so the
 fitter's seed matters: the release's seed is the one in the qsf (`Atomiswave.sdc` tells the fitter the clocks are a
 little tighter than they are), and a new placement is first tried at 115.7 MHz on a MiSTer (`tools/board/`) before it is
 released. The MRAs are written by `python tools/aw_rom/mkmra.py mra` from the set tables of `tools/aw_rom/mkgame.py`

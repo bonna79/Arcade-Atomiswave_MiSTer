@@ -48,8 +48,8 @@ set_global_assignment -name ECO_OPTIMIZE_TIMING ON
 set_global_assignment -name PERIPHERY_TO_CORE_PLACEMENT_AND_ROUTING_OPTIMIZATION ON
 set_global_assignment -name PHYSICAL_SYNTHESIS_ASYNCHRONOUS_SIGNAL_PIPELINING ON
 set_global_assignment -name ALM_REGISTER_PACKING_EFFORT MEDIUM
-# the release's placement (the core fills 94% of the logic: another seed is first run at 115.7 MHz on a MiSTer)
-set_global_assignment -name SEED 6
+# the release's placement (the core fills 95% of the logic: another seed is first run at 115.7 MHz on a MiSTer)
+set_global_assignment -name SEED 13
 
 
 
@@ -83,6 +83,10 @@ set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_ALSA=1"
 
 # the framework's audio filter (sys/audio_out.sv) left out for room: about 440 ALMs; the AICA's 44.1 kHz sound needs none
 set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_AUDIO_FILTER=1"
+
+# the AICA's 2 MB of sound RAM in the SDRAM module (rtl/aica_sdram.sv) for room: about 1,000 ALMs. The releases since
+# 20261213 are built so and need an SDRAM module; without the macro the sound RAM is in DDR3 and no module is needed
+set_global_assignment -name VERILOG_MACRO "AW_SND_SDRAM=1"
 
 source sys/sys.tcl
 set_global_assignment -name FAMILY "Cyclone V"
