@@ -18,13 +18,15 @@ foreach oc [get_available_operating_conditions] {
 		incr n; set tns [expr {$tns + $s}]; if {$s < $worst} {set worst $s}
 		set to [get_node_info -name [get_path_info $p -to]]
 		set parts [split $to "|"]
-		set key [join [lrange $parts 3 5] "|"]
+		set key [join [lrange $parts 3 [expr {min(5, [llength $parts] - 2)}]] "|"]
 		regsub -all {[a-z_0-9]+:} $key "" key
 		if {![info exists grp($key)]} {set grp($key) 0}
 		incr grp($key)
 	}
 	puts $out [format "== %s: %d failing endpoints, worst %.3f ns, TNS %.1f ns" $oc $n $worst $tns]
-	foreach {k v} [lsort -stride 2 -index 1 -integer -decreasing [array get grp]] { puts $out "  $v $k" }
+	set pairs {}
+	foreach k [array names grp] { lappend pairs [list $k $grp($k)] }
+	foreach kv [lsort -index 1 -integer -decreasing $pairs] { puts $out "  [lindex $kv 1] [lindex $kv 0]" }
 	if {$n > 0} {
 		puts $out "  worst paths (slack, data delay, from -> to):"
 		foreach_in_collection p [get_timing_paths -setup -from_clock $cpu -to_clock $cpu -npaths 8 -nworst 1] {
