@@ -67,6 +67,7 @@ proc chain {out title pat cpu} {
 			if {$node eq ""} continue
 			set s [sig [get_node_info -name $node]]
 			if {$s eq $last} continue
+			if {[regexp {\|(cin|cout)$} $s]} continue
 			set last $s
 			puts $out [format "  %6.3f %+6.3f %s" [get_point_info $pt -total] [get_point_info $pt -incremental_delay] $s]
 		}

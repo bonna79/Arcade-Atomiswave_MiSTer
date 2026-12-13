@@ -22,7 +22,9 @@
             busy-wait loops (11,500 times a vblank) and use no timer interrupt. Input capture is not modelled.
       SCI, SCIF  four games print debug text through SCIF: status always reads "transmit empty" (SCFSR2 TDFE and
             TEND, SCSSR1 TDRE and TEND), every SCFTDR2 write goes out on o_SCIF_TX_*; the FIFO counts read 0.
-    Anything else reads 0 and ignores writes. One access at a time: a request is answered the next clock.
+    Anything else reads 0 and ignores writes. One access at a time: a request is taken into registers, decoded the
+    next clock and answered the clock after (2026-12-13: the decode of the cache's live request address was one of the
+    paths that missed 115.7 MHz; the games read TCNT0 in busy-wait loops, so the clock more costs nothing).
 */
 
 module sh4_periph (
@@ -89,23 +91,29 @@ assign  o_PDTRA        = pdtra;
 assign  o_PCTRA        = pctra;
 
 ///////////////////////////////////////////////////////////
-//////  The bus: accept when idle, answer the next clock
+//////  The bus: accept when idle, decode the registered request the next clock, answer the clock after
 ////
 
 logic           busy;           //a response is up
 logic   [31:0]  rsp_q;
-assign  BUS.req_ready  = !busy;
+logic           req_q;          //a request taken, decoded this clock
+logic           req_wr_q;
+logic   [31:0]  req_a_q, req_wd_q;
+logic   [3:0]   req_ws_q;
+assign  BUS.req_ready  = !busy && !req_q;
 assign  BUS.rsp_valid  = busy;
 assign  BUS.rsp_rdata  = rsp_q;
 assign  BUS.rsp_fault  = 1'b0;
 
-wire            acc  = BUS.req_valid && !busy;
-wire            wr   = acc && BUS.req_write;
-wire    [31:0]  a    = {BUS.req_addr[31:2], 2'b00};
-wire    [31:0]  bm   = {{8{BUS.req_wstrb[3]}}, {8{BUS.req_wstrb[2]}}, {8{BUS.req_wstrb[1]}}, {8{BUS.req_wstrb[0]}}};
+wire            acc  = BUS.req_valid && !busy && !req_q;
+wire            wr   = req_q && req_wr_q;
+wire    [31:0]  a    = req_a_q;
+wire    [31:0]  wd   = req_wd_q;
+wire    [3:0]   ws   = req_ws_q;
+wire    [31:0]  bm   = {{8{ws[3]}}, {8{ws[2]}}, {8{ws[1]}}, {8{ws[0]}}};
 //a masked, strobed write of a register: the bits outside mask (or outside the strobes) keep their value
 function automatic logic [31:0] upd(input logic [31:0] old, input logic [31:0] mask);
-    upd = (old & ~(mask & bm)) | (BUS.req_wdata & mask & bm);
+    upd = (old & ~(mask & bm)) | (wd & mask & bm);
 endfunction
 
 //register reads (as the chip shows them)
@@ -190,6 +198,7 @@ endfunction
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin
         busy <= 1'b0; rsp_q <= 32'd0;
+        req_q <= 1'b0; req_wr_q <= 1'b0; req_a_q <= 32'd0; req_wd_q <= 32'd0; req_ws_q <= 4'd0;
         bcr1 <= 32'd0; bcr2 <= 16'h3FFC; wcr1 <= 32'h7777_7777; wcr2 <= 32'hFFFE_EFFF; wcr3 <= 32'h0777_7777;
         mcr <= 32'd0; pcr <= 16'd0; rtcsr <= 16'd0; rtcnt <= 16'd0; rtcor <= 16'd0;
         pctra <= 32'd0; pdtra <= 16'd0; pctrb <= 32'd0; pdtrb <= 16'd0; gpioic <= 16'd0;
@@ -208,8 +217,16 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         //the bus
         if(busy && BUS.rsp_ready) busy <= 1'b0;
         if(acc) begin
+            req_q    <= 1'b1;
+            req_wr_q <= BUS.req_write;
+            req_a_q  <= {BUS.req_addr[31:2], 2'b00};
+            req_wd_q <= BUS.req_wdata;
+            req_ws_q <= BUS.req_wstrb;
+        end
+        if(req_q) begin
+            req_q <= 1'b0;
             busy  <= 1'b1;
-            rsp_q <= BUS.req_write ? 32'd0 : rd;
+            rsp_q <= req_wr_q ? 32'd0 : rd;
         end
         o_SCIF_TX_VALID <= 1'b0;
 
@@ -259,19 +276,19 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 32'hFFE8_0000: scsmr2 <= upd({16'd0, scsmr2}, 32'h0000_007B);
                 32'hFFE8_0004: scbrr2 <= upd({24'd0, scbrr2}, 32'h0000_00FF);
                 32'hFFE8_0008: scscr2 <= upd({16'd0, scscr2}, 32'h0000_00FA);
-                32'hFFE8_000C: if(BUS.req_wstrb[0]) begin
+                32'hFFE8_000C: if(ws[0]) begin
                     o_SCIF_TX_VALID <= 1'b1;
-                    o_SCIF_TX_DATA  <= BUS.req_wdata[7:0];
+                    o_SCIF_TX_DATA  <= wd[7:0];
                 end
                 //SCFSR2: a status bit is cleared by writing 0 to it; TDFE and TEND read 1 anyway
-                32'hFFE8_0010: if(BUS.req_wstrb[0]) scfsr2 <= scfsr2 & {8'hFF, BUS.req_wdata[7:0]};
+                32'hFFE8_0010: if(ws[0]) scfsr2 <= scfsr2 & {8'hFF, wd[7:0]};
                 32'hFFE8_0018: scfcr2 <= upd({16'd0, scfcr2}, 32'h0000_07FF);
                 32'hFFE8_0020: scsptr2 <= upd({16'd0, scsptr2}, 32'h0000_00F3);
                 32'hFFE8_0024: sclsr2 <= upd({16'd0, sclsr2}, 32'h0000_0001);
                 32'hFFE0_0000: scsmr1 <= upd({24'd0, scsmr1}, 32'h0000_00FF);
                 32'hFFE0_0004: scbrr1 <= upd({24'd0, scbrr1}, 32'h0000_00FF);
                 32'hFFE0_0008: scscr1 <= upd({24'd0, scscr1}, 32'h0000_00FF);
-                32'hFFE0_0010: if(BUS.req_wstrb[0]) scssr1 <= scssr1 & BUS.req_wdata[7:0];
+                32'hFFE0_0010: if(ws[0]) scssr1 <= scssr1 & wd[7:0];
                 32'hFFE0_0018: scscmr1 <= upd({24'd0, scscmr1}, 32'h0000_000F);
                 32'hFFE0_001C: scsptr1 <= upd({24'd0, scsptr1}, 32'h0000_008F);
                 default: begin
@@ -289,7 +306,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                             //TCR: UNF (bit 8) and ICPF (bit 9) only clear by writing 0
                             if(a == 32'hFFD8_0010 + 12 * n)
                                 tcr[n] <= (upd({16'd0, tcr[n]}, 32'h0000_00FF) & ~32'h300) |
-                                          ({16'd0, tcr[n]} & 32'h300 & (BUS.req_wstrb[1] ? BUS.req_wdata : 32'hFFFF_FFFF));
+                                          ({16'd0, tcr[n]} & 32'h300 & (ws[1] ? wd : 32'hFFFF_FFFF));
                         end
                 end
             endcase
