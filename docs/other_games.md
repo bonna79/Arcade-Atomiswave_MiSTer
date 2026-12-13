@@ -20,7 +20,8 @@ game's state; by the study's groups:
 | | Extreme Hunting 2, Sega Clay Challenge, Maximum Speed, Sega Bass Fishing Challenge | the same | preliminary: run; guns and a wheel are in the core since `20261212d`, not tried on the board yet; no fishing reel |
 | C. 2D, CPU too slow | Guilty Gear X ver. 1.5, Fist of the North Star | none on this board | work |
 | D. 3D, CPU too slow | The Rumble Fish, The Rumble Fish 2 | none on this board | work, near full speed at 115.7 MHz (the owner, 12-13) |
-| | Demolish Fist, Dirty Pigskin Football, Dolphin Blue | none on this board | play, slow in their heavy scenes |
+| | Dolphin Blue | none on this board | works, slowdowns in heavy 3D scenes |
+| | Demolish Fist, Dirty Pigskin Football | none on this board | play, slow in their heavy scenes |
 | | Faster Than Speed, Block Pong-Pong, Extreme Hunting, Ranger Mission, Sports Shooting USA | none on this board | preliminary: run; guns, a wheel and a paddle are in the core since `20261212d`, not tried on the board yet |
 
 What changed against the study's reasoning:
