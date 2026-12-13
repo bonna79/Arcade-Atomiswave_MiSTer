@@ -182,6 +182,7 @@ module sh4_l2 #(
 	logic [10:0] t_wa, t_ra;
 	logic [18:0] t_wd;
 	logic [13:0] d_wa, d_ra;
+	logic [2:0]  d_lo0, d_lo1;          // d_ra's longword: if the one given is not taken this clock, and if it is
 	logic [3:0]  d_be;
 	logic [31:0] d_wd;
 	logic        fsm_tw;                // the transaction writes a tag this clock
@@ -240,11 +241,25 @@ module sh4_l2 #(
 		else if (st == S_DTAG) t_ra = b_base[10:0];
 		else if (rx && ahead) t_ra = n_line[10:0];
 		else t_ra = r_set;
-		// the data read: the longword asked for as the request is taken, then the next to give
+		// the data read: the longword asked for as the request is taken, then the next to give. Both next longwords
+		// (the CPU takes the one given this clock, or not) are formed before h_took, which only picks one: h_took comes
+		// late from the CPU's cache (its rsp_ready), and the adders behind it, with the address's fan-out to the four
+		// data RAMs, missed 115.7 MHz (2026-12-13; the same addresses as before)
 		if (st == S_IDLE) d_ra = {C.req_addr[15:5], C.req_addr[4:2]};
-		else if (st == S_RELOOK) d_ra = {r_set, r_addr[4:2]};
-		else if (st == S_LOOK) d_ra = {r_set, r_addr[4:2] + (r_pairs ? {1'b0, h_took, 1'b0} : 3'(h_took))};
-		else d_ra = {r_set, r_addr[4:2] + (r_pairs ? {hn[1:0] + 2'(h_took), 1'b0} : hn[2:0] + 3'(h_took))};
+		else d_ra = {r_set, h_took ? d_lo1 : d_lo0};
+	end
+	// the longword to read next if the one given is not taken this clock (d_lo0), and if it is (d_lo1)
+	always_comb
+	begin
+		if (st == S_RELOOK) begin d_lo0 = r_addr[4:2]; d_lo1 = r_addr[4:2]; end
+		else if (st == S_LOOK) begin
+			d_lo0 = r_addr[4:2];
+			d_lo1 = r_addr[4:2] + (r_pairs ? 3'd2 : 3'd1);
+		end
+		else begin
+			d_lo0 = r_addr[4:2] + (r_pairs ? {hn[1:0], 1'b0} : hn[2:0]);
+			d_lo1 = r_addr[4:2] + (r_pairs ? {hn[1:0] + 2'd1, 1'b0} : hn[2:0] + 3'd1);
+		end
 	end
 	(* ramstyle = "M10K, no_rw_check" *) logic [18:0] tags [0:2047];
 	always_ff @(posedge clk)
