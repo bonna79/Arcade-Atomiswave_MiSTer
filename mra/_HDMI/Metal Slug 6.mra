@@ -1,0 +1,38 @@
+<misterromdescription>
+  <name>Metal Slug 6</name>
+  <setname>mslug6</setname>
+  <rbf>AtomiswaveHDMI</rbf>
+  <mameversion>0289</mameversion>
+  <buttons names="Shoot,Jump,Grenade,Slug Attack,Switch Weapon,Start,Coin,Test,Service" default="Y,B,X,A,R,Start,Select,-,-" count="5"/>
+  <!-- made by tools/aw_rom/mkmra.py: the BIOS and the cartridge into DDR3, then the header, which starts the
+       machine; your own ROM sets in games/mame (mslug6.zip and awbios.zip) -->
+  <rom index="2" zip="awbios.zip|mslug6.zip" md5="none" address="0x24020000">
+    <part name="bios0.ic23" crc="719b2b0b" length="0x7B0"/>
+    <part>09 00</part>
+    <part name="bios0.ic23" crc="719b2b0b" offset="0x7B2"/>
+  </rom>
+  <rom index="2" zip="mslug6.zip" md5="none" address="0x24040000">
+    <part name="ax3001p01.fmem1" crc="af67dbce"/>
+    <part repeat="0x18000">FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF</part>
+  </rom>
+  <rom index="2" zip="mslug6.zip" md5="none" address="0x26040000">
+    <part name="ax3001m01.mrom1" crc="e56417ee"/>
+  </rom>
+  <rom index="2" zip="mslug6.zip" md5="none" address="0x28040000">
+    <part name="ax3002m01.mrom2" crc="1be3bbc1"/>
+  </rom>
+  <rom index="2" zip="mslug6.zip" md5="none" address="0x2A040000">
+    <part name="ax3003m01.mrom3" crc="4fe37370"/>
+  </rom>
+  <rom index="2" zip="mslug6.zip" md5="none" address="0x2C040000">
+    <part repeat="0x20000">FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF</part>
+  </rom>
+  <rom index="2" zip="mslug6.zip" md5="none" address="0x2E040000">
+    <part name="ax3004m01.mrom4" crc="2f4c4c6f"/>
+  </rom>
+  <!-- the backup SRAM (settings, scores) from and to config/nvram/<this file name>.nvm, before the header -->
+  <nvram index="4" size="131072"/>
+  <rom index="1" md5="none" address="0x24000000">
+    <part>41 57 47 31 82 00 00 00 00 00 00 0C 00 00 00 00 6D 73 6C 75 67 36 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
+  </rom>
+</misterromdescription>

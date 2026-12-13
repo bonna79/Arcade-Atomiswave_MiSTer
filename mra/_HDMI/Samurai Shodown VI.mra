@@ -1,0 +1,50 @@
+<misterromdescription>
+  <name>Samurai Shodown VI</name>
+  <setname>samsptk</setname>
+  <rbf>AtomiswaveHDMI</rbf>
+  <mameversion>0289</mameversion>
+  <buttons names="Light Slash,Medium Slash,Heavy Slash,Kick,Special,Start,Coin,Test,Service" default="Y,X,A,B,R,Start,Select,-,-" count="5"/>
+  <!-- made by tools/aw_rom/mkmra.py: the BIOS and the cartridge into DDR3, then the header, which starts the
+       machine; your own ROM sets in games/mame (samsptk.zip and awbios.zip) -->
+  <rom index="2" zip="awbios.zip|samsptk.zip" md5="none" address="0x24020000">
+    <part name="bios0.ic23" crc="719b2b0b" length="0x7B0"/>
+    <part>09 00</part>
+    <part name="bios0.ic23" crc="719b2b0b" offset="0x7B2"/>
+  </rom>
+  <rom index="2" zip="samsptk.zip" md5="none" address="0x24040000">
+    <part name="ax2901p01.fmem1" crc="58e0030b"/>
+    <part repeat="0x18000">FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF</part>
+  </rom>
+  <rom index="2" zip="samsptk.zip" md5="none" address="0x26040000">
+    <part name="ax2901m01.mrom1" crc="dbbbd90d"/>
+  </rom>
+  <rom index="2" zip="samsptk.zip" md5="none" address="0x28040000">
+    <part name="ax2902m01.mrom2" crc="a3bd7890"/>
+  </rom>
+  <rom index="2" zip="samsptk.zip" md5="none" address="0x2A040000">
+    <part name="ax2903m01.mrom3" crc="56f50fdd"/>
+  </rom>
+  <rom index="2" zip="samsptk.zip" md5="none" address="0x2C040000">
+    <part repeat="0x20000">FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF</part>
+  </rom>
+  <rom index="2" zip="samsptk.zip" md5="none" address="0x2E040000">
+    <part name="ax2904m01.mrom4" crc="8a3ae175"/>
+  </rom>
+  <rom index="2" zip="samsptk.zip" md5="none" address="0x30040000">
+    <part name="ax2905m01.mrom5" crc="429877ba"/>
+  </rom>
+  <rom index="2" zip="samsptk.zip" md5="none" address="0x32040000">
+    <part name="ax2906m01.mrom6" crc="cb95298d"/>
+  </rom>
+  <rom index="2" zip="samsptk.zip" md5="none" address="0x34040000">
+    <part repeat="0x20000">FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF</part>
+  </rom>
+  <rom index="2" zip="samsptk.zip" md5="none" address="0x36040000">
+    <part name="ax2907m01.mrom7" crc="48015081"/>
+  </rom>
+  <!-- the backup SRAM (settings, scores) from and to config/nvram/<this file name>.nvm, before the header -->
+  <nvram index="4" size="131072"/>
+  <rom index="1" md5="none" address="0x24000000">
+    <part>41 57 47 31 1D 00 00 00 00 00 00 14 00 00 00 00 73 61 6D 73 70 74 6B 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
+  </rom>
+</misterromdescription>

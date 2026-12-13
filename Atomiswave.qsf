@@ -56,8 +56,9 @@ set_global_assignment -name SEED 6
 #enable it only if 8bit indexed mode is used in core
 #set_global_assignment -name VERILOG_MACRO "MISTER_FB_PALETTE=1"
 
-# the release is the direct video / analogue only build (no HDMI scaler); comment this out for the HDMI build
-set_global_assignment -name VERILOG_MACRO "MISTER_DEBUG_NOHDMI=1"
+# This branch is the HDMI build (with the scaler): AtomiswaveHDMI_<date>.rbf, MRAs in mra/_HDMI. The DV1 / CRT build
+# (no HDMI scaler, direct video and analogue only) sets the line below.
+#set_global_assignment -name VERILOG_MACRO "MISTER_DEBUG_NOHDMI=1"
 # Without the scaler, sys_top's direct-video data is a plain chain of registers, which synthesis folds into a RAM shift
 # register: its output cannot sit in the HDMI_TX_D pins' I/O registers (FAST_OUTPUT_REGISTER, sys.tcl), so the data's
 # timing against HDMI_TX_CLK depends on the placement, and an unlucky one shows through direct video as colour fringes

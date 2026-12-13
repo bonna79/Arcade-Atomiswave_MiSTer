@@ -1,0 +1,50 @@
+<misterromdescription>
+  <name>NeoGeo Battle Coliseum</name>
+  <setname>ngbc</setname>
+  <rbf>AtomiswaveHDMI</rbf>
+  <mameversion>0289</mameversion>
+  <buttons names="Light Punch,Strong Punch,Tag,Light Kick,Strong Kick,Start,Coin,Test,Service" default="Y,X,R,B,A,Start,Select,-,-" count="5"/>
+  <!-- made by tools/aw_rom/mkmra.py: the BIOS and the cartridge into DDR3, then the header, which starts the
+       machine; your own ROM sets in games/mame (ngbc.zip and awbios.zip) -->
+  <rom index="2" zip="awbios.zip|ngbc.zip" md5="none" address="0x24020000">
+    <part name="bios0.ic23" crc="719b2b0b" length="0x7B0"/>
+    <part>09 00</part>
+    <part name="bios0.ic23" crc="719b2b0b" offset="0x7B2"/>
+  </rom>
+  <rom index="2" zip="ngbc.zip" md5="none" address="0x24040000">
+    <part name="ax3301en_p01.fmem1" crc="f7e24e67"/>
+    <part repeat="0x18000">FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF</part>
+  </rom>
+  <rom index="2" zip="ngbc.zip" md5="none" address="0x26040000">
+    <part name="ax3301m01.mrom1" crc="e6013de9"/>
+  </rom>
+  <rom index="2" zip="ngbc.zip" md5="none" address="0x28040000">
+    <part name="ax3302m01.mrom2" crc="f7cfef6c"/>
+  </rom>
+  <rom index="2" zip="ngbc.zip" md5="none" address="0x2A040000">
+    <part name="ax3303m01.mrom3" crc="0cdf8647"/>
+  </rom>
+  <rom index="2" zip="ngbc.zip" md5="none" address="0x2C040000">
+    <part repeat="0x20000">FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF</part>
+  </rom>
+  <rom index="2" zip="ngbc.zip" md5="none" address="0x2E040000">
+    <part name="ax3304m01.mrom4" crc="2f031db0"/>
+  </rom>
+  <rom index="2" zip="ngbc.zip" md5="none" address="0x30040000">
+    <part name="ax3305m01.mrom5" crc="f6668aaa"/>
+  </rom>
+  <rom index="2" zip="ngbc.zip" md5="none" address="0x32040000">
+    <part name="ax3306m01.mrom6" crc="5cf32fbd"/>
+  </rom>
+  <rom index="2" zip="ngbc.zip" md5="none" address="0x34040000">
+    <part repeat="0x20000">FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF</part>
+  </rom>
+  <rom index="2" zip="ngbc.zip" md5="none" address="0x36040000">
+    <part name="ax3307m01.mrom7" crc="26d9da53"/>
+  </rom>
+  <!-- the backup SRAM (settings, scores) from and to config/nvram/<this file name>.nvm, before the header -->
+  <nvram index="4" size="131072"/>
+  <rom index="1" md5="none" address="0x24000000">
+    <part>41 57 47 31 A0 00 00 00 00 00 00 14 00 00 00 00 6E 67 62 63 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
+  </rom>
+</misterromdescription>

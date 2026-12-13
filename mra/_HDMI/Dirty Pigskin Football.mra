@@ -1,0 +1,35 @@
+<misterromdescription>
+  <name>Dirty Pigskin Football</name>
+  <setname>dirtypig</setname>
+  <rbf>AtomiswaveHDMI</rbf>
+  <mameversion>0289</mameversion>
+  <buttons names="Snap/Pass Red/Tackle,Pass Blue/Switch,Turbo,-,-,Start,Coin,Test,Service" default="B,Y,A,Start,Select,-,-" count="3"/>
+  <!-- made by tools/aw_rom/mkmra.py: the BIOS and the cartridge into DDR3, then the header, which starts the
+       machine; your own ROM sets in games/mame (dirtypig.zip and awbios.zip) -->
+  <rom index="2" zip="awbios.zip|dirtypig.zip" md5="none" address="0x24020000">
+    <part name="bios0.ic23" crc="719b2b0b" length="0x7B0"/>
+    <part>09 00</part>
+    <part name="bios0.ic23" crc="719b2b0b" offset="0x7B2"/>
+  </rom>
+  <rom index="2" zip="dirtypig.zip" md5="none" address="0x24040000">
+    <part name="695-0014.u3" crc="9fdd7d07"/>
+    <part name="695-0014.u1" crc="a91d2fcb"/>
+  </rom>
+  <rom index="2" zip="dirtypig.zip" md5="none" address="0x26040000">
+    <part name="695-0014.u4" crc="3342f237"/>
+    <part name="695-0014.u2" crc="4d82152f"/>
+  </rom>
+  <rom index="2" zip="dirtypig.zip" md5="none" address="0x28040000">
+    <part name="695-0014.u15" crc="d239a549"/>
+    <part name="695-0014.u17" crc="16bb5992"/>
+  </rom>
+  <rom index="2" zip="dirtypig.zip" md5="none" address="0x2A040000">
+    <part name="695-0014.u14" crc="55470242"/>
+    <part name="695-0014.u16" crc="730180a4"/>
+  </rom>
+  <!-- the backup SRAM (settings, scores) from and to config/nvram/<this file name>.nvm, before the header -->
+  <nvram index="4" size="131072"/>
+  <rom index="1" md5="none" address="0x24000000">
+    <part>41 57 47 31 2A 00 00 00 00 00 00 08 00 00 00 00 64 69 72 74 79 70 69 67 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
+  </rom>
+</misterromdescription>

@@ -1,0 +1,36 @@
+<misterromdescription>
+  <name>Guilty Gear X ver. 1.5</name>
+  <setname>ggx15</setname>
+  <rbf>AtomiswaveHDMI</rbf>
+  <mameversion>0289</mameversion>
+  <buttons names="Kick,Slash,Heavy Slash,Punch,-,Start,Coin,Test,Service" default="B,X,A,Y,Start,Select,-,-" count="4"/>
+  <!-- made by tools/aw_rom/mkmra.py: the BIOS and the cartridge into DDR3, then the header, which starts the
+       machine; your own ROM sets in games/mame (ggx15.zip and awbios.zip) -->
+  <rom index="2" zip="awbios.zip|ggx15.zip" md5="none" address="0x24020000">
+    <part name="bios0.ic23" crc="719b2b0b" length="0x7B0"/>
+    <part>09 00</part>
+    <part name="bios0.ic23" crc="719b2b0b" offset="0x7B2"/>
+  </rom>
+  <rom index="2" zip="ggx15.zip" md5="none" address="0x24040000">
+    <part name="ax0801p01.ic18" crc="d920c6bb"/>
+    <part repeat="0x8000">00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
+    <part name="ax0801m01.ic11" crc="61879b2d"/>
+  </rom>
+  <rom index="2" zip="ggx15.zip" md5="none" address="0x26040000">
+    <part name="ax0802m01.ic12" crc="c0ff124d"/>
+    <part name="ax0803m01.ic13" crc="4400c89a"/>
+  </rom>
+  <rom index="2" zip="ggx15.zip" md5="none" address="0x28040000">
+    <part name="ax0804m01.ic14" crc="70f58ab4"/>
+    <part name="ax0805m01.ic15" crc="72740e45"/>
+  </rom>
+  <rom index="2" zip="ggx15.zip" md5="none" address="0x2A040000">
+    <part name="ax0806m01.ic16" crc="3bf8ecba"/>
+    <part name="ax0807m01.ic17" crc="e397dd79"/>
+  </rom>
+  <!-- the backup SRAM (settings, scores) from and to config/nvram/<this file name>.nvm, before the header -->
+  <nvram index="4" size="131072"/>
+  <rom index="1" md5="none" address="0x24000000">
+    <part>41 57 47 31 C9 00 00 00 00 00 00 08 00 00 00 00 67 67 78 31 35 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
+  </rom>
+</misterromdescription>

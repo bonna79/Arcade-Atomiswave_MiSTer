@@ -1,0 +1,39 @@
+<misterromdescription>
+  <name>Guilty Gear Isuka</name>
+  <setname>ggisuka</setname>
+  <rbf>AtomiswaveHDMI</rbf>
+  <mameversion>0289</mameversion>
+  <buttons names="Kick,Slash,Heavy Slash,Punch,Turn,Start,Coin,Test,Service" default="B,X,A,Y,R,Start,Select,-,-" count="5"/>
+  <!-- made by tools/aw_rom/mkmra.py: the BIOS and the cartridge into DDR3, then the header, which starts the
+       machine; your own ROM sets in games/mame (ggisuka.zip and awbios.zip) -->
+  <rom index="2" zip="awbios.zip|ggisuka.zip" md5="none" address="0x24020000">
+    <part name="bios0.ic23" crc="719b2b0b" length="0x7B0"/>
+    <part>09 00</part>
+    <part name="bios0.ic23" crc="719b2b0b" offset="0x7B2"/>
+  </rom>
+  <rom index="2" zip="ggisuka.zip" md5="none" address="0x24040000">
+    <part name="ax1201p01.ic18" crc="0a78d52c"/>
+    <part name="ax1201m01.ic10" crc="df96ce30" length="0x800000"/>
+    <part name="ax1202m01.ic11" crc="dfc6fd67"/>
+  </rom>
+  <rom index="2" zip="ggisuka.zip" md5="none" address="0x26040000">
+    <part name="ax1203m01.ic12" crc="bf623df9"/>
+    <part name="ax1204m01.ic13" crc="c80c3930"/>
+  </rom>
+  <rom index="2" zip="ggisuka.zip" md5="none" address="0x28040000">
+    <part name="ax1205m01.ic14" crc="e99a269d"/>
+    <part name="ax1206m01.ic15" crc="807ab795"/>
+  </rom>
+  <rom index="2" zip="ggisuka.zip" md5="none" address="0x2A040000">
+    <part name="ax1207m01.ic16" crc="6636d1b8"/>
+    <part name="ax1208m01.ic17" crc="38bda476"/>
+  </rom>
+  <rom index="2" zip="ggisuka.zip" md5="none" address="0x2C040000">
+    <part repeat="0x10000">00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
+  </rom>
+  <!-- the backup SRAM (settings, scores) from and to config/nvram/<this file name>.nvm, before the header -->
+  <nvram index="4" size="131072"/>
+  <rom index="1" md5="none" address="0x24000000">
+    <part>41 57 47 31 ED 00 00 00 00 00 00 09 00 00 00 00 67 67 69 73 75 6B 61 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
+  </rom>
+</misterromdescription>

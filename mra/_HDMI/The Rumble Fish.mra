@@ -1,0 +1,36 @@
+<misterromdescription>
+  <name>The Rumble Fish</name>
+  <setname>rumblef</setname>
+  <rbf>AtomiswaveHDMI</rbf>
+  <mameversion>0289</mameversion>
+  <buttons names="Light Punch,Strong Punch,Dodge,Light Kick,Strong Kick,Start,Coin,Test,Service" default="Y,X,R,B,A,Start,Select,-,-" count="5"/>
+  <!-- made by tools/aw_rom/mkmra.py: the BIOS and the cartridge into DDR3, then the header, which starts the
+       machine; your own ROM sets in games/mame (rumblef.zip and awbios.zip) -->
+  <rom index="2" zip="awbios.zip|rumblef.zip" md5="none" address="0x24020000">
+    <part name="bios0.ic23" crc="719b2b0b" length="0x7B0"/>
+    <part>09 00</part>
+    <part name="bios0.ic23" crc="719b2b0b" offset="0x7B2"/>
+  </rom>
+  <rom index="2" zip="rumblef.zip" md5="none" address="0x24040000">
+    <part name="ax1801p01.ic18" crc="2f7fb163"/>
+    <part repeat="0x8000">00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
+    <part name="ax1801m01.ic11" crc="c38aa61c"/>
+  </rom>
+  <rom index="2" zip="rumblef.zip" md5="none" address="0x26040000">
+    <part name="ax1802m01.ic12" crc="72e0ebc8"/>
+    <part name="ax1803m01.ic13" crc="d0f59d98"/>
+  </rom>
+  <rom index="2" zip="rumblef.zip" md5="none" address="0x28040000">
+    <part name="ax1804m01.ic14" crc="15595cba"/>
+    <part name="ax1805m01.ic15" crc="3d3f8e0d"/>
+  </rom>
+  <rom index="2" zip="rumblef.zip" md5="none" address="0x2A040000">
+    <part name="ax1806m01.ic16" crc="ac2751bb"/>
+    <part name="ax1807m01.ic17" crc="3b2fbdb0"/>
+  </rom>
+  <!-- the backup SRAM (settings, scores) from and to config/nvram/<this file name>.nvm, before the header -->
+  <nvram index="4" size="131072"/>
+  <rom index="1" md5="none" address="0x24000000">
+    <part>41 57 47 31 AA 00 00 00 00 00 00 08 00 00 00 00 72 75 6D 62 6C 65 66 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
+  </rom>
+</misterromdescription>

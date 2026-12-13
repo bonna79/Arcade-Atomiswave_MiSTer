@@ -94,8 +94,10 @@ jobs:
         run: |
           d=$(date -u +%Y%m%d)
           sha=$(git rev-parse --short HEAD)
-          cp output_files/Atomiswave.rbf "AtomiswaveDV1_${d}.rbf"
-          echo "RBF_NAME=AtomiswaveDV1_${d}_${sha}_seed${{ matrix.seed }}" >> "$GITHUB_ENV"
+          # the DV1 / CRT build (MISTER_DEBUG_NOHDMI set in the qsf) or the HDMI build (with the scaler)
+          if grep -q '^set_global_assignment -name VERILOG_MACRO "MISTER_DEBUG_NOHDMI=1"' Atomiswave.qsf; then b=AtomiswaveDV1; else b=AtomiswaveHDMI; fi
+          cp output_files/Atomiswave.rbf "${b}_${d}.rbf"
+          echo "RBF_NAME=${b}_${d}_${sha}_seed${{ matrix.seed }}" >> "$GITHUB_ENV"
 
       - name: Upload the core
         if: success()
@@ -103,7 +105,7 @@ jobs:
         with:
           name: ${{ env.RBF_NAME }}
           path: |
-            AtomiswaveDV1_*.rbf
+            Atomiswave*_*.rbf
             output_files/Atomiswave.fit.summary
             output_files/Atomiswave.sta.summary
           retention-days: 30
