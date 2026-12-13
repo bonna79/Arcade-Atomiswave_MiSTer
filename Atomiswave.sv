@@ -110,12 +110,14 @@ localparam CONF_STR = {
 	"O[10],Autosave NVRAM,On,Off;",
 	"T[11],Save NVRAM;",
 	"T[12],Service menu;",
+	"O[14],Speed monitor,Off,On;",
 	"-;",
 `ifndef MISTER_DEBUG_NOHDMI
 	"O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
 	"O[34:32],Scale,Normal,V-Integer,HV-Integer,Narrower HV-Integer,HV-Integer+;",
 	"-;",
 `endif
+	"I,Slow: the CPU (game),Slow: the renderer;",
 	"R0,Reset;",
 	"J1,A,B,C,D,E,Start,Coin,Test,Service;",
 	"jn,A,B,X,Y,R,Start,Select,L,R2;",
@@ -158,6 +160,8 @@ wire   [7:0] nv_rdata;
 wire         nv_stall;
 reg          nv_req = 1'b0;
 localparam [7:0] NV_INDEX = 8'd4;     // the backup SRAM: the MRA's <nvram index="4" size="131072"/>
+reg        pm_info_req = 1'b0;   // the speed monitor's message (SPEED MONITOR, below)
+reg  [7:0] pm_info = 8'd1;
 hps_io #(.CONF_STR(CONF_STR)) hps_io
 (
 	.clk_sys(clk_sys),
@@ -168,6 +172,8 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 	.status(status),
 	// 1: 480p chosen, the 480i lines greyed out (2: unused since the 240p choice went, 2026-12-13)
 	.status_menumask({13'd0, status[13], status[13], direct_video}),
+	.info_req(pm_info_req),
+	.info(pm_info),
 	.forced_scandoubler(forced_scandoubler),
 	.direct_video(direct_video),
 	.gamma_bus(gamma_bus),
@@ -396,6 +402,42 @@ video_freak video_freak
 	.SCALE(scale_sel)
 );
 `endif
+
+///////////////////////   SPEED MONITOR   ///////////////////////
+
+// The OSD's Speed monitor: once a second (60 fields), when fewer than 57 new pictures were shown and some were, a
+// message says which side was late: the renderer if its drawings ran past a vertical blank more than twice, else the
+// CPU (the game did not hand pictures over in time; a game's own 30 fps stretches show as that too). From holly_pvr's
+// debug word: pic (the shown picture's number, +1 at each swap) and lates (+1 at each blank a drawing runs into).
+reg  [7:0] pm_pic_d = 8'd0, pm_late_d = 8'd0;
+reg        pm_vb_d = 1'b0;
+reg  [5:0] pm_fields = 6'd0;
+reg  [6:0] pm_pics = 7'd0, pm_lates = 7'd0;
+always @(posedge clk_sys)
+begin
+	pm_pic_d  <= dbg[7:0];
+	pm_late_d <= dbg[119:112];
+	pm_vb_d   <= vblank;
+	pm_info_req <= 1'b0;
+	if (vblank && !pm_vb_d)
+	begin
+		if (pm_fields == 6'd59)
+		begin
+			pm_fields <= 6'd0; pm_pics <= 7'd0; pm_lates <= 7'd0;
+			if (status[14] && !hold && pm_pics != 7'd0 && pm_pics < 7'd57)
+			begin
+				pm_info <= (pm_lates > 7'd2) ? 8'd2 : 8'd1;
+				pm_info_req <= 1'b1;
+			end
+		end
+		else pm_fields <= pm_fields + 6'd1;
+	end
+	else
+	begin
+		if (dbg[7:0] != pm_pic_d && pm_pics != 7'd127) pm_pics <= pm_pics + 7'd1;
+		if (dbg[119:112] != pm_late_d && pm_lates != 7'd127) pm_lates <= pm_lates + 7'd1;
+	end
+end
 
 ///////////////////////   LED   ///////////////////////
 

@@ -794,7 +794,7 @@ module holly_pvr
 			pjob <= 1'b0;
 			rdy <= 1'b1; rdy_fb <= wfb; rdy_par <= wpar;
 		end
-		if (vbl_start && rendering && lates != 8'hFF) lates <= lates + 8'd1;
+		if (vbl_start && rendering) lates <= lates + 8'd1;   // (wraps: Atomiswave.sv's speed monitor counts its steps)
 		if (swap_now) begin need <= built_p240 ? 2'b01 : 2'b11; pic <= pic + 8'd1; end
 		if (go_p)
 		begin
