@@ -1,7 +1,7 @@
 # Sammy Atomiswave for MiSTer
 
-> **Work in progress.** This is an early release of a core that is still being developed: 19 games play, six of them
-> with known faults (below), and nine more are only preliminary. **Only direct video (DV1) and the analogue output
+> **Work in progress.** This is an early release of a core that is still being developed: 18 games play, six of them
+> with known faults (below), and ten more are only preliminary. **Only direct video (DV1) and the analogue output
 > to a 15 kHz CRT are supported at this point**: the core puts out 480i or 240p at 15 kHz and has no HDMI scaler. An
 > HDMI build is planned for later.
 
@@ -18,7 +18,6 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Game | Sets | State |
 |---|---|---|
 | Animal Basket | `anmlbskt`, `anmlbskta` (19 Jan 2005) | Works |
-| Block Pong-Pong | `blokpong` | Works |
 | Demolish Fist | `demofist` | Slow gameplay |
 | Dirty Pigskin Football | `dirtypig` | Slow gameplay |
 | Dolphin Blue | `dolphin` | Works, slowdowns in heavy 3D scenes |
@@ -37,7 +36,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | The Rumble Fish 2 | `rumblef2`, `rumblf2p` (prototype) | Works |
 | WaiWai Drive | `waidrive` | Works |
 
-**Preliminary** (in `_preliminary/`): Extreme Hunting 1 and 2, Faster Than Speed,
+**Preliminary** (in `_preliminary/`): Block Pong-Pong, Extreme Hunting 1 and 2, Faster Than Speed,
 Maximum Speed, Ranger Mission, Sega Bass Fishing Challenge (both versions), Sega Clay Challenge, Sports Shooting USA and
 Victory Furlong. They boot and run their attract loops, but most need a controller the core does not have yet (a gun, a
 wheel, a fishing reel) and none has been tested for play.
