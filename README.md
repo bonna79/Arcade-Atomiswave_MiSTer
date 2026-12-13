@@ -20,8 +20,8 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Game | Sets | State |
 |---|---|---|
 | Animal Basket | `anmlbskt`, `anmlbskta` (19 Jan 2005) | Works |
-| Demolish Fist | `demofist` | Slow gameplay |
-| Dirty Pigskin Football | `dirtypig` | Slow gameplay |
+| Demolish Fist | `demofist` | Works, slow gameplay |
+| Dirty Pigskin Football | `dirtypig` | Works, slow gameplay |
 | Dolphin Blue | `dolphin` | Works, slowdowns in heavy 3D scenes |
 | Fist Of The North Star | `fotns` | Works |
 | Guilty Gear Isuka | `ggisuka` | Works |
