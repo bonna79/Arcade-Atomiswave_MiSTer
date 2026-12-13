@@ -629,6 +629,7 @@ module holly_pvr
 	wire         rtt_held;            // its buffer is to be drawn
 	logic [1:0]  rtt_buf;             // the render to texture to draw: its buffer
 	logic        rtt_new;             // one taken (T_SHOW): both its parities to draw
+	logic        rtt_par;             // 240p: the texture rows the drawing goes to (odd if set)
 	logic        rtt_job;             // the drawing that runs is a render to texture's
 	logic [1:0]  rtt_need;            // its parities still to draw
 	logic        snap_req_q;
@@ -864,7 +865,7 @@ module holly_pvr
 				if (!(sr_tex && rtt_held))
 				begin
 					if (!sr_tex) begin pend <= rb; have_pend <= 1'b1; end
-					else begin rtt_buf <= rb; rtt_cfg <= sr_cfg; rtt_new <= !built_p240 && !sr_cfg[11]; end
+					else begin rtt_buf <= rb; rtt_cfg <= sr_cfg; rtt_new <= !sr_cfg[11]; end
 					snap_req <= 1'b1;
 					tst <= T_IDLE;
 				end
@@ -979,7 +980,7 @@ module holly_pvr
 	aw2d_rttw #(.VRAM_BASE(VRAM_BASE)) u_rttw (
 		.clk, .rst, .base(rtt_cfg[60:41]), .pitch(rtt_cfg[40:32]), .xmax(rtt_cfg[31:22]), .ymax(rtt_cfg[21:12]),
 		.fmt(rtt_cfg[10:9]), .kbit(rtt_cfg[8]), .athr(rtt_cfg[7:0]),
-		.in_valid(fb_valid && rtt_job), .in_x(fb_x), .in_row({1'b0, fb_y}), .in_rgb(fb_rgb), .in_a(fb_a),
+		.in_valid(fb_valid && rtt_job), .in_x(fb_x), .in_row(built_p240 ? {1'b0, fb_y[8:1], rtt_par} : {1'b0, fb_y}), .in_rgb(fb_rgb), .in_a(fb_a),
 		.ready(rw_ready), .idle(rw_idle),
 		.mem_we(rw_we), .mem_addr(rw_addr), .mem_burst(), .mem_wdata(rw_wdata), .mem_be(rw_be), .mem_busy(m_busy[1])
 	);
@@ -1069,7 +1070,12 @@ module holly_pvr
 		end
 		if (go_r)
 		begin
-			c_field <= !rtt_need[0];
+			// 240p: the lists hold the even rows only, each sampled between its two lines (aw2d_lb.sv): they are drawn
+			// twice, into the texture's even rows and then its odd ones. Until 2026-12-13 a render to texture was not
+			// drawn at all in 240p and the game showed what the texture's memory held (Dolphin Blue's continue screen:
+			// red noise behind the text, on the owner's MiSTercade)
+			c_field <= !built_p240 && !rtt_need[0];
+			rtt_par <= !rtt_need[0];
 			rtt_need <= rtt_need[0] ? {rtt_need[1], 1'b0} : 2'b00;
 			c_start <= 1'b1;
 			rendering <= 1'b1;

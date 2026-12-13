@@ -666,7 +666,8 @@ int main(int argc, char **argv)
 						const u64 pat = 0xA5A55A5A0FF0F00Full ^ (y * 977 + (2 * x & ~7u));
 						const u32 old = (u32)(pat >> (8 * (a & 7))) & 0xffff;
 						if (x > c.xmax || y > c.ymax || x >= 640 || y >= 480) { if (got != old) outside++; continue; }
-						const u8 *q = &rp[3 * (y * 640 + x)];
+						// 240p: the lists hold 240 rows and the texture gets each twice, as the frame buffer does
+						const u8 *q = p240 ? &pic[3 * (y * 640 + x)] : &rp[3 * (y * 640 + x)];
 						const u32 want = c.fmt == 1 ? (u32)((q[0] >> 3) << 11 | (q[1] >> 2) << 5 | q[2] >> 3)
 						                            : (u32)((q[0] >> 4) << 8 | (q[1] >> 4) << 4 | q[2] >> 4);
 						const u32 mask = c.fmt == 1 ? 0xffff : 0x0fff;
