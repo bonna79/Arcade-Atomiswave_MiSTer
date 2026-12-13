@@ -1,11 +1,51 @@
-# The other 18 games: what stands in the way, and what could still be done
+# The other 18 games: what stood in the way, and where they stand now
 
-Written 2026-11-23. The 2D-only core (`renderer2d.md`) is for ten games. This page sorts the other 18 by what stops
+The study below was written 2026-11-23, before there was a core. It expected two cores for 16 of the 28 games and
+none for the other 12. It was wrong about the CPU: one core now boots all 28 (2026-12-13). The first section is
+today's state; the rest is the study as written, kept for its measurements (the renderer's bit widths, fog, mip
+levels), which `renderer2d.md` and `sh4.md` still refer to.
+
+## Where every game stands today (2026-12-13)
+
+One core, one renderer, build `20261212d`. The SH-4 runs at 73.6 MHz, or per game at up to 115.7 MHz, which is how
+the owner runs every game they test (27 of 27 pass the board qualification there). The README's games table has each
+game's state; by the study's groups:
+
+| The study's group | Games | The study said | Now |
+|---|---|---|---|
+| A. 2D | Salaryman Kintaro, KOF NeoWave, Metal Slug 6, Animal Basket, Guilty Gear Isuka, WaiWai Drive, Sushi Bar, KOF XI, Samurai Shodown VI | the 2D core | work |
+| | Victory Furlong | the 2D core | preliminary: runs, not tested for play |
+| B. 3D, CPU in reach | NeoGeo Battle Coliseum | a lean 3D core | works |
+| | Knights of Valour 7 Spirits | the same | plays; audio issues |
+| | Extreme Hunting 2, Sega Clay Challenge, Maximum Speed, Sega Bass Fishing Challenge | the same | preliminary: run; guns and a wheel are in the core since `20261212d`, not tried on the board yet; no fishing reel |
+| C. 2D, CPU too slow | Guilty Gear X ver. 1.5, Fist of the North Star | none on this board | work |
+| D. 3D, CPU too slow | The Rumble Fish, The Rumble Fish 2 | none on this board | work, near full speed at 115.7 MHz (the owner, 12-13) |
+| | Demolish Fist, Dirty Pigskin Football, Dolphin Blue | none on this board | play, slow in their heavy scenes |
+| | Faster Than Speed, Block Pong-Pong, Extreme Hunting, Ranger Mission, Sports Shooting USA | none on this board | preliminary: run; guns, a wheel and a paddle are in the core since `20261212d`, not tried on the board yet |
+
+What changed against the study's reasoning:
+
+- **The CPU.** The study took 100 MHz single-issue as the limit and 150 MHz as what groups C and D need. The core's
+  SH-4 runs at 115.7 MHz on the owner's boards (timing analysis signs off 73.6 MHz only), and the work per clock
+  rose: caches and a second-level cache with read-ahead, a pipelined vector unit for FTRV and FIPR, the 8-clock divide (`sh4.md`). The games that are
+  still slow are bound by CPU time per picture in their heaviest scenes (`core.md`).
+- **One renderer, not two.** The 2D renderer grew the study's additions instead of a second core: depth per pixel,
+  perspective-correct textures (the 16-bit reciprocal with one Newton step, as measured below), a list builder
+  2.4 to 2.7 times faster, an early depth check, render to texture.
+- **Still not in the renderer:** fog, modifier volumes (shadows), mip levels other than the largest, bump and YUV
+  textures (`renderer2d.md`). The study's measurements of what each costs in pictures are below and still hold.
+- **Room.** The study estimated 89% of the chip for a lean 3D core without the HDMI scaler. The core is at 93 to
+  95% (38,809 to 39,639 of 41,910 ALMs by seed) without the scaler, with the sound RAM on the SDRAM module.
+
+## The study of 2026-11-23
+
+As written then; read its "cannot" and "none on this board" against the table above. The 2D-only core
+(`renderer2d.md`) is for ten games. This page sorts the other 18 by what stops
 them, and looks at one more core that could take six of them. The numbers come from the workload profile
 (`workload.md`, `workload_tables.md`) and, for the six, from frames captured for this study and drawn by a study
 renderer (`tools/r3d/r3d.cpp`).
 
-## Where every game stands
+### Where every game stood
 
 Two things decide a game: what its pictures need from the renderer, and how fast an SH-4 it needs. A soft SH-4 in this
 FPGA reaches about 100 MHz single-issue (`architecture.md`). Owner's constraint: no emulator on the board, so the CPU
@@ -22,7 +62,7 @@ has to be logic.
 
 So 16 of the 28 games could run on the DE10-Nano with two cores, and 12 cannot.
 
-## Why groups C and D are out of reach
+### Why groups C and D looked out of reach
 
 The CPU, not the renderer. They need a 150 MHz-class SH-4 or more: the original runs at 200 MHz and issues two
 instructions a clock. A soft core on this Cyclone V that would do that work:
@@ -37,7 +77,7 @@ instructions a clock. A soft core on this Cyclone V that would do that work:
 
 A larger FPGA board would change this, but that is a different platform from MiSTer.
 
-## Group B: a lean 3D core
+## Group B: a lean 3D core (the study)
 
 These six games are within the CPU's reach. Their pictures need what the 2D renderer leaves out:
 
@@ -158,7 +198,7 @@ in the 2D games. The "slow shared FPU" of the 2D budget (3,000 ALMs) would need 
 only as a CRT build, and only if the estimates for the CPU and sound hold. That is a reason to build the 2D core first:
 its CPU and sound chip will turn these estimates into measurements.
 
-## Order of work this suggests
+## Order of work the study suggested
 
 1. **The 2D core.** The renderer is built and checked; next come the SH-4 (from HS3: SH-4 instructions, FPU, store
    queues) and the AICA.
