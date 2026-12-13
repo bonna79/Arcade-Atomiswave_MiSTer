@@ -40,7 +40,13 @@ jobs:
         run: |
           docker run --rm -v "$PWD":/project -w /project \
             theypsilon/quartus-lite-c5:17.0.2 \
-            quartus_sh --flow compile Atomiswave
+            quartus_sh --flow compile Atomiswave || {
+              # the first errors as an annotation (the logs cannot be read through the API)
+              msg=$(grep -h -E "^Error|^Critical Warning" output_files/*.rpt 2>/dev/null | head -12 | cut -c1-300 | awk '{printf "%s%%0A", $0}')
+              fit=$(grep -h -E "Logic utilization|Total RAM|Total DSP" output_files/*.fit.summary 2>/dev/null | awk '{printf "%s%%0A", $0}')
+              echo "::error title=Seed ${{ matrix.seed }} compile failed::${msg}${fit}"
+              exit 1
+            }
 
       - name: Timing summary
         if: always()
