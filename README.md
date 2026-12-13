@@ -26,7 +26,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Fist Of The North Star | `fotns` | Works |
 | Guilty Gear Isuka | `ggisuka` | Works |
 | Guilty Gear X ver. 1.5 | `ggx15` | Works |
-| Knights of Valour - The Seven Spirits | `kov7sprt` | Audio issues |
+| Knights of Valour - The Seven Spirits | `kov7sprt` | Works, small audio issues |
 | Metal Slug 6 | `mslug6` | Works |
 | NeoGeo Battle Coliseum | `ngbc`, `ngbcj` (Japan) | Works |
 | Salaryman Kintaro | `salmankt` | Works |

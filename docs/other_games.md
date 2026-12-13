@@ -16,7 +16,7 @@ game's state; by the study's groups:
 | A. 2D | Salaryman Kintaro, KOF NeoWave, Metal Slug 6, Animal Basket, Guilty Gear Isuka, WaiWai Drive, Sushi Bar, KOF XI, Samurai Shodown VI | the 2D core | work |
 | | Victory Furlong | the 2D core | preliminary: runs, not tested for play |
 | B. 3D, CPU in reach | NeoGeo Battle Coliseum | a lean 3D core | works |
-| | Knights of Valour 7 Spirits | the same | plays; audio issues |
+| | Knights of Valour 7 Spirits | the same | works, small audio issues |
 | | Extreme Hunting 2, Sega Clay Challenge, Maximum Speed, Sega Bass Fishing Challenge | the same | preliminary: run; guns and a wheel are in the core since `20261212d`, not tried on the board yet; no fishing reel |
 | C. 2D, CPU too slow | Guilty Gear X ver. 1.5, Fist of the North Star | none on this board | work |
 | D. 3D, CPU too slow | The Rumble Fish, The Rumble Fish 2 | none on this board | work, near full speed at 115.7 MHz (the owner, 12-13) |
