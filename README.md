@@ -5,6 +5,10 @@
 > to a 15 kHz CRT are supported at this point**: the core puts out 480i or 240p at 15 kHz and has no HDMI scaler. An
 > HDMI build is planned for later. **An SDRAM module is needed** since release 20261213 (any size).
 
+**This is an FPGA-only core.** The whole Atomiswave board (CPU, graphics, sound) runs in the DE10-Nano's FPGA logic.
+Nothing is emulated in software: the DE10-Nano's ARM processor does only what it does for every MiSTer core (the menu,
+loading the ROMs, the controllers), and no external GPU or add-on processor board is used.
+
 Sammy's Atomiswave (2003-2009), the arcade board derived from Sega's Dreamcast (a Hitachi SH-4 CPU at 200 MHz, NEC /
 VideoLogic PowerVR2 graphics, Yamaha's AICA sound chip with its ARM7 and 64 voices, the games on ROM cartridges), for the
 MiSTer FPGA platform. The core runs the SH-4 at 73.6 MHz, or overclocked up to 115.7 MHz per game (the CPU clock page), and
