@@ -83,11 +83,14 @@ wire        fs_int = (ar == 2'd1) && (scale_sel != 3'd0) && (HDMI_WIDTH != 12'd0
 // No file line: the games come from .mra files only. Service menu (T12) holds the Test button (the board's test menu).
 // The DV1 / CRT build (MISTER_DEBUG_NOHDMI: no HDMI scaler) leaves out what only the scaler uses: the HDMI deinterlace,
 // Aspect ratio and Scale lines and video_freak, and the scandoubler (31 kHz VGA). The HDMI build keeps them.
+// The CRT build (2026-12-13): 480i at 15 kHz on the VGA connector only. The 480p choice (status bit 13) is gone and
+// the HDMI port carries no picture (MISTER_VGA_ONLY, sys_top.v); a separate HDMI build is to give native 480p.
+localparam [0:0] V480P = 1'b0;
+
 localparam CONF_STR = {
 	"Atomiswave;;",
-	"O[13],Video output,15 kHz (CRT),480p (HDMI monitor);",
-	"D1O[3],480i fields,Normal,Swapped;",
-	"D1O[6],480i flicker filter,On,Off;",
+	"O[3],480i fields,Normal,Swapped;",
+	"O[6],480i flicker filter,On,Off;",
 `ifndef MISTER_DEBUG_NOHDMI
 	"O[4],HDMI deinterlace,Weave,Bob;",
 `endif
@@ -170,8 +173,8 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 
 	.buttons(buttons),
 	.status(status),
-	// 1: 480p chosen, the 480i lines greyed out (2: unused since the 240p choice went, 2026-12-13)
-	.status_menumask({13'd0, status[13], status[13], direct_video}),
+	// 0: direct video (the CRT build has no 480p choice, 2026-12-13)
+	.status_menumask({15'd0, direct_video}),
 	.info_req(pm_info_req),
 	.info(pm_info),
 	.forced_scandoubler(forced_scandoubler),
@@ -290,7 +293,7 @@ aw_sys #(.PCLK_NUM(55), .PCLK_DEN(81), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(~pll_locked), .rst(hold), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
 	.pad(pad), .pad_present(4'b0011), .coin(coin),
 	// 15 kHz is 480i only (the 240p choice is gone: status bit 2 is ignored); 480p draws as 240p and doubles the lines
-	.p240(status[13]), .p480(status[13]), .swap(status[3]), .filt(~status[6]), .spg_fast(1'b0), .l2_dis(1'b0),
+	.p240(V480P), .p480(V480P), .swap(status[3]), .filt(~status[6]), .spg_fast(1'b0), .l2_dis(1'b0),
 	.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
 	.audio_l, .audio_r,
 	.ld_we(1'b0), .ld_addr(26'd0), .ld_data(64'd0), .ld_be(8'd0), .ld_busy(),
@@ -338,7 +341,7 @@ begin
 	t_d <= t_s;
 	v_q <= v_s;
 	ce_vid <= t_s ^ t_d;
-	dv_de_core <= status[13];
+	dv_de_core <= V480P;
 end
 wire [23:0] vid_rgb = v_q[28:5];
 wire        vid_hs = v_q[4], vid_vs = v_q[3], vid_hb = v_q[2], vid_vb = v_q[1], vid_f1 = v_q[0];

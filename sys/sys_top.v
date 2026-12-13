@@ -1337,8 +1337,14 @@ end
 
 assign HDMI_TX_HS = hdmi_out_hs;
 assign HDMI_TX_VS = hdmi_out_vs;
+`ifdef MISTER_VGA_ONLY
+// the CRT build (Atomiswave): no picture on the HDMI port (its syncs stay: the HPS takes the vertical sync from it)
+assign HDMI_TX_DE = 1'b0;
+assign HDMI_TX_D  = 24'd0;
+`else
 assign HDMI_TX_DE = hdmi_out_de;
 assign HDMI_TX_D  = hdmi_out_d;
+`endif
 
 /////////////////////////  VGA output  //////////////////////////////////
 
