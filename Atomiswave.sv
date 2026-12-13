@@ -297,7 +297,7 @@ assign pad[1] = gun_game ? gunpad(awpad(joystick_1), gun_pump[1]) : awpad(joysti
 assign pad[2] = awpad(joystick_2);
 assign pad[3] = awpad(joystick_3);
 wire  [3:0] coin = {joystick_3[10], joystick_2[10], joystick_1[10], joystick_0[10]};
-// The analogue games' axes 2 to 5 (holly_maple.sv), as Flycast's per-game tables (naomi_roms_input.h):
+// The analogue games' axes 2 to 5 (holly_maple.sv), as Flycast's per-game input tables:
 //   Block Pong-Pong: X inverted, Y, X, Y of the player's paddle: the position aw_guns.sv holds, moved by the stick
 //     (its position), the d-pad (four steps a field) or the mouse
 //   the driving games: the wheel, the accelerator, the brake, 0x80. The wheel is the stick's X, or all the way while
