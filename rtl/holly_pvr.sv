@@ -759,7 +759,11 @@ module holly_pvr
 	logic [7:0] pic;                    // the shown picture's number (one on at each swap)
 	logic [7:0] dpic [0:1];             // 480i: the picture a parity's rows were last drawn from
 	// the waiting picture becomes the shown one (the one drawn from): 480i at a blank, 240p as soon as nothing runs
-	wire  swap_now = (vbl_start || built_p240) && !rendering && have_pend && tst != T_SHOW && !snap_busy && !pal_busy;
+	// (not in the clock or two after the hand-over either: snap_req, out of a register, reaches vram_snap's `busy` a clock
+	// later, and a 240p swap there started the picture's drawing before its textures' copy was brought up to date, so
+	// it was drawn with the textures of the picture before: moving sprites flickered, Guilty Gear X 1.5 on the board)
+	wire  swap_now = (vbl_start || built_p240) && !rendering && have_pend && tst != T_SHOW && !snap_req && !snap_req_q
+		&& !snap_busy && !pal_busy;
 	wire  [1:0] need_v = swap_now ? (built_p240 ? 2'b01 : 2'b11) : (have_shown ? need : 2'b00);
 	wire  [7:0] pic_v = swap_now ? pic + 8'd1 : pic;
 	wire        cpar = fld ^ swap;      // the coming field's parity

@@ -86,7 +86,6 @@ wire        fs_int = (ar == 2'd1) && (scale_sel != 3'd0) && (HDMI_WIDTH != 12'd0
 localparam CONF_STR = {
 	"Atomiswave;;",
 	"O[13],Video output,15 kHz (CRT),480p (HDMI monitor);",
-	"D2O[2],Video,480i,240p;",
 	"D1O[3],480i fields,Normal,Swapped;",
 	"D1O[6],480i flicker filter,On,Off;",
 `ifndef MISTER_DEBUG_NOHDMI
@@ -167,8 +166,8 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 
 	.buttons(buttons),
 	.status(status),
-	// 1: 240p or 480p chosen, the 480i lines greyed out; 2: 480p chosen, the 15 kHz Video line greyed out
-	.status_menumask({13'd0, status[13], status[2] | status[13], direct_video}),
+	// 1: 480p chosen, the 480i lines greyed out (2: unused since the 240p choice went, 2026-12-13)
+	.status_menumask({13'd0, status[13], status[13], direct_video}),
 	.forced_scandoubler(forced_scandoubler),
 	.direct_video(direct_video),
 	.gamma_bus(gamma_bus),
@@ -284,7 +283,8 @@ aw_sys #(.PCLK_NUM(55), .PCLK_DEN(81), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
 	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(~pll_locked), .rst(hold), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
 	.pad(pad), .pad_present(4'b0011), .coin(coin),
-	.p240(status[2] | status[13]), .p480(status[13]), .swap(status[3]), .filt(~status[6]), .spg_fast(1'b0), .l2_dis(1'b0),
+	// 15 kHz is 480i only (the 240p choice is gone: status bit 2 is ignored); 480p draws as 240p and doubles the lines
+	.p240(status[13]), .p480(status[13]), .swap(status[3]), .filt(~status[6]), .spg_fast(1'b0), .l2_dis(1'b0),
 	.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
 	.audio_l, .audio_r,
 	.ld_we(1'b0), .ld_addr(26'd0), .ld_data(64'd0), .ld_be(8'd0), .ld_busy(),
