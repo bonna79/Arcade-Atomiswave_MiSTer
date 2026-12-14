@@ -53,7 +53,8 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 	output logic [31:0] res /*verilator public_flat_rw*/,   // the float result, or FTRC's integer (the trace bench
 	                                    // puts the trace's value in, as it does in the registers: int_pipe forwards it)
 	output logic [127:0] res4,          // FTRV's four results
-	output logic        t               // FCMPEQ / FCMPGT
+	output logic        t,              // FCMPEQ / FCMPGT
+	output logic        done_nx         // done comes next clock (unless cancelled): S_ROUND but FSRRA's first pass, S_DONE
 );
 	localparam logic [3:0] FADD = 4'd0, FSUB = 4'd1, FMUL = 4'd2, FDIV = 4'd3, FSQRT = 4'd4, FMAC = 4'd5,
 	                       FLOAT = 4'd6, FTRC = 4'd7, FCMPEQ = 4'd8, FCMPGT = 4'd9, FSRRA = 4'd10, FIPR = 4'd11,
@@ -113,6 +114,7 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 	logic [28:0] srem;                  // its remainder
 	// FSRRA: 0 the root, 1 the reciprocal
 	logic        ph;
+	assign done_nx = (st == S_ROUND && !(DIVU && o == FSRRA && !ph)) || st == S_DONE;
 	// FIPR, FTRV: the chip's own unit
 	logic        vec_done;
 	logic [31:0] vec_res;
