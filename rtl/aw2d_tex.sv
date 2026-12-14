@@ -203,8 +203,9 @@ module aw2d_tex #(
     // [rq_tp, rq_wp) not yet
     reg  [20:0] rq [0:7];
     reg   [3:0] rq_wp, rq_tp, rq_rp;
+    reg   [3:0] rq_n;                   // rq_wp - rq_rp, kept: rq_full from a register, not a subtracter (2026-12-15)
     reg   [7:0] beat;
-    wire        rq_full    = rq_wp - rq_rp == 4'd8;
+    wire        rq_full    = rq_n[3];
     wire [20:0] fl         = rq[rq_rp[2:0]];    // what is arriving now
     wire        fl_cb      = fl[20];
     wire [17:0] fl_line    = fl[19:2];
@@ -223,9 +224,14 @@ module aw2d_tex #(
     wire [17:0] f_line;
     wire        cb_start;           // a codebook is to be loaded
     wire [20:0] w_addr;
+    // The back first, then a codebook, then the front. A codebook's turn comes from cb_pri, cb_start a clock ago: the
+    // codebook tags' compare (w_hit) stays off alloc, the tag memories' write enables and i_ready (20261214e: seven
+    // seeds of eleven missed the system clock on cb_grant's way into f_grant). The front gives way from the clock after
+    // a codebook asks; a codebook that no longer needs loading by then costs the front that one clock.
+    reg         cb_pri;
     wire        d_grant  = d_req && can_alloc;
-    wire        cb_grant = cb_start && !rq_full && !d_grant;
-    wire        f_grant  = f_miss && can_alloc && !d_req && !cb_grant;
+    wire        f_grant  = f_miss && can_alloc && !d_req && !cb_pri;
+    wire        cb_grant = cb_start && !rq_full && !d_grant && !f_grant;
     wire        alloc    = d_grant || f_grant;
     wire [17:0] al       = d_req ? d_line : f_line;
 
@@ -239,8 +245,11 @@ module aw2d_tex #(
 
     always_ff @(posedge clk) begin
         if (rst) begin
-            clr <= 1'b1; clr_i <= 10'd0; rq_wp <= 4'd0; rq_tp <= 4'd0; rq_rp <= 4'd0; beat <= 8'd0;
+            clr <= 1'b1; clr_i <= 10'd0; rq_wp <= 4'd0; rq_tp <= 4'd0; rq_rp <= 4'd0; rq_n <= 4'd0; beat <= 8'd0;
+            cb_pri <= 1'b0;
         end else begin
+            cb_pri <= cb_start && !cb_grant;
+            rq_n   <= rq_n + {3'd0, alloc || cb_grant} - {3'd0, tx_valid && (fill_done || cb_last)};
             if (flush) begin clr <= 1'b1; clr_i <= 10'd0; end
             else if (clr) begin
                 clr_i <= clr_i + 10'd1;
@@ -255,6 +264,10 @@ module aw2d_tex #(
             end
         end
     end
+    // synthesis translate_off
+    always_ff @(posedge clk)
+        if (!rst && rq_n != rq_wp - rq_rp) $fatal(1, "aw2d_tex: rq_n %0d, rq_wp - rq_rp %0d", rq_n, rq_wp - rq_rp);
+    // synthesis translate_on
 
     // ---------------------------------------------------------------- codebooks
     // Sixteen whole codebooks, the one loaded longest ago replaced first (never the one of the primitive being drawn).
