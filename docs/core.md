@@ -94,12 +94,30 @@ input: reload in most). With the screen flipped the aim follows the picture.
 The machine's side is Flycast's (`maple_cfg.cpp` createAtomiswaveDevices, `maple_devs.cpp` atomiswave_lightgun,
 `maple_if.cpp`, `spg.cpp`): the buttons' controllers stay on Maple buses 0 and 1, the guns are on 2 and 3 and answer
 as a "Dreamcast Gun" whose only key is the trigger. A game asks where a gun points with Maple pattern 2 on its bus;
-the DMA then stays busy, SPG_TRIGGER_POS takes {line, dot} when the screen's line counter reaches the aimed line
-(vblank-out's line plus y, the dot x + 286, both of the 640 x 480 picture), SB_MDST clears there or at vblank-in,
-and the DMA's interrupt comes with the next vblank-out (`holly_maple.sv`, `holly_pvr.sv`). The line's and the dot's
-lowest bits change from one aim to the next, as in Flycast: the games read the same place twice as a miss. The
-elastic vblank is off in these games. Benches: `sim/holly/run_dma.sh` (the guns' answers and the held DMA against
-Flycast's, 23,016 checks), `sim/sys/run_pvr.sh -gun` (120 aims in the three video modes).
+the DMA then stays busy, SPG_TRIGGER_POS takes {line, dot} when the screen's line counter reaches the aimed line,
+SB_MDST clears there or at vblank-in, and the DMA's interrupt comes with the next vblank-out (`holly_maple.sv`,
+`holly_pvr.sv`). The line's and the dot's lowest bits change from one aim to the next, as in Flycast: the games
+read the same place twice as a miss. The elastic vblank is off in these games. Benches: `sim/holly/run_dma.sh` (the
+guns' answers and the held DMA against Flycast's, 23,016 checks), `sim/sys/run_pvr.sh -gun` (120 aims in the three
+video modes, both tables).
+
+The line and the dot for a place (2026-12-14, after the owner's first gun tests: Extreme Hunting's shots far below
+the aim, Ranger Mission's up and to the left, Sports Shooting USA's seemingly in the middle) are not Flycast's
+(vblank-out's line plus y, halved when interlaced; x + 286). All five games carry one gun library, and in it factory
+tables that turn the register into a place: three points a coordinate, straight lines between them. Read from the
+games' main RAM on the board:
+
+| Table | dot for x | line for y |
+|---|---|---|
+| 31 kHz (640 x 480 progressive) | 409, 695, 1013 for 0, 320, 640 | 82, 300, 519 for 0, 240, 480 |
+| 15 kHz (640 x 480 interlaced) | 295, 620, 891 for 8, 320, 632 | 45, 152, 254 for 32, 240, 448 |
+
+The library picks the table from the video mode (49 the 31 kHz mode, 56 NTSC interlaced). The core's games run in
+the 31 kHz mode (PDTRA says a VGA cable), so Ranger Mission and Sports Shooting USA take the 31 kHz table; Extreme
+Hunting 1 and 2 and Sega Clay Challenge have an older library whose mode test knows only 0 and 1, so they take the
+15 kHz table in every mode (on their cabinets, 15 kHz monitors, that is the right one). The header's fourth word
+marks those three (bit 3, `tools/aw_rom/mkmra.py` GUNS_15K), and `holly_pvr.sv` reports the line and the dot from the
+table the game uses: the distance from the centre times the slope on that side.
 
 ### Paddles and wheels (2026-12-12; Block Pong-Pong's paddles work on the owner's board, the wheels not tried yet)
 
