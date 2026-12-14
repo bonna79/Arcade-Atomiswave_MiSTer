@@ -116,7 +116,6 @@ cpu_core #(.SH4(1'b0)) u_dut (   //SH-4 port: HS3's own cache under its own benc
     .i_NMI_BLMSK               (nmi_blmsk_q),
     .i_INT_VALID               (int_valid_q),
     .i_INT_LEVEL               (int_level_q),
-    .i_INT_LEVEL_NEXT          (int_level_q),
     .i_INT_CODE                (int_code_q),
     .o_INT_ACK                 (int_ack_w),
     .o_NMI_ACK                 (nmi_ack_w),

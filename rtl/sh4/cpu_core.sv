@@ -10,8 +10,7 @@
 module cpu_core #(
     parameter [31:0] RESET_PC   = 32'hA000_0000,
     parameter        BIG_ENDIAN = 1'b1,
-    parameter        SH4        = 1'b1,     //SH-4 port: 1 = the SH7091's caches (sh4_cache.sv) and register addresses, 0 = HS3's SH7709S
-    parameter        INT_PRE    = 1'b0      //1: i_INT_LEVEL_NEXT is i_INT_LEVEL's register input (the level compare a clock early)
+    parameter        SH4        = 1'b1      //SH-4 port: 1 = the SH7091's caches (sh4_cache.sv) and register addresses, 0 = HS3's SH7709S
 ) (
     /* CLOCK AND RESET */
     input   wire            i_POR_n,
@@ -37,7 +36,6 @@ module cpu_core #(
     input   wire            i_NMI_BLMSK,
     input   wire            i_INT_VALID,
     input   wire    [3:0]   i_INT_LEVEL,
-    input   wire    [3:0]   i_INT_LEVEL_NEXT,
     input   wire    [11:0]  i_INT_CODE,
     output  wire            o_INT_ACK,
     output  wire            o_NMI_ACK,
@@ -138,7 +136,6 @@ logic   [1:0]   pipe_sr_mq_we;
 logic   [1:0]   pipe_sr_mq;
 logic   [31:0]  pipe_fetch_pc;
 logic   [31:0]  ctrl_sr;
-logic           ctrl_sr_wr;
 logic   [31:0]  ctrl_gbr;
 logic   [31:0]  ctrl_ssr;
 logic   [31:0]  ctrl_spc;
@@ -408,7 +405,6 @@ ctrl_reg u_ctrl_reg (
     .i_PIPE_SR_MQ           (pipe_sr_mq                             ),
 
     .o_SR                   (ctrl_sr                                ),
-    .o_SR_WR                (ctrl_sr_wr                             ),
     .o_GBR                  (ctrl_gbr                               ),
     .o_SSR                  (ctrl_ssr                               ),
     .o_SPC                  (ctrl_spc                               ),
@@ -430,8 +426,7 @@ ctrl_reg u_ctrl_reg (
 
 exc_handler #(
     .RESET_PC               (RESET_PC                               ),
-    .SH4                    (SH4                                    ),
-    .INT_PRE                (INT_PRE                                )
+    .SH4                    (SH4                                    )
 ) u_exc_handler (
     .i_POR_n                (i_POR_n                                ),
     .i_RST_n                (i_RST_n                                ),
@@ -461,8 +456,6 @@ exc_handler #(
     .i_NMI_BLMSK            (i_NMI_BLMSK                            ),
     .i_INT_VALID            (i_INT_VALID                            ),
     .i_INT_LEVEL            (i_INT_LEVEL                            ),
-    .i_INT_LEVEL_NEXT       (i_INT_LEVEL_NEXT                       ),
-    .i_SR_WR                (ctrl_sr_wr                             ),
     .i_INT_CODE             (i_INT_CODE                             ),
     .o_INT_ACK              (o_INT_ACK                              ),
     .o_NMI_ACK              (o_NMI_ACK                              ),
