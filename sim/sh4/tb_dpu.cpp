@@ -21,12 +21,16 @@ static uint64_t bits(double d) { uint64_t u; memcpy(&u, &d, 8); return u; }
 static double dbl(uint64_t u) { double d; memcpy(&d, &u, 8); return d; }
 static bool isnan64(uint64_t u) { return (u & 0x7FF0000000000000ull) == 0x7FF0000000000000ull && (u & 0xFFFFFFFFFFFFFull); }
 
-// one operation on the unit: start, wait for fin, ack; returns res and the clocks it took
+// one operation on the unit: start, wait for fin, ack; returns res and the clocks it took. The operands are there in
+// start's clock and the one after (int_pipe.sv's registered pairs), then something else, and op changes after start.
 static uint64_t run(int op, int rm, uint64_t a, uint64_t b, uint32_t i, int *clk)
 {
 	top->op = op; top->rm = rm; top->a = a; top->b = b; top->i = i;
 	top->start = 1; tick(); top->start = 0;
-	int n = 1;
+	top->op = (op + 3) & 7;
+	tick();
+	top->a = ~a; top->b = a ^ b ^ 0x5555555555555555ull; top->i = ~i;
+	int n = 2;
 	while (!top->fin) { tick(); if (++n > 200) { printf("FAIL: no fin (op %d a %016llx b %016llx)\n", op, (unsigned long long)a, (unsigned long long)b); exit(1); } }
 	uint64_t r = top->res;
 	top->ack = 1; tick(); top->ack = 0;

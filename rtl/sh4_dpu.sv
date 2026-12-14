@@ -12,10 +12,11 @@
 // FPSCR.RM's bit 0: 0 rounds to nearest even, 1 toward zero (an overflow then gives the largest finite number). A NaN
 // result is the SH-4's quiet NaN, 0x7fffffff_ffffffff.
 //
-// start (with the operands, op and rm) begins one; fin then rises and stays, with res, until ack, cancel or the next
-// start; res stays until the next start. cancel drops an operation in progress. Clocks from start to fin: FMUL 56,
-// FADD/FSUB up to 61 (the alignment a bit a clock, then at most 55 left shifts after a cancellation), FLOAT up to 34,
-// FTRC up to 55, specials (zero, infinity, NaN operands) 1.
+// start (with op) begins one; the operands a, b and i are taken in the clock after it (S_GO: int_pipe.sv gives the
+// ports' pairs registered, as they were at start), rm while it runs. fin then rises and stays, with res, until ack,
+// cancel or the next start; res stays until the next start. cancel drops an operation in progress. Clocks from start
+// to fin: FMUL 57, FADD/FSUB up to 64 (the alignment a bit a clock, then at most 55 left shifts after a cancellation),
+// FLOAT up to 35, FTRC up to 56, specials (zero, infinity, NaN operands) 2.
 //
 // One datapath: x and y, 57 bits each, {carry, 53-bit significand, guard, round, sticky} for FADD/FSUB (x the larger
 // operand, y the smaller aligned to it); FMUL's shift-and-add product in {x[52:0], y[52:0]} with the multiplicand in md;
@@ -38,22 +39,23 @@ module sh4_dpu (
 );
     localparam logic [63:0] QNAN = 64'h7FFF_FFFF_FFFF_FFFF;
     localparam logic [3:0] S_IDLE = 4'd0, S_MUL = 4'd1, S_MULN = 4'd2, S_ALIGN = 4'd3, S_ADD = 4'd4, S_NORM = 4'd5,
-                           S_RND = 4'd6, S_TRC = 4'd7;
+                           S_RND = 4'd6, S_GO = 4'd7;
     logic [3:0]   st;
     logic [56:0]  x, y;
     logic [52:0]  md;
     logic         s, sub, trc;
+    logic [2:0]   rop;                  // op, from start
     logic signed [13:0] e;
     logic [5:0]   cnt;
 
-    // the operands at start: exponent, fraction, class (a denormal is zero)
+    // the operands in S_GO: exponent, fraction, class (a denormal is zero)
     wire  [10:0]  ea = a[62:52], eb = b[62:52];
     wire          za = ea == 11'd0, zb = eb == 11'd0;
     wire          ia = ea == 11'h7FF && a[51:0] == 52'd0, ib = eb == 11'h7FF && b[51:0] == 52'd0;
     wire          na = ea == 11'h7FF && a[51:0] != 52'd0, nb = eb == 11'h7FF && b[51:0] != 52'd0;
     wire  [52:0]  fa = {1'b1, a[51:0]}, fb = {1'b1, b[51:0]};
     // FADD/FSUB: a's sign as added; which magnitude is the larger (b's on a tie); the exponent difference
-    wire          sa = a[63] ^ (op == 3'd1);
+    wire          sa = a[63] ^ (rop == 3'd1);
     wire          b_big = eb > ea || (eb == ea && b[51:0] >= a[51:0]);
     wire  [10:0]  ediff = b_big ? eb - ea : ea - eb;
     // FTRC: the integer's bits above b's binary point: 52 - (eb - 1023) right shifts of the significand (eb in
@@ -81,7 +83,12 @@ module sh4_dpu (
             S_IDLE: if(start) begin
                 fin <= 1'b0;
                 trc <= op == 3'd4;
-                case(op)
+                rop <= op;
+                st  <= S_GO;
+            end
+            S_GO: begin
+                st <= S_IDLE;                          // a special's result now (fin), else the state set below
+                case(rop)
                 3'd0, 3'd1: begin
                     // specials first: a NaN, infinities, zeros
                     if(na || nb || (ia && ib && sa != b[63])) begin res <= QNAN; fin <= 1'b1; end
