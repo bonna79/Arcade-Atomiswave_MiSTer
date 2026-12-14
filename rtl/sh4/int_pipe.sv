@@ -5189,25 +5189,47 @@ logic        [63:0] pending_result;
 logic                pending;       //a finished result whose instruction has not retired yet
 logic                retired;       //the multiply in flight has retired: write MACH/MACL when it is done
 logic                commit_mul;    //this cycle retires a multiply (not CLRMAC or LDS)
-logic        [63:0] long_result;   //the 32x32 operation's result, its second cycle
-logic        [63:0] word_result;   //the 16x16 operation's result, its only cycle
+logic        [63:0] long_result;   //the operation's result, from the registered product (its last cycle)
+//2026-12-13 (115.71 MHz): every multiply takes one clock more. Its first clock only multiplies, into registers: the
+//32x32 operation as four partial products (17-bit low halves, signed high halves: each fits a DSP block's 18 x 18),
+//the 16x16 one whole. The second adds the partial products into product_long_z; the third is the old last cycle
+//(written, or accumulated and written). The 33 x 33 multiply and its soft adder into product_long_z in one clock
+//missed 115.71 MHz by 3 ns, as did the 16 x 16 multiply with the accumulator's add behind it.
+logic                pp_busy;       //the partial products are in pp_*: product_long_z is formed next
+logic                pp_word;       //...of a 16x16 operation (pp_ll holds its whole product)
+logic signed [31:0] pp_hh;         //a[32:17] * b[32:17], signed
+logic signed [33:0] pp_hl, pp_lh;  //a[32:17] * b[16:0], a[16:0] * b[32:17]
+logic        [63:0] pp_ll;         //a[16:0] * b[16:0] (34 bits), or the 16x16 product (64)
+logic signed [17:0] mul_ah, mul_bh;    //the high halves (operand bits 32:17, signed), as 18 bits
+logic signed [17:0] mul_al, mul_bl;    //the low halves (bits 16:0, unsigned), as 18 bits
+logic signed [35:0] mp_hh, mp_hl, mp_lh, mp_ll;    //their 18 x 18 products (one DSP block each)
+logic signed [65:0] pp_sum;
 
 assign  commit_mul = i_COMMIT && !i_CLEAR && !i_LOAD_MACH && !i_LOAD_MACL;
-assign  o_BUSY     = long_busy || pending;
+assign  o_BUSY     = pp_busy || long_busy || pending;
 //A retired 32x32 multiply without accumulation writes MACL (and MACH for DMULS/DMULU) from the registered
 //product this clock; a reader in ID takes it from there instead of waiting a clock (no adder on this path).
 assign  o_FWD      = long_busy && retired && !long_accumulate_z;
 assign  o_MACL_ID  = o_FWD ? product_long_z[31:0] : o_MACL;
 assign  o_MACH_ID  = o_FWD && long_full_result_z ? product_long_z[63:32] : o_MACH;
-assign  long_result = long_accumulate_z ? accumulated_result(accumulator_z, product_long_z, 1'b0, long_saturate_z) :
+assign  long_result = long_accumulate_z ? accumulated_result(accumulator_z, product_long_z, pp_word, long_saturate_z) :
                       long_full_result_z ? product_long_z : {accumulator_z[63:32], product_long_z[31:0]};
-assign  word_result = i_ACCUMULATE ? accumulated_result({o_MACH, o_MACL}, product_word_extended, 1'b1, i_SATURATE) :
-                                     {o_MACH, product_word_extended[31:0]};
 
 assign  multiplicand_long   = $signed({i_SIGNED & i_A[31], i_A});
 assign  multiplier_long     = $signed({i_SIGNED & i_B[31], i_B});
-assign  product_long_wide   = multiplicand_long * multiplier_long;
-assign  product_long_input  = product_long_wide[63:0];
+assign  mul_ah  = $signed({{2{multiplicand_long[32]}}, multiplicand_long[32:17]});
+assign  mul_bh  = $signed({{2{multiplier_long[32]}},   multiplier_long[32:17]});
+assign  mul_al  = $signed({1'b0, multiplicand_long[16:0]});
+assign  mul_bl  = $signed({1'b0, multiplier_long[16:0]});
+assign  mp_hh   = mul_ah * mul_bh;
+assign  mp_hl   = mul_ah * mul_bl;
+assign  mp_lh   = mul_al * mul_bh;
+assign  mp_ll   = mul_al * mul_bl;
+assign  pp_sum  = ($signed({{34{pp_hh[31]}}, pp_hh}) <<< 34) +
+                  (($signed({{32{pp_hl[33]}}, pp_hl}) + $signed({{32{pp_lh[33]}}, pp_lh})) <<< 17) +
+                  $signed({32'd0, pp_ll[33:0]});
+assign  product_long_wide   = pp_sum;
+assign  product_long_input  = pp_word ? pp_ll : product_long_wide[63:0];
 assign  product_word_u      = i_A[15:0] * i_B[15:0];
 assign  product_word_s      = $signed(i_A[15:0]) * $signed(i_B[15:0]);
 assign  product_word_extended = i_SIGNED ? {{32{product_word_s[31]}}, product_word_s}
@@ -5219,6 +5241,12 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         o_MACH            <= 32'd0;
         o_MACL            <= 32'd0;
         product_long_z     <= 64'sd0;
+        pp_busy            <= 1'b0;
+        pp_word            <= 1'b0;
+        pp_hh              <= 32'sd0;
+        pp_hl              <= 34'sd0;
+        pp_lh              <= 34'sd0;
+        pp_ll              <= 64'd0;
         accumulator_z      <= 64'd0;
         long_busy          <= 1'b0;
         long_accumulate_z  <= 1'b0;
@@ -5235,6 +5263,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         if(i_CANCEL && !retired) begin
             pending  <= 1'b0;
             long_busy<= 1'b0;
+            pp_busy  <= 1'b0;
         end
         else begin
             if(i_COMMIT) begin
@@ -5267,27 +5296,25 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 o_DONE    <= 1'b1;
             end
 
+            //The partial products registered last clock: their sum (or the 16x16 product) into product_long_z.
+            if(pp_busy) begin
+                product_long_z <= product_long_input;
+                pp_busy        <= 1'b0;
+                long_busy      <= 1'b1;
+            end
+
+            //A multiply starts: its partial products (or 16x16 product) into registers, its kind kept.
             if(i_START) begin
-                accumulator_z <= {o_MACH, o_MACL};
-                if(i_WORD) begin
-                    if(commit_mul) begin    //launched and retired together: written now
-                        o_MACH  <= word_result[63:32];
-                        o_MACL  <= word_result[31:0];
-                        retired <= 1'b0;
-                    end
-                    else begin
-                        pending_result <= word_result;
-                        pending        <= 1'b1;
-                    end
-                    o_DONE <= 1'b1;
-                end
-                else begin
-                    product_long_z    <= product_long_input;
-                    long_accumulate_z <= i_ACCUMULATE;
-                    long_full_result_z <= i_FULL_LONG_RESULT;
-                    long_saturate_z   <= i_SATURATE;
-                    long_busy         <= 1'b1;
-                end
+                accumulator_z      <= {o_MACH, o_MACL};
+                pp_word            <= i_WORD;
+                pp_hh              <= mp_hh[31:0];              //(the values fit 32, 34, 34 and 34 bits)
+                pp_hl              <= mp_hl[33:0];
+                pp_lh              <= mp_lh[33:0];
+                pp_ll              <= i_WORD ? product_word_extended : {30'd0, mp_ll[33:0]};
+                long_accumulate_z  <= i_ACCUMULATE;
+                long_full_result_z <= !i_WORD && i_FULL_LONG_RESULT;
+                long_saturate_z    <= i_SATURATE;
+                pp_busy            <= 1'b1;
             end
         end
     end end
