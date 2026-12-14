@@ -175,23 +175,30 @@ assign  o_PDTRA        = pdtra;
 assign  o_PCTRA        = pctra;
 
 ///////////////////////////////////////////////////////////
-//////  The bus: accept when idle, answer the next clock
+//////  The bus: accept when idle into a register, do it the next clock, answer the clock after
 ////
+//(2026-12-14: the request is registered first, so the cache's bus mux is not in front of the register decode and the
+//storage RAM's write: that path was 13 ns at 115.7 MHz. A peripheral access takes a clock more.)
 
 logic           busy;           //a response is up
+logic           pend;           //a request taken, done this clock
 logic   [31:0]  rsp_q;
-assign  BUS.req_ready  = !busy;
+logic   [31:2]  q_addr;
+logic           q_write;
+logic   [31:0]  q_wdata;
+logic   [3:0]   q_wstrb;
+assign  BUS.req_ready  = !busy && !pend;
 assign  BUS.rsp_valid  = busy;
 assign  BUS.rsp_rdata  = rsp_q;
 assign  BUS.rsp_fault  = 1'b0;
 
-wire            acc  = BUS.req_valid && !busy;
-wire            wr   = acc && BUS.req_write;
-wire    [31:0]  a    = {BUS.req_addr[31:2], 2'b00};
-wire    [31:0]  bm   = {{8{BUS.req_wstrb[3]}}, {8{BUS.req_wstrb[2]}}, {8{BUS.req_wstrb[1]}}, {8{BUS.req_wstrb[0]}}};
+wire            acc  = BUS.req_valid && !busy && !pend;
+wire            wr   = pend && q_write;
+wire    [31:0]  a    = {q_addr, 2'b00};
+wire    [31:0]  bm   = {{8{q_wstrb[3]}}, {8{q_wstrb[2]}}, {8{q_wstrb[1]}}, {8{q_wstrb[0]}}};
 //a masked, strobed write of a register: the bits outside mask (or outside the strobes) keep their value
 function automatic logic [31:0] upd(input logic [31:0] old, input logic [31:0] mask);
-    upd = (old & ~(mask & bm)) | (BUS.req_wdata & mask & bm);
+    upd = (old & ~(mask & bm)) | (q_wdata & mask & bm);
 endfunction
 
 //register reads (as the chip shows them)
@@ -246,6 +253,7 @@ endfunction
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin
         busy <= 1'b0; rsp_q <= 32'd0;
+        pend <= 1'b0; q_addr <= 30'd0; q_write <= 1'b0; q_wdata <= 32'd0; q_wstrb <= 4'd0;
         sv <= 64'd0;
         pctra <= 32'd0; pdtra <= 16'd0;
         dsar2 <= 32'd0; dtcr2 <= 32'd0; dchcr2 <= 32'd0; dmaor <= 32'd0;
@@ -259,8 +267,16 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         //the bus
         if(busy && BUS.rsp_ready) busy <= 1'b0;
         if(acc) begin
+            pend    <= 1'b1;
+            q_addr  <= BUS.req_addr[31:2];
+            q_write <= BUS.req_write;
+            q_wdata <= BUS.req_wdata;
+            q_wstrb <= BUS.req_wstrb;
+        end
+        if(pend) begin
+            pend  <= 1'b0;
             busy  <= 1'b1;
-            rsp_q <= BUS.req_write ? 32'd0 : rd;
+            rsp_q <= q_write ? 32'd0 : rd;
         end
         o_SCIF_TX_VALID <= 1'b0;
 
@@ -294,13 +310,13 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 32'hFFA0_0040: dmaor <= upd(dmaor, 32'h0000_8307);
                 32'hFFD0_0004: ipra  <= upd({16'd0, ipra}, 32'h0000_FFFF);
                 32'hFFD8_0004: tstr  <= upd({24'd0, tstr}, 32'h0000_0007);
-                32'hFFE8_000C: if(BUS.req_wstrb[0]) begin
+                32'hFFE8_000C: if(q_wstrb[0]) begin
                     o_SCIF_TX_VALID <= 1'b1;
-                    o_SCIF_TX_DATA  <= BUS.req_wdata[7:0];
+                    o_SCIF_TX_DATA  <= q_wdata[7:0];
                 end
                 //SCFSR2: a status bit is cleared by writing 0 to it; TDFE and TEND read 1 anyway
-                32'hFFE8_0010: if(BUS.req_wstrb[0]) scfsr2 <= scfsr2 & {8'hFF, BUS.req_wdata[7:0]};
-                32'hFFE0_0010: if(BUS.req_wstrb[0]) scssr1 <= scssr1 & BUS.req_wdata[7:0];
+                32'hFFE8_0010: if(q_wstrb[0]) scfsr2 <= scfsr2 & {8'hFF, q_wdata[7:0]};
+                32'hFFE0_0010: if(q_wstrb[0]) scssr1 <= scssr1 & q_wdata[7:0];
                 default:
                     for(int n = 0; n < 3; n++) begin
                         if(a == 32'hFFD8_0008 + 12 * n) tcor[n] <= upd(tcor[n], 32'hFFFF_FFFF);
@@ -308,7 +324,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                         //TCR: UNF (bit 8) and ICPF (bit 9) only clear by writing 0
                         if(a == 32'hFFD8_0010 + 12 * n)
                             tcr[n] <= (upd({16'd0, tcr[n]}, 32'h0000_00FF) & ~32'h300) |
-                                      ({16'd0, tcr[n]} & 32'h300 & (BUS.req_wstrb[1] ? BUS.req_wdata : 32'hFFFF_FFFF));
+                                      ({16'd0, tcr[n]} & 32'h300 & (q_wstrb[1] ? q_wdata : 32'hFFFF_FFFF));
                     end
             endcase
         end
