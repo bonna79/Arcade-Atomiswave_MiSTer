@@ -13,6 +13,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/cpu_bus_if.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/lbus_merge.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4_fpu.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4_fvec.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4_dpu.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/agu.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/cache_mem.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sh4/cache.sv

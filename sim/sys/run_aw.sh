@@ -8,7 +8,7 @@ R=$S/../../rtl
 B=${BDIR:-~/build_aw/aw}
 mkdir -p $B
 if [ -z "$NOBUILD" ]; then
-SH4="$(ls $R/sh4/*_pkg.sv) $R/sh4_fpu.sv $R/sh4_fvec.sv $(ls $R/sh4/*.sv | grep -v _pkg.sv | tr '\n' ' ')"
+SH4="$(ls $R/sh4/*_pkg.sv) $R/sh4_fpu.sv $R/sh4_fvec.sv $R/sh4_dpu.sv $(ls $R/sh4/*.sv | grep -v _pkg.sv | tr '\n' ' ')"
 cp $R/fsca_quarter.hex $B/
 verilator --cc --exe --build -j ${VJ:-0} -O3 --sv ${VDEFS:-} --timescale 1ns/1ps -Wno-fatal -Wno-lint -Wno-style -Wno-WIDTH \
 	$S/../sh4/hs3/verilator_waivers.vlt -I$R --top-module tb_aw_top -Mdir $B/obj \
