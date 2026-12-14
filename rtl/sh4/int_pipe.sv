@@ -3900,8 +3900,13 @@ wire            op_ma  = fpu_arith_ma && !fpu_started;
 wire    [15:0]  op_i   = op_ma ? exma.inst : idex.inst;
 wire    [3:0]   op_fn  = op_i[11:8];
 wire    [3:0]   op_fm  = op_i[7:4];
-wire    [4:0]   op_ra  = {ma_fb, op_i[3:0] == 4'hD ? op_fn : op_fm};   //FRm (FTRC's sits in the n field)
-wire    [4:0]   op_rb  = {ma_fb, op_fn};                                //FRn
+//The read port's register numbers decoded from each stage's own opcode, then chosen (2026-12-14): decoded after the
+//choice (op_i) they sat behind op_ma, the multiplexer and the FTRC compare in series, before the file's read address
+//and the forward compares (115.7 MHz: exma.fault -> op_ma -> op_i -> op_ra -> fpu_a, the worst paths)
+(* keep *) wire [3:0] ra_ma = exma.inst[3:0] == 4'hD ? exma.inst[11:8] : exma.inst[7:4];
+(* keep *) wire [3:0] ra_ex = idex.inst[3:0] == 4'hD ? idex.inst[11:8] : idex.inst[7:4];
+wire    [4:0]   op_ra  = {ma_fb, op_ma ? ra_ma : ra_ex};                //FRm (FTRC's sits in the n field)
+wire    [4:0]   op_rb  = {ma_fb, op_ma ? exma.inst[11:8] : idex.inst[11:8]};    //FRn
 wire    [4:0]   op_rc  = {ma_fb, 4'd0};                                 //FR0 (FMAC)
 function automatic logic [31:0] fpu_opnd(input logic [4:0] r, input logic [31:0] v, input logic wr,
                                          input logic [5:0] dst, input logic [31:0] res, input logic [127:0] res4);
