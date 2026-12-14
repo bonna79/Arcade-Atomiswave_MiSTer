@@ -769,7 +769,7 @@ wire            wb_pr = fpscr_r[19];
 wire            wb_int  = mawb.fpu_op == FOP_INT;
 wire            wb_fmov = mawb.inst[3:0] == 4'hC;           //FOP_INT: FMOV FRm,FRn; else the F.D group by wb_fm
 //FOP_INT from a double's FADD, FSUB, FMUL or FLOAT (2026-12-14, sh4_dpu.sv): the pair DRn from dpu_res
-wire            wb_dbl  = mawb.inst[3:0] <= 4'h2 || (mawb.inst[3:0] == 4'hD && mawb.inst[7:4] == 4'h2);
+wire            wb_dbl  = mawb.fw_dbl;      //decoded in MA (fw_dbl_of): WB's word selects head the FCMP's T path
 wire            fw_hold = wb_valid && !mawb.fault && mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5];
 wire            fw_wb   = fpu_commit && mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5];
 //A FOP_INT move's halves (odd: the odd half), from its opcode and FPSCR's SZ and PR
@@ -828,7 +828,8 @@ always_ff @(posedge i_CLK) begin
        ((wb_int && (mawb.fw_ie !== fwi_half(mawb.inst, wb_sz, wb_pr, 1'b0) ||
                     mawb.fw_io !== fwi_half(mawb.inst, wb_sz, wb_pr, 1'b1) ||
                     mawb.fw_pair !== (wb_fmov && wb_sz) ||
-                    mawb.fw_mva !== mv_entry(mawb.inst, wb_fr, wb_sz))) ||
+                    mawb.fw_mva !== mv_entry(mawb.inst, wb_fr, wb_sz) ||
+                    mawb.fw_dbl !== fw_dbl_of(mawb.inst) || mawb.fw_mvw !== fw_mvw_of(mawb.inst))) ||
         mawb.fw_he !== ((mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5] && !mawb.fpu_dst[0]) ||
                         (wb_int && fwi_half(mawb.inst, wb_sz, wb_pr, 1'b0))) ||
         mawb.fw_ho !== ((mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5] && mawb.fpu_dst[0]) ||
@@ -850,7 +851,15 @@ wire    [31:0]  mv_src  = (wb_fmov ? wb_fm[0] : wb_fn[0] && !(wb_fm == 4'h5 && w
 //result DRn, 2026-12-14, a pair: wb_v_e for DRn's first, wb_v_o for its second): the words from registers first (FPUL,
 //FLDI1's, FCNVSD's halves, dpu_res), the move port's word last (mv_src, the file's read: it is forwarded to an FCMP in
 //MA, the 73.6 MHz worst paths, and 20261214c seed 13 had the double's muxes after it)
-wire            wb_mvw  = !wb_dbl && (wb_fmov || wb_fm == 4'h4 || wb_fm == 4'h5);   //FMOV, FNEG, FABS: mv_src's
+//WB's word selects come with the packet (mawb.fw_dbl, fw_mvw, 2026-12-14): decoded from mawb.inst in WB they headed
+//20261214d seed 22's worst path (mawb.inst into WB's word, forwarded to an FCMP in MA, its T, the running T)
+function automatic logic fw_dbl_of(input logic [15:0] inst);
+    fw_dbl_of = inst[3:0] <= 4'h2 || (inst[3:0] == 4'hD && inst[7:4] == 4'h2);
+endfunction
+function automatic logic fw_mvw_of(input logic [15:0] inst);
+    fw_mvw_of = !fw_dbl_of(inst) && (inst[3:0] == 4'hC || inst[7:4] == 4'h4 || inst[7:4] == 4'h5);
+endfunction
+wire            wb_mvw  = mawb.fw_mvw;      //FMOV, FNEG, FABS: mv_src's
 logic   [31:0]  wb_r_e, wb_r_o, wb_v_e, wb_v_o;
 always_comb begin
     if(wb_dbl) wb_r_e = dpu_res[63:32];                         //a double's result (sh4_dpu.sv)
@@ -3818,6 +3827,8 @@ always_comb begin
     ma_result.fw_pair = exma.inst[3:0] == 4'hC && fw_sz;
     ma_result.fw_ie   = fwi_half(exma.inst, fw_sz, fw_pr, 1'b0);
     ma_result.fw_io   = fwi_half(exma.inst, fw_sz, fw_pr, 1'b1);
+    ma_result.fw_dbl  = fw_dbl_of(exma.inst);
+    ma_result.fw_mvw  = fw_mvw_of(exma.inst);
     ma_result.fw_he   = !ma_result.fault &&
                         ((ma_result.fpu_op == FOP_DATA && !ma_result.fpu_dst[5] && !ma_result.fpu_dst[0]) ||
                          (ma_result.fpu_op == FOP_INT && ma_result.fw_ie));
@@ -4982,8 +4993,12 @@ wire            t_fc_we  = !i_REDIRECT_VALID && !t_rte && t_ma_we && exma.fpu_op
                            !ma_pr;
 //a double FCMP's T (u_dpu's register, dpu_t) with the rest, off fcmp_t's way (2026-12-14)
 wire            t_dfc_we = t_ma_we && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst) && ma_pr;
+//the byte RMW's T (TST.B, TAS.B) as ma_result has it, but not through ma_result.t_data, which holds an FCMP's T too:
+//through it fcmp_t reached r_t by t_base as well as by t_pre, two gates longer (20261214d seed 22's worst path)
+wire            rmw_t    = exma.byte_op == BYTE_TST ? (ma_first_value[7:0] & exma.mac_b[7:0]) == 8'd0 :
+                           exma.byte_op == BYTE_TAS ? ma_first_value[7:0] == 8'd0 : exma.t_data;
 (* keep *) wire t_base   = i_REDIRECT_VALID ? i_SR[0] : t_rte ? i_SSR[0] :
-                           (t_ma_we && exma.mem_op == MEM_RMW) ? ma_result.t_data :
+                           (t_ma_we && exma.mem_op == MEM_RMW) ? rmw_t :
                            t_dfc_we ? dpu_t :
                            (!exma.valid && !mawb.valid) ? i_SR[0] : r_t;
 (* keep *) wire t_pre    = t_ex_we ? t_ex_rest : t_fc_we ? fcmp_t : t_base;
