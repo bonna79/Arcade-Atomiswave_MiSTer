@@ -66,23 +66,24 @@ DR2,DR0; FCMP/GT DR0,DR2; FLOAT FPUL,DR2; FTRC DR2,FPUL; FMUL DR0,DR4; FSUB DR2,
 game has none (`../work/exp/fpdscan.sh`). The core now does those operations, for any registers:
 
 - **FCNVSD** is a WB move: FPUL's single re-biased into DRn, exact (a denormal is zero, a NaN stays one).
-- **FCMP/EQ and FCMP/GT** on doubles take the pairs' four words from the FCMP's two vector ports, with nothing
-  forwarded: in a clock where no unit has a result to write and WB writes no FPU register, the ports' pairs are
-  registered (`dc_ra`, `dc_rb`); the next clock compares them into `dcmp_q`; the FCMP leaves MA in the third, its T by
-  a way of its own (`t_dfc_we` into the running T, `dcmp_q` as SR.T in WB).
-- **FADD, FSUB, FMUL, FLOAT and FTRC** go to `rtl/sh4_dpu.sv`, a small iterative unit (a bit a clock: FMUL 57 clocks,
-  FADD/FSUB up to 64), which holds MA from a quiet clock as the double FCMP does and takes the same registered pairs a
-  clock after its start. FTRC's result goes to FPUL as a load would; the others' pair is written in WB as a move
-  (`wb_dbl`). FDIV, FMAC, FSQRT, FSRRA, FIPR and FTRV stay illegal with PR = 1, and FCNVDS is not done (no game runs
-  any of them); FABS and FNEG already worked on DRn's first word.
-- **Timing.** The first version (build 20261214c, seed 13) missed the CPU clock by 0.444 ns where the same seed had
-  met it before: a mux after the single FCMP's comparator for the double's T, the double's muxes after WB's move word
-  (forwarded to an FCMP in MA), and the unit and the compare working straight off the vector ports, all on or beside
-  the 73.6 MHz worst paths. Now none of the double's logic is on them: its T comes in early (`t_base`), WB's word from
-  registers is made first and the file's move word chosen last (`wb_v_e`, `wb_v_o`), and the operands are registered.
+- **FADD, FSUB, FMUL, FLOAT, FCMP/EQ, FCMP/GT and FTRC** go to `rtl/sh4_dpu.sv`, a small iterative unit (a bit a
+  clock, one 57-bit adder: FMUL 59 clocks, FADD/FSUB up to 66, FCMP 2). It holds MA from a quiet clock (no unit has a
+  result to write, WB writes no FPU register) until its fin, and takes the pairs the FCMP's two vector ports had in
+  that clock, registered (`dc_ra`, `dc_rb`), nothing forwarded. FTRC's result goes to FPUL as a load would; an FCMP's
+  T (`dpu_t`) by a way of its own (`t_dfc_we` into the running T, SR.T in WB); the others' pair is written in WB as a
+  move (`wb_dbl`). FDIV, FMAC, FSQRT, FSRRA, FIPR and FTRV stay illegal with PR = 1, and FCNVDS is not done (no game
+  runs any of them); FABS and FNEG already worked on DRn's first word.
+- **Timing and room.** The first version (build 20261214c, seed 13) missed the CPU clock by 0.444 ns where the same
+  seed had met it before: a mux after the single FCMP's comparator for the double's T, the double's muxes after WB's
+  move word (forwarded to an FCMP in MA), and the unit and a double compare working straight off the vector ports, all
+  on or beside the 73.6 MHz worst paths. Now none of the double's logic is on them: its T comes in early (`t_base`),
+  WB's word from registers is made first and the file's move word chosen last (`wb_v_e`, `wb_v_o`), and the operands
+  are registered. The unit was 1,119 LUTs with three adders and a result register of eight sources, and int_pipe had a
+  64-bit compare of its own; the second unit has one adder, packs its result from its registers and does the compares
+  (yosys: 932 cells against 1,415).
 - The unit rounds as the chip does with DN = 1 (denormal operands zero, tiny results zero, nearest even or toward zero
   by RM). `sim/sh4/tb_dpu.cpp` (`run_dpu.sh`) checks it against the PC's SSE2 doubles in that mode (MXCSR DAZ, FTZ and the
-  rounding mode): 10,000,000 random and edge cases, every one bit for bit.
+  rounding mode; the compares as the PC's with DAZ), every case bit for bit.
 - **ID's PR** (`id_pr`): an arithmetic instruction leaves ID behind an FPSCR writer in the clock that writer is in WB,
   before FPSCR has the new PR; ID now takes PR as WB's commit leaves it. Before, a single-precision instruction right
   after a switch back to PR = 0 would have been decoded as a double one.

@@ -429,8 +429,8 @@ always_comb begin
 
     o_SR_T_WE  = wb_valid && !i_REDIRECT_VALID && !mawb.fault &&
                  mawb.ctrl_dst == CTRL_NONE && mawb.t_we;
-    //a double FCMP's T is dcmp_q's (held until the next double FCMP), not the packet's (int_pipe's double FCMP, 2026-12-14)
-    o_SR_T     = mawb.inst[15:12] == 4'hF && mawb.inst[3:1] == 3'b010 && wb_pr ? dcmp_q : mawb.t_data;
+    //a double FCMP's T is u_dpu's (dpu_t, held until the clock after its next start), not the packet's (2026-12-14)
+    o_SR_T     = mawb.inst[15:12] == 4'hF && mawb.inst[3:1] == 3'b010 && wb_pr ? dpu_t : mawb.t_data;
     o_SR_S_WE  = wb_valid && !i_REDIRECT_VALID && !mawb.fault &&
                  mawb.ctrl_dst == CTRL_NONE && mawb.s_we;
     o_SR_S     = mawb.s_data;
@@ -3871,38 +3871,25 @@ wire            fpu_go       = fpu_arith_ma && !fpu_started && (!bgf_busy || (ma
 //operands are in the file (fcmp_ok). Their T leaves MA with the packet into the running T (r_t).
 wire            ma_fcmp      = fpu_is_fcmp(exma.inst);
 wire            fcmp_sok     = (!bgf_busy || main_wr_now) && !div_cf;   //(the written result forwarded: fpu_opnd)
-//FCMP/EQ and FCMP/GT DRm,DRn (FPSCR.PR = 1, 2026-12-14: Faster Than Speed's number formatter compares a double with
-//zero) compare the pairs' four words from the same two ports, with nothing forwarded: in the first clock no unit has a
-//result to write and WB writes no FPU register (dfcmp_now), and the ports' pairs are registered (dc_ra, dc_rb: every
-//clock); in the second they are compared into dcmp_q (dcmp_s1); in the third the FCMP leaves MA (dcmp_s2), its T from
-//dcmp_q by a way of its own into the running T (t_dfc_we) and SR.T (o_SR_T), so that neither the ports nor the compare
-//come near the single FCMP's T, the 73.6 MHz worst paths (20261214c seed 13 had them 0.52 ns slower with a mux after
-//fcmp_res). Nothing writes the file meanwhile: WB has the bubble behind the held FCMP, and no unit starts while an
-//FCMP is in MA. PR is the FCMP's own: an FPSCR writer holds it in ID until the writer is in WB, so FPSCR has the new PR
-//by the time the FCMP is in MA.
+//FADD, FSUB, FMUL DRm,DRn, FLOAT FPUL,DRn, FCMP/EQ and FCMP/GT DRm,DRn and FTRC DRn,FPUL with PR = 1 (2026-12-14,
+//Faster Than Speed) go to sh4_dpu.sv (u_dpu, below), never to the single units: they hold MA from a clock the file is
+//quiet (ma_quiet: no unit has a result to write, WB writes no FPU register; the unit takes the pairs the ports had
+//then, nothing forwarded) until the unit's fin; the result leaves with the packet: FTRC's into FPUL as FOP_DATA, an
+//FCMP's T (dpu_t) by a way of its own into the running T (t_dfc_we) and SR.T (o_SR_T), the others' pair as a WB move
+//(FOP_INT, written from dpu_res: wb_dbl). Nothing of it is on the single FCMP's T, WB's move word or the ports' paths,
+//the 73.6 MHz worst paths (20261214c seed 13 missed the CPU clock by 0.444 ns with a double compare's mux after
+//fcmp_res). PR is the instruction's own: an FPSCR writer holds it in ID until the writer is in WB, so FPSCR has the new
+//PR by the time it is in MA.
 wire            ma_pr        = fpscr_r[19];
 wire            ma_quiet     = !bgf_busy && !bgd_busy && !wb_he && !wb_ho;
-wire            dfcmp_now    = exma.valid && ma_fcmp && ma_pr && ma_quiet;
-//FADD, FSUB, FMUL DRm,DRn, FLOAT FPUL,DRn and FTRC DRn,FPUL with PR = 1 (2026-12-14, Faster Than Speed) go to sh4_dpu.sv
-//(u_dpu, below), never to the single units: they hold MA from a clock the file is quiet (ma_quiet, as for a double FCMP)
-//until the unit's fin; the result leaves with the packet: FTRC's into FPUL as FOP_DATA, the others' pair as a WB move
-//(FOP_INT, written from dpu_res: wb_dbl).
-wire            ma_dbl       = ma_pr && (exma.inst[3:0] <= 4'h2 ||
+wire            ma_dbl       = ma_pr && (exma.inst[3:0] <= 4'h2 || exma.inst[3:1] == 3'b010 ||
                                          (exma.inst[3:0] == 4'hD && exma.inst[7:5] == 3'b001));
 wire            ma_dtrc      = exma.inst[3:0] == 4'hD && exma.inst[4];
-logic           dpu_busy, dpu_fin;
+logic           dpu_busy, dpu_fin, dpu_t;
 logic   [63:0]  dpu_res;
 wire            dpu_go       = fpu_arith_ma && ma_dbl && ma_quiet && !dpu_busy && !dpu_fin && !fpu_kill;
 wire            dpu_cpl      = fpu_arith_ma && ma_dbl && dpu_fin;
-logic           dcmp_s1, dcmp_s2, dcmp_q;
-always_ff @(posedge i_CLK or negedge i_RST_n) begin
-    if(!i_RST_n) begin dcmp_s1 <= 1'b0; dcmp_s2 <= 1'b0; end
-    else begin
-        dcmp_s1 <= dfcmp_now && !dcmp_s1 && !dcmp_s2;
-        dcmp_s2 <= dcmp_s1;
-    end
-end
-wire            fcmp_ok      = ma_pr ? dcmp_s2 : fcmp_sok;
+wire            fcmp_ok      = fcmp_sok && !ma_pr;                     //a double FCMP completes by dpu_cpl
 wire            div_go       = fpu_arith_ma && ma_div && !bgf_busy && !bgd_busy;
 wire            div_bg_go    = !fpu_kill && div_go;
 wire            bgd_kill     = bgd_armed && i_REDIRECT_VALID;
@@ -4038,30 +4025,15 @@ wire    [31:0]  fc_a  = fpu_wbf(fc_ra, fpu_opnd(fc_ra, fpu_fvm[32 * ma_fm[1:0] +
                                                 fpu_res, 128'd0), wb_he, wbf_ea, wbf_ed, wb_ho, wbf_oa, wbf_od);
 wire    [31:0]  fc_b  = fpu_wbf(fc_rb, fpu_opnd(fc_rb, fpu_fvn[32 * ma_fn[1:0] +: 32], op_bgwr && !bgf_dst[5], bgf_dst,
                                                 fpu_res, 128'd0), wb_he, wbf_ea, wbf_ed, wb_ho, wbf_oa, wbf_od);
-//the doubles: DRm, DRn as {FR(2k), FR(2k+1)} of their FVs (the first, high word even), compared as fcmp_res does
-function automatic logic dcmp_res(input logic [63:0] a, input logic [63:0] b, input logic gt);
-    logic an, bn, az, bz;
-    an = a[62:52] == 11'h7FF && a[51:0] != 52'd0;
-    bn = b[62:52] == 11'h7FF && b[51:0] != 52'd0;
-    az = a[62:52] == 11'd0;
-    bz = b[62:52] == 11'd0;
-    if(an || bn)      dcmp_res = 1'b0;
-    else if(az && bz) dcmp_res = !gt;
-    else if(!gt)      dcmp_res = a == b;
-    else if(bz)       dcmp_res = a[63];
-    else if(az)       dcmp_res = !b[63];
-    else if(b[63] != a[63]) dcmp_res = !b[63];
-    else              dcmp_res = b[63] ? (b[62:0] < a[62:0]) : (b[62:0] > a[62:0]);
-endfunction
+//the doubles: DRm, DRn as {FR(2k), FR(2k+1)} of their FVs (the first, high word even), for u_dpu
 wire    [63:0]  dc_a   = {fpu_fvm[64 * ma_fm[1] +: 32], fpu_fvm[64 * ma_fm[1] + 32 +: 32]};
 wire    [63:0]  dc_b   = {fpu_fvn[64 * ma_fn[1] +: 32], fpu_fvn[64 * ma_fn[1] + 32 +: 32]};
-logic   [63:0]  dc_ra, dc_rb;           //the pairs as the ports had them a clock ago: the double compare's and u_dpu's
+logic   [63:0]  dc_ra, dc_rb;           //the pairs as the ports had them a clock ago: u_dpu's operands
 always_ff @(posedge i_CLK) begin
     dc_ra <= dc_a;
     dc_rb <= dc_b;
-    if(dcmp_s1) dcmp_q <= dcmp_res(dc_ra, dc_rb, exma.inst[0]);   //held until the next double FCMP: SR.T in WB has it
 end
-wire            fcmp_t = fcmp_res(fc_a, fc_b, exma.inst[0]);       //single precision only (a double's T: dcmp_q)
+wire            fcmp_t = fcmp_res(fc_a, fc_b, exma.inst[0]);       //single precision only (a double's T: dpu_t)
 // synthesis translate_off
 always_ff @(posedge i_CLK) begin
     if(i_RST_n && fpu_arith_ma && ma_fcmp && fcmp_ok && !ma_pr && (fc_a !== fpu_a || fc_b !== fpu_b))
@@ -4136,13 +4108,14 @@ sh4_dpu u_dpu (
     .start  (dpu_go),
     .cancel (fpu_kill),
     .ack    (dpu_cpl),
-    .op     (exma.inst[3:0] == 4'hD ? (exma.inst[4] ? 3'd4 : 3'd3) : {1'b0, exma.inst[1:0]}),   //FTRC, FLOAT; FADD..FMUL
+    .op     (exma.inst[3:0] == 4'hD ? (exma.inst[4] ? 3'd6 : 3'd3) : exma.inst[2:0]),   //FTRC, FLOAT; FADD..FMUL, FCMP
     .rm     (fpscr_r[0]),
     .a      (dc_ra),
     .b      (dc_rb),
     .i      (fpul_r),
     .busy   (dpu_busy),
     .fin    (dpu_fin),
+    .t      (dpu_t),
     .res    (dpu_res)
 );
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
@@ -5007,11 +4980,11 @@ wire            t_ex_we  = !i_REDIRECT_VALID && !t_rte && ex_advance && alu_t_we
 wire            t_ma_we  = ma_complete && exma.valid && !exma.fault && !wb_fault_pending && ma_result.t_we;
 wire            t_fc_we  = !i_REDIRECT_VALID && !t_rte && t_ma_we && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst) &&
                            !ma_pr;
-//a double FCMP's T (registered, dcmp_q) with the rest, off fcmp_t's way (2026-12-14)
+//a double FCMP's T (u_dpu's register, dpu_t) with the rest, off fcmp_t's way (2026-12-14)
 wire            t_dfc_we = t_ma_we && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst) && ma_pr;
 (* keep *) wire t_base   = i_REDIRECT_VALID ? i_SR[0] : t_rte ? i_SSR[0] :
                            (t_ma_we && exma.mem_op == MEM_RMW) ? ma_result.t_data :
-                           t_dfc_we ? dcmp_q :
+                           t_dfc_we ? dpu_t :
                            (!exma.valid && !mawb.valid) ? i_SR[0] : r_t;
 (* keep *) wire t_pre    = t_ex_we ? t_ex_rest : t_fc_we ? fcmp_t : t_base;
 (* keep *) wire t_mag_we = t_ex_we && cmp_mag;
@@ -5039,7 +5012,7 @@ always_comb begin
         if(!exma.valid && !mawb.valid) r_t_ref = i_SR[0];
         if(ma_complete && exma.valid && !exma.fault && !wb_fault_pending &&
            (exma.mem_op == MEM_RMW || (exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst))) && ma_result.t_we)
-            r_t_ref = exma.mem_op != MEM_RMW && ma_pr ? dcmp_q : ma_result.t_data;
+            r_t_ref = exma.mem_op != MEM_RMW && ma_pr ? dpu_t : ma_result.t_data;
         if(ex_advance && alu_t_we) r_t_ref = alu_t_value;
         if(ex_advance && idex.event_rte) r_t_ref = i_SSR[0];
     end

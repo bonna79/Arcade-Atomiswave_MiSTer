@@ -1,8 +1,9 @@
-// tb_dpu.cpp: rtl/sh4_dpu.sv (the double-precision FADD, FSUB, FMUL, FLOAT, FTRC) against the PC's SSE2 doubles in the
-// SH-4's mode with FPSCR.DN = 1: MXCSR with DAZ and FTZ (denormal operands are zero, a result too small for a normal
-// number zero of its sign, tininess after rounding as the SH-4 judges it), round to nearest even or toward zero (RM).
-// A NaN result only has to be a NaN (the unit gives the SH-4's 0x7fffffff_ffffffff, the PC its own). FTRC as Flycast
-// and the chip: toward zero, NaN 0x80000000, out of range 0x7fffffff or 0x80000000.
+// tb_dpu.cpp: rtl/sh4_dpu.sv (the double-precision FADD, FSUB, FMUL, FLOAT, FCMP/EQ, FCMP/GT, FTRC) against the PC's
+// SSE2 doubles in the SH-4's mode with FPSCR.DN = 1: MXCSR with DAZ and FTZ (denormal operands are zero, a result too
+// small for a normal number zero of its sign, tininess after rounding as the SH-4 judges it), round to nearest even or
+// toward zero (RM). A NaN result only has to be a NaN (the unit gives the SH-4's 0x7fffffff_ffffffff, the PC its own).
+// FTRC as Flycast and the chip: toward zero, NaN 0x80000000, out of range 0x7fffffff or 0x80000000. FCMP as the PC's
+// compare with DAZ (a NaN: false; a denormal is zero).
 // usage: tb_dpu [n random cases a kind, default 200000] [seed]
 #include "Vsh4_dpu.h"
 #include "verilated.h"
@@ -21,8 +22,9 @@ static uint64_t bits(double d) { uint64_t u; memcpy(&u, &d, 8); return u; }
 static double dbl(uint64_t u) { double d; memcpy(&d, &u, 8); return d; }
 static bool isnan64(uint64_t u) { return (u & 0x7FF0000000000000ull) == 0x7FF0000000000000ull && (u & 0xFFFFFFFFFFFFFull); }
 
-// one operation on the unit: start, wait for fin, ack; returns res and the clocks it took. The operands are there in
-// start's clock and the one after (int_pipe.sv's registered pairs), then something else, and op changes after start.
+// one operation on the unit: start, wait for fin, ack; returns res (an FCMP: t) and the clocks it took. The operands
+// are there in start's clock and the one after (int_pipe.sv's registered pairs), then something else, and op changes
+// after start.
 static uint64_t run(int op, int rm, uint64_t a, uint64_t b, uint32_t i, int *clk)
 {
 	top->op = op; top->rm = rm; top->a = a; top->b = b; top->i = i;
@@ -32,7 +34,7 @@ static uint64_t run(int op, int rm, uint64_t a, uint64_t b, uint32_t i, int *clk
 	top->a = ~a; top->b = a ^ b ^ 0x5555555555555555ull; top->i = ~i;
 	int n = 2;
 	while (!top->fin) { tick(); if (++n > 200) { printf("FAIL: no fin (op %d a %016llx b %016llx)\n", op, (unsigned long long)a, (unsigned long long)b); exit(1); } }
-	uint64_t r = top->res;
+	uint64_t r = (op == 4 || op == 5) ? top->t : top->res;
 	top->ack = 1; tick(); top->ack = 0;
 	if (top->fin) { printf("FAIL: fin after ack\n"); exit(1); }
 	*clk = n;
@@ -51,7 +53,9 @@ static uint64_t ref(int op, int rm, uint64_t a, uint64_t b, uint32_t i)
 	case 1: vr = vb - va; r = bits(vr); break;
 	case 2: vr = vb * va; r = bits(vr); break;
 	case 3: vr = (double)(int32_t)i; r = bits(vr); break;
-	case 4:
+	case 4: r = vb == va; break;
+	case 5: r = vb > va; break;
+	case 6:
 	{
 		double f = vb;
 		if (std::isnan(f)) r = 0x80000000u;
@@ -98,9 +102,9 @@ int main(int argc, char **argv)
 	rng.seed(argc > 2 ? atoll(argv[2]) : 1);
 	top = new Vsh4_dpu;
 	top->rst = 1; tick(); tick(); top->rst = 0; tick();
-	const char *name[5] = { "FADD", "FSUB", "FMUL", "FLOAT", "FTRC" };
+	const char *name[7] = { "FADD", "FSUB", "FMUL", "FLOAT", "FCMPEQ", "FCMPGT", "FTRC" };
 	long bad = 0;
-	for (int op = 0; op < 5; op++)
+	for (int op = 0; op < 7; op++)
 	{
 		long cases = 0, nan = 0, worst = 0;
 		for (long k = 0; k < N; k++)
@@ -117,7 +121,13 @@ int main(int argc, char **argv)
 				const int ea = (int)((a >> 52) & 0x7FF);
 				b = pick(((k & 2) ? 2047 + 1023 : 1023) - ea + (int)(rng() % 5) - 2, 1);
 			}
-			if (op == 4)
+			if ((op == 4 || op == 5) && (k & 3) == 1)
+			{
+				// FCMP: equal, equal but the sign, a ulp apart, both zero or denormal
+				const int w = (int)(rng() % 4);
+				a = w == 0 ? b : w == 1 ? b ^ (1ull << 63) : w == 2 ? b ^ 1 : (rng() & (1ull << 63)) | (rng() & 0xFFFFFFFFFFFFFull) * (rng() & 1);
+			}
+			if (op == 6)
 			{
 				// FTRC: mostly within or near the integer range
 				if (k & 1) b = pick(1023 + (int)(rng() % 40) - 4, 4);
@@ -138,7 +148,7 @@ int main(int argc, char **argv)
 						   (unsigned long long)a, (unsigned long long)b, i, (unsigned long long)got, (unsigned long long)want);
 			}
 		}
-		printf("%-5s %ld cases (%ld NaN results), at most %ld clocks\n", name[op], cases, nan, worst);
+		printf("%-6s %ld cases (%ld NaN results), at most %ld clocks\n", name[op], cases, nan, worst);
 	}
 	// cancel in the middle, then a clean operation
 	top->op = 2; top->a = bits(3.0); top->b = bits(5.0); top->rm = 0; top->start = 1; tick(); top->start = 0;
