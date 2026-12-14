@@ -437,6 +437,15 @@ not visible. 480i is unchanged (it samples rows at their centres, as the chip). 
 lbmodel.h in 240p and 480i (random streams), the tile core equals its model with random clamped primitives, and
 `sim/aw2d/p240check.py` finds no stray lines in the captured frames of KOF XI, Metal Slug 6 and Guilty Gear Isuka.
 
+**The same for u (fixed 2026-12-14).** A sprite turned on its side runs u down the screen: the "ATOMISWAVE" text of
+Block Pong-Pong's logo is one. Its top edge on a sampled line filtered half a texel from the far side of its texture,
+a white dot under the logo in 240p (the owner's report, 2026-12-13; the bench showed it at (396, 346) of the logo's
+frames, 50% of a white texel at u = -1). The list builder now writes the texel columns the corners' u spans as well
+(beat 0 [61]; the first column and how many follow in u's step-down word, [48:37] and [36:26], zero without), and the
+tile core keeps u within them as it does v. Checked: `sim/aw2d/regress.sh` (random scenes and streams with random
+column ranges, every captured frame, 240p and 480i: RTL equal to the models), `sim/sys/pvr_all.sh` (58 frames) and the
+logo's frames through the glue bench in 240p (no stray pixels left; 4 before).
+
 Pixels that differ by more than 16 from the ideal (the 480i picture averaged in pairs), six frames a game:
 
 | Game | Even lines only | 240p as built |

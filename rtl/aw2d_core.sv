@@ -30,6 +30,7 @@
 //             [56] VQ codes after the smaller mip levels'  [57] depth per pixel (a depth plane follows the edges)
 //             [58] perspective: the u and v planes are of u / w and v / w (scaled down by beat 3's shifts)
 //             [59] 240p: v is kept within texel rows beat 3 [63:52] (signed) to that plus beat 1 [31:21]
+//             [61] 240p: u is kept within texel columns u's second word [48:37] (signed) to that plus [36:26]
 //     beat 1  [20:0] texture address / 8   [31:21] ([59]) texel rows after the first   [63:32] depth (with [57]:
 //             the nearest of the triangle's corners' depths, for the early depth check only)
 //     beat 2  [9:0] x0  [19:10] x1  [28:20] y0  [37:29] y1 (inclusive)  [61:38] offset colour RGB
@@ -38,7 +39,7 @@
 //     then two beats per attribute that is present, in this order: u, v (textured), a, r, g, b (gradients),
 //     edge 0, 1, 2 (triangle), depth (with [57]):   first [31:0] value at pixel (x0, y0), [57:32] step per pixel in x,
 //                                ([58] of the depth's: its steps saturated, no early depth check);
-//                                second [25:0] step per line in y
+//                                second [25:0] step per line in y (u's: [48:37] [36:26] with [61])
 //     The depth plane is 16 times a depth on a scale where 2^27 is 1.0 times 2^(exponent - 127); a pixel's value
 //     becomes float bits for the test (0 where it is not above zero).
 //     u and v are in texels with 16 fraction bits, colours 0..255 with 16 fraction bits; a pixel is inside a triangle
@@ -202,6 +203,11 @@ module aw2d_core #(
     reg signed [23:0] vlo_c, vhi_c;         // v is kept within these (texels, 8 fraction bits) when ctl[59]
     reg  [11:0]  vlo_r;                     // (the current primitive's n_vlo and n_vspan)
     reg  [10:0]  vsp_r;
+    reg  [11:0]  n_ulo;                     // 240p: the first texel column and how many follow (ctl[61])
+    reg  [10:0]  n_uspan;
+    reg signed [23:0] ulo_c, uhi_c;
+    reg  [11:0]  ulo_q;
+    reg  [10:0]  usp_q;
     reg          dr_pend;                   // the last primitive's pixels are not all through yet
     reg   [3:0]  dr_cnt;
     reg  [20:0]  tex_addr;
@@ -418,7 +424,10 @@ module aw2d_core #(
     // as a line across it). A pixel that would reach outside takes the edge row alone.
     wire signed [23:0] v_raw = c_persp ? q8_vv : cur[1][31:8];
     wire signed [23:0] v_lim = !ctl[59] ? v_raw : (v_raw < vlo_c) ? vlo_c : (v_raw > vhi_c) ? vhi_c : v_raw;
-    wire [FBW-1:0] fb_in = c_persp ? {q8_u, v_lim, q8_sb} : {cur[0][31:8], v_lim, sb0};
+    // and u within the columns (ctl[61]), for a sprite turned on its side
+    wire signed [23:0] u_raw = c_persp ? q8_u : cur[0][31:8];
+    wire signed [23:0] u_lim = !ctl[61] ? u_raw : (u_raw < ulo_c) ? ulo_c : (u_raw > uhi_c) ? uhi_c : u_raw;
+    wire [FBW-1:0] fb_in = {u_lim, v_lim, c_persp ? q8_sb : sb0};
     wire         fb_push = fen && fb_in_v;
     wire         fb_pop  = fb_n != 2'd0 && tx_rdy;
     wire [FBW-1:0] fb_q  = fbf[fb_rp];
@@ -738,13 +747,14 @@ module aw2d_core #(
     // model: same texture, blend and depth modes) needs no wait for them to empty. Its depth exponent and perspective
     // shifts go with each pixel; the flat depth matters only without a depth plane, the offset colour only with ctl[3],
     // the 240p rows only with ctl[59]. Registered: n_* and ctl stay as they are while nx_ok.
-    localparam [63:0] M_AFTER = 64'h1FFFFFFF0003FFFA;  // ctl bits read after the walker: 1, 3-17, 32-60
+    localparam [63:0] M_AFTER = 64'h3FFFFFFF0003FFFA;  // ctl bits read after the walker: 1, 3-17, 32-61
     // Not across a picture's start (ctl_ok): the texture unit forgets its codebooks then, and only S_SETTLE has one
     // loaded (Samurai Shodown VI's second field came out black where its first primitive was the last field's).
     reg          nsame, ctl_ok;
     always_ff @(posedge clk)
         nsame <= ctl_ok && ((ctl ^ n_ctl) & M_AFTER) == 64'd0 && tex_addr == n_tex_addr && (ctl[57] || depth == n_depth) &&
-                 (!ctl[3] || ofs_rgb == n_ofs_rgb) && (!ctl[59] || (vlo_r == n_vlo && vsp_r == n_vspan));
+                 (!ctl[3] || ofs_rgb == n_ofs_rgb) && (!ctl[59] || (vlo_r == n_vlo && vsp_r == n_vspan)) &&
+                 (!ctl[61] || (ulo_q == n_ulo && usp_q == n_uspan));
     // such a primitive takes over in the clock the walker leaves the last one (or as soon as it is unpacked, if the
     // walker had to wait for it), and is walked from the next
     wire         fastsw = st == S_WALK && fen && line_end && last_y && nx_ok && nsame && !s_empty;
@@ -840,6 +850,7 @@ module aw2d_core #(
                         ld      <= 1'b1;
                         ld_slot <= aslot;
                         if (aslot == 4'd9) n_zsat <= rde[58];
+                        if (aslot == 4'd0) begin n_ulo <= rdo[48:37]; n_uspan <= rdo[36:26]; end
                         aslot   <= nxt(present, aslot + 4'd1);
                     end
                 endcase
@@ -984,6 +995,9 @@ module aw2d_core #(
             zexp <= n_zexp; shu <= n_shu; shv <= n_shv; vlo_r <= n_vlo; vsp_r <= n_vspan;
             vlo_c <= {{4{n_vlo[11]}}, n_vlo, 8'd0};
             vhi_c <= {16'($signed({{4{n_vlo[11]}}, n_vlo}) + $signed({5'd0, n_vspan})), 8'd0};
+            ulo_q <= n_ulo; usp_q <= n_uspan;
+            ulo_c <= {{4{n_ulo[11]}}, n_ulo, 8'd0};
+            uhi_c <= {16'($signed({{4{n_ulo[11]}}, n_ulo}) + $signed({5'd0, n_uspan})), 8'd0};
             xs <= s_xs; xe <= s_xe; ys <= s_ys; ye <= s_ye; empty <= s_empty; flat_argb <= s_flat;
             nx_ok <= 1'b0;
         end

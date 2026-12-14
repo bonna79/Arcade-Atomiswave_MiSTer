@@ -29,7 +29,8 @@
 //     sprite's edge comes out as half sprite and half what is behind, as the two lines would, not tinted by the
 //     colour the game keyed out. The record names the texel rows the corners' v spans, and the core keeps v within
 //     them: a primitive whose top edge falls on a sampled line would otherwise filter in the texel row above its
-//     picture, another picture's, a line across it (KOF NeoWave's attract on the board, 2026-11-30).
+//     picture, another picture's, a line across it (KOF NeoWave's attract on the board, 2026-11-30). The texel
+//     columns the corners' u spans likewise, for a sprite turned on its side, whose u runs down the screen.
 //   - a triangle with a corner beyond 32768 pixels (a far corner, below 2^23 pixels) is worked out from a corner in
 //     range, its deltas to the far ones at a coarser scale ("far corners" below).
 //   - left out: a primitive with a corner beyond 2^23 pixels from the origin, a rectangle or sprite with one beyond
@@ -336,6 +337,19 @@ module aw2d_lb (
     wire signed [26:0] vh27 = {vh[25], vh} + 27'sd4095;
     wire signed [15:0] vsp16 = {vhm15[14], vhm15} - {{2{vlo14[13]}}, vlo14};
     wire         vcl_ok = p240 && g_tex && vlo14 >= -14'sd2048 && vlo14 <= 14'sd2047 && vsp16 <= 16'sd2047;
+    // and the texel columns, the same way: a sprite turned on its side runs u down the screen, so its first line,
+    // sampled at its top edge, would take half a texel from the far side of its texture (a white dot on Block
+    // Pong-Pong's logo, the owner, 2026-12-13). The first column and how many follow go in u's step-down word
+    // ([48:37] and [36:26]; zero without), the flag in beat 0 [61]
+    reg signed [25:0] ul01, uh01, ul, uh;
+    reg signed [13:0] ulo14;
+    reg signed [14:0] uhi15, uhm15;
+    reg  [11:0]  ulo_r;
+    reg  [10:0]  uspan_r;
+    reg          ucl_r;
+    wire signed [26:0] uh27 = {uh[25], uh} + 27'sd4095;
+    wire signed [15:0] usp16 = {uhm15[14], uhm15} - {{2{ulo14[13]}}, ulo14};
+    wire         ucl_ok = p240 && g_tex && ulo14 >= -14'sd2048 && ulo14 <= 14'sd2047 && usp16 <= 16'sd2047;
     reg   [7:0]  ze_r [0:2];
     reg   [7:0]  zE_r;
     reg   [9:0]  x0p, x1p;
@@ -598,7 +612,7 @@ module aw2d_lb (
     wire         bilv  = g_tex && (tsp_r[14:13] != 2'd0 || p240);  // filtered vertically
     wire         fillv = g_tex && p240 && list_tr;      // transparent texels take their vertical partner's colour
     // a mipmapped texture is square (its height from the width's field), a VQ one's codes after the smaller levels
-    wire [63:0]  beat0 = {3'd0, list_tr, vcl_r, pz_r, zg_r, t_mip && tcw_r[30], fillv, bilv, bil, tcw_r[26:21], tsp_r[17], tsp_r[18], tsp_r[15], tsp_r[16],
+    wire [63:0]  beat0 = {2'd0, ucl_r, list_tr, vcl_r, pz_r, zg_r, t_mip && tcw_r[30], fillv, bilv, bil, tcw_r[26:21], tsp_r[17], tsp_r[18], tsp_r[15], tsp_r[16],
                           t_mip ? tsp_r[5:3] : tsp_r[2:0], tsp_r[5:3],
                           t_pal || t_mip || !tcw_r[26], tcw_r[30], t_fmt,
                           14'd0, tsp_r[7:6], isp_r[31:29], isp_r[26],
@@ -956,6 +970,7 @@ module aw2d_lb (
                 xl01 <= vx[0] < vx[1] ? vx[0] : vx[1]; xh01 <= vx[0] > vx[1] ? vx[0] : vx[1];
                 yl01 <= vy[0] < vy[1] ? vy[0] : vy[1]; yh01 <= vy[0] > vy[1] ? vy[0] : vy[1];
                 vl01 <= vv[0] < vv[1] ? vv[0] : vv[1]; vh01 <= vv[0] > vv[1] ? vv[0] : vv[1];
+                ul01 <= vu[0] < vu[1] ? vu[0] : vu[1]; uh01 <= vu[0] > vu[1] ? vu[0] : vu[1];
                 // (after the corners were turned round: the depth and colours stay the first corner's as sent. Sorting a
                 // far triangle by its corner in range instead fixed Knights of Valour's summon glow at 5,410 vblanks but
                 // hid its beast at 5,320 and holed its swirl at 5,210: tried and taken out, 2026-12-04)
@@ -990,6 +1005,7 @@ module aw2d_lb (
                 xl <= xl01 < vx[2] ? xl01 : vx[2]; xh <= xh01 > vx[2] ? xh01 : vx[2];
                 yl <= yl01 < vy[2] ? yl01 : vy[2]; yh <= yh01 > vy[2] ? yh01 : vy[2];
                 vl <= vl01 < vv[2] ? vl01 : vv[2]; vh <= vh01 > vv[2] ? vh01 : vv[2];
+                ul <= ul01 < vu[2] ? ul01 : vu[2]; uh <= uh01 > vu[2] ? uh01 : vu[2];
                 zf[0] <= zfx(vz[0], ze_r[0], zE_r); zf[1] <= zfx(vz[1], ze_r[1], zE_r); zf[2] <= zfx(vz[2], ze_r[2], zE_r);
                 st <= E_BOX;
             end
@@ -997,6 +1013,7 @@ module aw2d_lb (
                 x0p <= bx_0[9:0]; x1p <= bx_1[9:0]; y0p <= by_0[8:0]; y1p <= by_1[8:0];
                 empty_r <= bx_0 > bx_1 || by_0 > by_1;
                 vlo14 <= vl[25:12]; vhi15 <= vh27[26:12] - 15'sd1;
+                ulo14 <= ul[25:12]; uhi15 <= uh27[26:12] - 15'sd1;
                 ma <= {{2{dx1[24]}}, dx1}; mb <= dy2;
                 st <= E_DET1;
             end
@@ -1006,11 +1023,13 @@ module aw2d_lb (
                       - $signed({vy[0][23], vy[0]});
                 ma <= {{2{dx2[24]}}, dx2}; mb <= dy1;
                 vhm15 <= (vhi15 < $signed({vlo14[13], vlo14})) ? $signed({vlo14[13], vlo14}) : vhi15;
+                uhm15 <= (uhi15 < $signed({ulo14[13], ulo14})) ? $signed({ulo14[13], ulo14}) : uhi15;
                 st <= E_DET2;
             end
             E_DET2: begin
                 acc <= mp;
                 vcl_r <= vcl_ok; vlo_r <= vcl_ok ? vlo14[11:0] : 12'd0; vspan_r <= vcl_ok ? vsp16[10:0] : 11'd0;
+                ucl_r <= ucl_ok; ulo_r <= ucl_ok ? ulo14[11:0] : 12'd0; uspan_r <= ucl_ok ? usp16[10:0] : 11'd0;
                 st <= E_DET3;
             end
             E_DET3: begin det <= acc[50:0] - mp[50:0]; st <= E_CHK; end
@@ -1086,7 +1105,8 @@ module aw2d_lb (
             // and its value at the first pixel's centre; the second word (the step down) goes out meanwhile
             A_D2: if (wr_ok) begin
                 ma <= {ddx_r[25], ddx_r}; mb <= ex;
-                lw_valid <= 1'b1; lw_addr <= rec_ptr + {19'd0, beats} + 24'd1; lw_data <= {38'd0, ddy_r};
+                lw_valid <= 1'b1; lw_addr <= rec_ptr + {19'd0, beats} + 24'd1;
+                lw_data <= {15'd0, rk == 3'd0 ? {ulo_r, uspan_r} : 23'd0, ddy_r};
                 st <= A_R0;
             end
             A_R0: begin ma <= {ddy_r[25], ddy_r}; mb <= ey; st <= A_R1; end

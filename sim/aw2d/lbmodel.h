@@ -43,6 +43,8 @@ struct Prim {
     int shu = 0, shv = 0;
     bool vcl = false;                   // 240p: v kept within texel rows vlo .. vlo + vspan (the rows the corners map)
     int vlo = 0, vspan = 0;
+    bool ucl = false;                   // 240p: u kept within texel columns ulo .. ulo + uspan (a sprite on its side)
+    int ulo = 0, uspan = 0;
 };
 
 // a record's beats; the bits nothing reads are zero
@@ -56,7 +58,7 @@ static inline void packRecord(const Prim& p, std::vector<uint64_t>& b)
        | (uint64_t)p.sv << 40 | (uint64_t)p.clampu << 43 | (uint64_t)p.clampv << 44 | (uint64_t)p.flipu << 45
        | (uint64_t)p.flipv << 46 | (uint64_t)p.palsel << 47 | (uint64_t)p.bil << 53
        | (uint64_t)p.bilv << 54 | (uint64_t)p.fill << 55 | (uint64_t)p.vqmip << 56 | (uint64_t)p.zg << 57
-       | (uint64_t)p.persp << 58 | (uint64_t)p.vcl << 59 | (uint64_t)p.translucent << 60;
+       | (uint64_t)p.persp << 58 | (uint64_t)p.vcl << 59 | (uint64_t)p.translucent << 60 | (uint64_t)p.ucl << 61;
     b.push_back(c);
     b.push_back((uint64_t)p.texaddr | (uint64_t)p.vspan << 21 | (uint64_t)(p.zg ? p.zmax : p.depth) << 32);
     b.push_back((uint64_t)p.x0 | (uint64_t)p.x1 << 10 | (uint64_t)p.y0 << 20 | (uint64_t)p.y1 << 29 | (uint64_t)p.ofsrgb << 38);
@@ -64,7 +66,8 @@ static inline void packRecord(const Prim& p, std::vector<uint64_t>& b)
               | (uint64_t)(p.vlo & 0xfff) << 52);
     auto attr = [&](int k) {
         b.push_back((uint32_t)p.ref[k] | ((uint64_t)(p.ddx[k] & 0x3ffffff) << 32) | (uint64_t)(k == 9 && p.zsat) << 58);
-        b.push_back((uint64_t)(p.ddy[k] & 0x3ffffff));
+        b.push_back((uint64_t)(p.ddy[k] & 0x3ffffff)
+                    | (k == 0 && p.ucl ? (uint64_t)(p.ulo & 0xfff) << 37 | (uint64_t)p.uspan << 26 : 0));
     };
     if (p.tex) { attr(0); attr(1); }
     if (p.grad) for (int k = 2; k < 6; k++) attr(k);
@@ -84,7 +87,7 @@ static inline Prim unpackRecord(const uint64_t *b)
     p.sv = (c >> 40) & 7; p.clampu = (c >> 43) & 1; p.clampv = (c >> 44) & 1; p.flipu = (c >> 45) & 1;
     p.flipv = (c >> 46) & 1; p.palsel = (c >> 47) & 63; p.bil = (c >> 53) & 1;
     p.bilv = (c >> 54) & 1; p.fill = (c >> 55) & 1; p.vqmip = (c >> 56) & 1; p.zg = (c >> 57) & 1;
-    p.persp = (c >> 58) & 1; p.vcl = (c >> 59) & 1; p.translucent = (c >> 60) & 1;
+    p.persp = (c >> 58) & 1; p.vcl = (c >> 59) & 1; p.translucent = (c >> 60) & 1; p.ucl = (c >> 61) & 1;
     p.texaddr = b[1] & 0x1fffff; p.vspan = (b[1] >> 21) & 2047; p.depth = (uint32_t)(b[1] >> 32);
     p.x0 = b[2] & 1023; p.x1 = (b[2] >> 10) & 1023; p.y0 = (b[2] >> 20) & 511; p.y1 = (b[2] >> 29) & 511;
     p.ofsrgb = (b[2] >> 38) & 0xffffff;
@@ -92,7 +95,10 @@ static inline Prim unpackRecord(const uint64_t *b)
     p.vlo = (int32_t)((uint32_t)(b[3] >> 52) << 20) >> 20;
     int n = 4;
     auto attr = [&](int k) { p.ref[k] = (int32_t)(uint32_t)b[n]; p.ddx[k] = s26(b[n] >> 32); p.ddy[k] = s26(b[n + 1]); n += 2; };
-    if (p.tex) { attr(0); attr(1); }
+    if (p.tex) {
+        if (p.ucl) { p.ulo = (int32_t)((uint32_t)(b[n + 1] >> 37) << 20) >> 20; p.uspan = (b[n + 1] >> 26) & 2047; }
+        attr(0); attr(1);
+    }
     if (p.grad) for (int k = 2; k < 6; k++) attr(k);
     if (p.tri) for (int k = 6; k < 9; k++) attr(k);
     if (p.zg) attr(9);
@@ -555,6 +561,10 @@ struct LbModel {
             const int32_t vl = std::min(q[0].v, std::min(q[1].v, q[2].v)), vh = std::max(q[0].v, std::max(q[1].v, q[2].v));
             const int32_t lo = vl >> 12, hi = std::max(lo, ((vh + 4095) >> 12) - 1);
             if (lo >= -2048 && lo <= 2047 && hi - lo <= 2047) { p.vcl = true; p.vlo = lo; p.vspan = hi - lo; }
+            // and the columns its u spans: a sprite turned on its side runs u down the screen
+            const int32_t ul = std::min(q[0].u, std::min(q[1].u, q[2].u)), uh = std::max(q[0].u, std::max(q[1].u, q[2].u));
+            const int32_t ulo = ul >> 12, uhi = std::max(ulo, ((uh + 4095) >> 12) - 1);
+            if (ulo >= -2048 && ulo <= 2047 && uhi - ulo <= 2047) { p.ucl = true; p.ulo = ulo; p.uspan = uhi - ulo; }
         }
         if (p.tex && (p.fmt == 3 || p.fmt == 4 || p.fmt == 7 || (mip && !p.vq && p.fmt == 5) || (!p.twid && ((tcw >> 25) & 1)))) {
             nUnsupTex++;
