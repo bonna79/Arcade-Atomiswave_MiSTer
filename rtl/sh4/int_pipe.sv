@@ -684,6 +684,7 @@ logic   [5:0]   bgf_dst /*verilator public_flat_rd*/;
 wire            bgf_wr;         //the result is written this clock
 logic   [31:0]  fpu_res;
 logic           fpu_done;
+wire            fpu_done_nx;    //the unit is done next clock (sh4_fpu)
 //The divider's operation in the background (FDIV, FSQRT, FSRRA: "the divider" below), as bgf_* (no FTRV in it)
 logic           bgd_busy /*verilator public_flat_rd*/;
 logic           bgd_armed;
@@ -732,6 +733,13 @@ wire            bgf_rdy_r  = bgf_ready || (fpu_done && bgf_busy && !bgf_armed);
 wire            bgd_rdy_r  = bgd_ready || (div_done && bgd_busy && !bgd_armed);
 wire            st_fwd_f   = st_store && bgf_rdy_r && !bgf_dst[5] && {st_fbank, st_fidx} == bgf_dst[4:0];
 wire            st_fwd_d   = st_store && bgd_rdy_r && {st_fbank, st_fidx} == bgd_dst;
+//A clock earlier still (2026-12-14): the unit says its result comes next clock (fpu_done_nx: a fixed last step), so
+//the store leaves ID now and takes the result in EX, from the unit's result register (ex_st_bgf), a clock before
+//st_fwd_f would have let it go. Not behind a packet in WB (bgf_armed: an interrupt there may drop it). A redirect in
+//this clock drops the store with whatever it cancels.
+wire            st_fwd_e   = st_store && fpu_done_nx && bgf_busy && !bgf_armed && !bgf_ready && !bgf_dst[5] &&
+                             {st_fbank, st_fidx} == bgf_dst[4:0];
+logic           ex_st_bgf;      //the FPU store in EX takes its word from fpu_res (st_fwd_e); held, it keeps it
 wire    [31:0]  id_fpu_sdata = ifid.inst[15:12] != 4'hF ? (ifid.inst[4] ? fpul_r : fpscr_r) :
                                st_fwd_f ? fpu_res : st_fwd_d ? div_res : fr_st;   //(the st port: {st_fbank, st_fidx})
 
@@ -1941,7 +1949,7 @@ assign          ma_mv_hold = exma.valid && exma.fpu_op == FOP_INT && fpu_wbmv(ex
                               (bgd_busy && mv_names(exma.inst, bgd_dst[3:0], 1'b0, mv_pairs)));
 //A single result written in this clock holds nothing (12-06's speed set): the reader reads the file a clock on at the
 //soonest, or writes its register later.
-wire            fpu_bg_hz = !id_wbmv && ((bgf_busy && fbg_names(ifid.pd, ifid.inst, fpscr_r[20], bgf_dst[3:0], bgf_dst[5]) && !st_fwd_f &&
+wire            fpu_bg_hz = !id_wbmv && ((bgf_busy && fbg_names(ifid.pd, ifid.inst, fpscr_r[20], bgf_dst[3:0], bgf_dst[5]) && !st_fwd_f && !st_fwd_e &&
                                           !(bgf_wr && !bgf_dst[5])) ||
                             (bgd_busy && fbg_names(ifid.pd, ifid.inst, fpscr_r[20], bgd_dst[3:0], 1'b0) && !st_fwd_d && !bgd_wr) ||
                             (idex.valid && idex.fpu_op == FOP_ARITH &&
@@ -2440,7 +2448,7 @@ always_comb begin
         FWD_EXMA_G0: ex_store = exma.gpr0_data;
         FWD_EXMA_G1: ex_store = exma.gpr1_data;
         FWD_WB:      ex_store = fwd_wb_st;
-        default:     ex_store = idex.store_value;
+        default:     ex_store = ex_st_bgf ? fpu_res : idex.store_value;
     endcase
 end
 
@@ -4037,7 +4045,8 @@ sh4_fpu u_fpu (
     .done   (fpu_done),
     .res    (fpu_res),
     .res4   (fpu_res4),
-    .t      (fpu_t)
+    .t      (fpu_t),
+    .done_nx(fpu_done_nx)
 );
 sh4_fpu #(.DIVU(1'b1)) u_fdiv (
     .clk    (i_CLK),
@@ -4060,7 +4069,8 @@ sh4_fpu #(.DIVU(1'b1)) u_fdiv (
     .done   (div_done),
     .res    (div_res),
     .res4   (),
-    .t      ()
+    .t      (),
+    .done_nx()
 );
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin
@@ -4223,6 +4233,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         fwd_wbsel_a         <= 1'b0;
         fwd_wbsel_b         <= 1'b0;
         fwd_wbsel_st        <= 1'b0;
+        ex_st_bgf           <= 1'b0;
         fwd_wbsel_a_agu     <= 1'b0;
         fwd_wbsel_b_agu     <= 1'b0;
         fwd_wbsel_a_idx     <= 1'b0;
@@ -4430,6 +4441,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         //at the tail of this process (their redirect terms are folded into the rails).
         if(i_REDIRECT_VALID) begin
             idex          <= '0;
+            ex_st_bgf     <= 1'b0;
             idex_is_data_agu <= 1'b0;
             idex_is_data_idx <= 1'b0;
             idex_pair4_agu   <= 1'b0;
@@ -4656,6 +4668,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             //Operand captures on the PER-CLUSTER idex_allow duplicates (identical value,
             //placement-local enables). Written after the main load so they own the field.
             if(idex_allow_opa) idex.src_a_value <= id_src_a_value;
+            if(ex_st_bgf) idex.store_value <= fpu_res;     //held in EX: the word stays (the unit may go on)
+            ex_st_bgf <= idex_allow_opb && st_fwd_e;
             if(idex_allow_opb) begin
                 idex.src_b_value <= id_src_b_value;
                 idex.store_value <= id_store_value;
