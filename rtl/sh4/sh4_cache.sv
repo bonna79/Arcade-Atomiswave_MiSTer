@@ -242,6 +242,11 @@ logic   [9:0]   ifl_idx;        //its line
 logic           ic_poison;      //a beat of it faulted: the line stays shut until the flush that this asks for is done
 logic           redo_d, redo_i;
 logic           redo_res;       //this resolve is a second one
+logic           blk_d_q;        //the access accepted last edge is to the line an operand fill behind the pipe writes
+logic           fl_write, fl_pref;  //an operand fill's own access: a store's (S_ALLOC_WR), a prefetch's
+logic   [2:0]   fl_word;
+logic   [31:0]  fl_wdata;
+logic   [3:0]   fl_wstrb;
 logic   [31:0]  fill_base;
 logic   [18:0]  victim_tag;     //tag of the line being written back
 
@@ -408,11 +413,22 @@ wire    [2:0]   fsm_word   = (state == S_WBUF_RD)  ? wb_load_word :
 wire            run        = state == S_IDLE;
 wire            ibg        = state == S_IFILL_WAIT;        //an instruction fill, behind the pipe
 wire            runx       = run || ibg;
+//An operand fill behind the pipe (2026-12-14), as the instruction fill above: once its first beat is in (the missed
+//word answered) and no write-back copy reads the array beside it, accesses are accepted and resolved again. The fill
+//keeps its own line (fill_base) and store (fl_*), so cur_* may take them. Only what touches no operand-array write
+//port is clean then: load hits to other lines, local registers, fetch hits; the rest resolves again afterwards
+//(redo), store hits included (the fill's beats have the data port). A resolve may fall in S_ALLOC_WR, the clock
+//after a store's fill, so that counts too. An access to the fill's own line found by the old tag is blocked (blk_d).
+wire            dbg        = state == S_DFILL_WAIT && fill_cnt != 3'd0 && !cap_act;
+wire            runa       = runx || dbg;                   //accepts
+wire            ures       = dbg || state == S_ALLOC_WR;    //resolves under an operand fill
+wire            resr       = runa || state == S_ALLOC_WR;   //resolves
+wire    [OCB-1:0] fl_oc_idx = fill_base[OCB+4:5];
 wire            st_redo    = state == S_REDO;
-wire    [OCB-1:0] oc_ridx  = runx ? live_addr[OCB+4:5] : cur_oc_idx;
-wire    [9:0]   ic_ridx    = runx ? ilive_addr[14:5] : st_redo ? cur_iaddr[14:5] : cur_ic_idx;
-wire    [2:0]   rword      = runx ? live_addr[4:2]   : fsm_word;
-wire    [2:0]   ic_rword   = runx ? ilive_addr[4:2]  : st_redo ? cur_iaddr[4:2] : fsm_word;
+wire    [OCB-1:0] oc_ridx  = runa ? live_addr[OCB+4:5] : cur_oc_idx;
+wire    [9:0]   ic_ridx    = runa ? ilive_addr[14:5] : st_redo ? cur_iaddr[14:5] : cur_ic_idx;
+wire    [2:0]   rword      = runa ? live_addr[4:2]   : fsm_word;
+wire    [2:0]   ic_rword   = runa ? ilive_addr[4:2]  : st_redo ? cur_iaddr[4:2] : fsm_word;
 
 logic   [18:0]  oc_tag_q, ic_tag_q;
 logic   [1:0]   oc_vu_q;            //{V, U}
@@ -472,10 +488,11 @@ wire            ic_hit    = ic_v_q && (ic_tag_q == tag_of(ibram_addr)) && !blk_i
 //A cache-block op that needs no FSM: PREF hits, OCBI always, OCBP/OCBWB unless a dirty hit.
 wire            cb_clean  = (bram_cbop == CB_PREF) ? oc_hit :
                             (bram_cbop == CB_OCBI) ? 1'b1 : !(oc_hit && oc_dirty);
-wire            res_d     = runx && acc_d_q && bram_is_data;    //a data access resolves now
+wire            blk_d     = ures && blk_d_q;            //the operand fill's own line, under that fill
+wire            res_d     = resr && acc_d_q && bram_is_data;    //a data access resolves now
 
-wire            run_d_hit_load  = bram_is_data && !bram_write && !bram_pref && bram_cacheable_d && oc_hit;
-wire            run_d_cb_ack    = bram_is_data && bram_pref && bram_cacheable_d && cb_clean;
+wire            run_d_hit_load  = bram_is_data && !bram_write && !bram_pref && bram_cacheable_d && oc_hit && !blk_d;
+wire            run_d_cb_ack    = bram_is_data && bram_pref && bram_cacheable_d && cb_clean && !ures;
 wire            run_d_lmmio_read = bram_is_data && !bram_write && bram_is_lmmio;
 wire            res_d_valid = run_d_hit_load || run_d_cb_ack || run_d_lmmio_read;
 //The data is the one line's word whatever the hit says (direct-mapped): the hit rides rsp_hit_d to the pipe's aligner,
@@ -490,7 +507,7 @@ wire    [15:0]  res_i_sib   = pick_inst(ic_data_q, !ibram_addr[1], BIG_ENDIAN);
 wire            snp_inv = res_d && !redo_res && bram_write && !bram_p4 && ics_v_q && (ics_tag_q == bram_tag);
 
 //A copy-back store hit commits its bytes at this resolve edge.
-wire            st_hit_wb = res_d && bram_write && !bram_pref && bram_cacheable_d && bram_wb_mode && oc_hit;
+wire            st_hit_wb = res_d && !ures && bram_write && !bram_pref && bram_cacheable_d && bram_wb_mode && oc_hit;
 
 //Resolve-site dispatch: the access leaves S_IDLE (or posts a registered response) here, so the
 //next one may not be accepted this edge. Classify-only cases dispatched at their own accept.
@@ -498,10 +515,10 @@ wire            st_hit_wb = res_d && bram_write && !bram_pref && bram_cacheable_
 //the SQ PREF's transfer; local-register writes that change what the next access sees (CCR, MMUCR, the UTLB arrays)
 //hold it off a clock. Local reads, SQ and QACR writes are clean.
 wire            lm_hold = bram_write && (bram_is_ccr || bram_is_mmucr || bram_is_utlba || bram_is_utlbd);
-wire            d_clean = bram_pref        ? (!bram_in_sq && (!bram_cacheable_d || cb_clean)) :
+wire            d_clean = bram_pref        ? (!bram_in_sq && (!bram_cacheable_d || (cb_clean && !ures))) :
                           bram_p4          ? (bram_is_lmmio && !bram_is_arr && !lm_hold) :
                           bram_lock_c      ? 1'b0 :
-                          bram_cacheable_d ? (oc_hit && !(bram_write && !bram_wb_mode)) :
+                          bram_cacheable_d ? (oc_hit && !blk_d && !(bram_write && (!bram_wb_mode || ures))) :
                                              1'b0;      //uncached: out on the bus (dispatched here, not at the accept)
 wire            i_clean = bram_cacheable_i && ic_hit;      //an uncached fetch is served in its resolve cycle
 wire            z_ok    = (!acc_d_q || d_clean) && (!acc_i_q || i_clean);
@@ -510,8 +527,8 @@ wire            z_ok    = (!acc_d_q || d_clean) && (!acc_i_q || i_clean);
 //////  L-bus handshakes (HS3's)
 ////
 
-wire            hit_rsp_d = runx && acc_d_q && res_d_valid;
-wire            hit_rsp_i = runx && acc_i_q && res_i_valid;
+wire            hit_rsp_d = resr && acc_d_q && res_d_valid;
+wire            hit_rsp_i = resr && acc_i_q && res_i_valid;
 wire            rsp_d_act = hit_rsp_d || rsp_valid_d;
 wire            rsp_i_act = hit_rsp_i || rsp_valid_i;
 
@@ -544,8 +561,8 @@ wire            cons_i = rsp_i_act && PIPE_I_BUS.rsp_ready;
 
 wire            redo        = redo_d || redo_i;
 wire            fill_got    = fill_cnt != 3'd0;        //the missed longword is answered: no fetch before that
-wire            d_req_ready = runx && !cap_act && !disp_q && !i_pend && !redo && !flush_req && !rsp_valid_d && z_ok;
-wire            i_req_ready = runx && !cap_act && (!ibg || fill_got) && !disp_q && !i_pend && !redo && !flush_req && !rsp_valid_i && z_ok;
+wire            d_req_ready = runa && !cap_act && !disp_q && !i_pend && !redo && !flush_req && !rsp_valid_d && z_ok;
+wire            i_req_ready = runa && !cap_act && (!ibg || fill_got) && !disp_q && !i_pend && !redo && !flush_req && !rsp_valid_i && z_ok;
 assign  PIPE_L_BUS.req_ready = d_req_ready;
 assign  PIPE_I_BUS.req_ready = i_req_ready;
 
@@ -621,14 +638,22 @@ always_comb begin
     ic_v_we   = 1'b0; ic_v_waddr   = st_ifill ? ifl_idx : cur_ic_idx; ic_v_wdata  = 1'b0;
     ic_dat_we = 1'b0; ic_dat_waddr = {ifl_idx, fill_word}; ic_dat_wdata = I_BUS.rsp_rdata;
     unique case(state)
-        S_STORE_WR, S_ALLOC_WR: oc_dat_we = 1'b1;
+        S_STORE_WR: oc_dat_we = 1'b1;
+        S_ALLOC_WR: begin                   //the store's bytes into its line, from the fill's own copy
+            oc_dat_waddr = {fl_oc_idx, fl_word};
+            oc_dat_wdata = fl_wdata;
+            oc_dat_bwe   = fl_wstrb;
+            oc_dat_we    = 1'b1;
+        end
         S_MOVCA_WR: begin
             oc_dat_we = 1'b1;
             oc_tag_we = 1'b1;
             oc_vu_we  = 1'b1; oc_vu_wdata = 2'b11;
         end
         S_DFILL_WAIT: begin
-            oc_dat_waddr = {cur_oc_idx, fill_word};
+            oc_tag_waddr = fl_oc_idx; oc_tag_wdata = tag_of(fill_base);
+            oc_vu_waddr  = fl_oc_idx;
+            oc_dat_waddr = {fl_oc_idx, fill_word};
             oc_dat_wdata = I_BUS.rsp_rdata;
             oc_dat_bwe   = 4'b1111;
             oc_dat_we    = bus_rsp && !I_BUS.rsp_fault;
@@ -636,7 +661,7 @@ always_comb begin
             if(bus_rsp && I_BUS.rsp_fault) begin oc_vu_we = 1'b1; oc_vu_wdata = 2'b00; end
             else if(bus_rsp && fill_end && !fill_bad) begin
                 oc_tag_we = 1'b1;
-                oc_vu_we  = 1'b1; oc_vu_wdata = {1'b1, cur_write};
+                oc_vu_we  = 1'b1; oc_vu_wdata = {1'b1, fl_write};
             end
         end
         S_IFILL_REQ: begin                  //the line is claimed before its burst (nothing resolves in this state)
@@ -694,8 +719,9 @@ always_comb begin
             oc_vu_we = 1'b1; oc_vu_wdata = 2'b00;
         end
         if(res_d && oc_hit && bram_lock_c && !oc_dirty) begin oc_vu_we = 1'b1; oc_vu_wdata = 2'b00; end
-        if(snp_inv) begin ic_v_we = 1'b1; ic_v_waddr = bram_addr[14:5]; ic_v_wdata = 1'b0; end
     end
+    //(a store resolving under an operand fill drops the instruction line too: the redo that follows does not)
+    if(snp_inv) begin ic_v_we = 1'b1; ic_v_waddr = bram_addr[14:5]; ic_v_wdata = 1'b0; end
 end
 
 ///////////////////////////////////////////////////////////
@@ -747,6 +773,12 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         redo_d        <= 1'b0;
         redo_i        <= 1'b0;
         redo_res      <= 1'b0;
+        blk_d_q       <= 1'b0;
+        fl_write      <= 1'b0;
+        fl_pref       <= 1'b0;
+        fl_word       <= 3'd0;
+        fl_wdata      <= 32'd0;
+        fl_wstrb      <= 4'd0;
         fill_base     <= 32'd0;
         victim_tag    <= 19'd0;
         for(int i = 0; i < 8; i++) wb_data[i] <= 32'd0;
@@ -1098,10 +1130,10 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 if(I_BUS.rsp_fault) fill_bad <= 1'b1;
                 if(fill_first && I_BUS.rsp_fault) begin
                     rsp_rdata   <= 32'd0;
-                    rsp_fault_d <= !cur_pref;           //a prefetch abandons silently
+                    rsp_fault_d <= !fl_pref;            //a prefetch abandons silently
                     rsp_valid_d <= 1'b1;
                 end
-                else if(fill_first && !cur_write) begin
+                else if(fill_first && !fl_write) begin
                     rsp_rdata   <= (I_BUS.rsp_two && fill_word[0]) ? I_BUS.rsp_rdata2 : I_BUS.rsp_rdata;
                     rsp_fault_d <= 1'b0;
                     rsp_valid_d <= 1'b1;
@@ -1109,7 +1141,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 if(fill_end) begin
                     mem_pending <= 1'b0;
                     fill_bad    <= 1'b0;
-                    state       <= (cur_write && !fill_bad && !I_BUS.rsp_fault) ? S_ALLOC_WR : S_IDLE;
+                    state       <= (fl_write && !fill_bad && !I_BUS.rsp_fault) ? S_ALLOC_WR : S_IDLE;
                 end
                 else fill_word <= I_BUS.rsp_two ? fill_word + 3'd2 : fill_word + 3'd1;
                 fill_cnt <= fill_cnt + 3'd1;
@@ -1231,6 +1263,28 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             default: state <= S_IDLE;
         endcase
 
+        ////////  Accesses resolving under an operand fill (dbg, S_ALLOC_WR): what is not clean resolves again
+        //afterwards, the clean ones' effects as S_IFILL_WAIT makes them
+        if(ures) begin
+            if(acc_d_q && !d_clean) redo_d <= 1'b1;
+            if(acc_i_q && !i_clean) redo_i <= 1'b1;
+            if(acc_d_q && !bram_pref && bram_p4 && !bram_is_arr && bram_write && bram_is_qacr0) qacr0 <= bram_wdata_q[4:2];
+            if(acc_d_q && !bram_pref && bram_p4 && !bram_is_arr && bram_write && bram_is_qacr1) qacr1 <= bram_wdata_q[4:2];
+        end
+        if(dbg && acc_d_nx && live_pref && !live_cacheable_d) begin     //(S_IDLE's live site)
+            rsp_rdata   <= 32'd0;
+            rsp_fault_d <= 1'b0;
+            rsp_valid_d <= 1'b1;
+        end
+        //The operand fill's own copy of its access (cur_* moves on under it, dbg)
+        if(state != S_DFILL_WAIT && state != S_ALLOC_WR) begin
+            fl_write <= cur_write;
+            fl_pref  <= cur_pref;
+            fl_word  <= cur_addr[4:2];
+            fl_wdata <= cur_wdata;
+            fl_wstrb <= cur_wstrb;
+        end
+
         ////////  A write-back's copy beside its fill
         if(cap_act) begin
             cap_v  <= !cap_n[2];
@@ -1273,7 +1327,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             fill_word   <= bram_addr[4:2];
             mem_pending <= 1'b0;
         end
-        if(runx && z_ok && !disp_q && !i_pend && !redo) begin
+        if(runa && z_ok && !disp_q && !i_pend && !redo) begin
             cur_is_data <= grant_d;
             cur_addr    <= live_addr;
             cur_iaddr   <= ilive_addr;
@@ -1318,9 +1372,11 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             redo_d        <= 1'b0;
             redo_i        <= 1'b0;
             redo_res      <= 1'b1;
+            blk_d_q       <= 1'b0;
         end
         else begin
             redo_res      <= 1'b0;
+            blk_d_q       <= dbg && (live_addr[OCB+4:5] == fl_oc_idx);
             bram_is_data  <= grant_d;
             bram_addr     <= live_addr;
             bram_write    <= grant_d && PIPE_L_BUS.req_write;
@@ -1352,8 +1408,8 @@ end
 
 //Store-queue and UTLB-array writes, at the accept edge like CCR's; sq_remap at S_UTLB_SYNC.
 //No reset: they hold whatever was last written, as on the chip.
-wire    [5:0]   utlb_raddr  = runx ? live_ent : cur_addr[13:8];
-wire    [5:0]   remap_raddr = runx ? live_addr[25:20] : cur_addr[25:20];
+wire    [5:0]   utlb_raddr  = runa ? live_ent : cur_addr[13:8];
+wire    [5:0]   remap_raddr = runa ? live_addr[25:20] : cur_addr[25:20];
 wire            res_wr_lm   = res_d && bram_write;          //a local-register write lands at its resolve edge
 always_ff @(posedge i_CLK) begin if(cen) begin
     if(res_wr_lm && bram_is_sq)
