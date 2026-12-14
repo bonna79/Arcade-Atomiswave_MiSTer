@@ -4923,10 +4923,17 @@ wire            t_rte    = ex_advance && idex.event_rte;
 wire            t_ex_we  = !i_REDIRECT_VALID && !t_rte && ex_advance && alu_t_we;
 wire            t_ma_we  = ma_complete && exma.valid && !exma.fault && !wb_fault_pending && ma_result.t_we;
 wire            t_fc_we  = !i_REDIRECT_VALID && !t_rte && t_ma_we && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst);
+//2026-12-14 (115.7 MHz): an FCMP's T goes into the running T a clock after it leaves MA (fcq_*: registered), not at
+//the edge it leaves: the register file read, its forwards, the compare and the T order were the worst path. No T
+//reader sees the difference: one waits in ID while the FCMP is in EX or MA (id_hazard_early), so it reaches EX a
+//clock after the FCMP leaves MA at the soonest, when the deposit is in. A newer writer wins over the late deposit: EX's
+//T at the edge the FCMP leaves (fcq_we not set), or any writer of the clock after (redirect, RTE, EX, MA's RMW).
+logic           fcq_we, fcq_t;
 (* keep *) wire t_base   = i_REDIRECT_VALID ? i_SR[0] : t_rte ? i_SSR[0] :
                            (t_ma_we && exma.mem_op == MEM_RMW) ? ma_result.t_data :
+                           fcq_we ? fcq_t :
                            (!exma.valid && !mawb.valid) ? i_SR[0] : r_t;
-(* keep *) wire t_pre    = t_ex_we ? t_ex_rest : t_fc_we ? fcmp_t : t_base;
+(* keep *) wire t_pre    = t_ex_we ? t_ex_rest : t_base;
 (* keep *) wire t_mag_we = t_ex_we && cmp_mag;
 wire            r_t_d    = t_mag_we ? t_mag : t_pre;
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
@@ -4941,12 +4948,34 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         r_t_idx <= r_t_d;
     end
 end
+always_ff @(posedge i_CLK or negedge i_RST_n) begin
+    if(!i_RST_n) begin
+        fcq_we <= 1'b0;
+        fcq_t  <= 1'b0;
+    end
+    else if(cen) begin
+        fcq_we <= t_fc_we && !t_ex_we;
+        fcq_t  <= fcmp_t;
+    end
+end
 // synthesis translate_off
 //the order above against the original's statements, every clock: EX's T from the selector (alu_t_value), MA's from
 //ma_result (whose FCMP T is fcmp_t: its operands are checked against the scalar port's where they are made)
-logic           r_t_ref;
+//The original order on a shadow of its own (r_t_old: T deposited as the FCMP leaves MA). The running T is the
+//shadow's except while a late FCMP deposit is due (fcq_we), and no T reader is in EX then.
+logic           r_t_ref, r_t_old;
+always_ff @(posedge i_CLK or negedge i_RST_n) begin
+    if(!i_RST_n) r_t_old <= 1'b0;
+    else if(cen) r_t_old <= r_t_ref;
+end
+always_ff @(posedge i_CLK) begin
+    if(i_RST_n && !fcq_we && r_t !== r_t_old)
+        $fatal(1, "the running T differs from the original order's: r_t=%b old=%b", r_t, r_t_old);
+    if(i_RST_n && fcq_we && idex.valid && pd_route(idex.inst).reads_t)
+        $fatal(1, "a T reader in EX while an FCMP's T is still due: inst=%04x", idex.inst);
+end
 always_comb begin
-    r_t_ref = r_t;
+    r_t_ref = r_t_old;
     if(i_REDIRECT_VALID) r_t_ref = i_SR[0];
     else begin
         if(!exma.valid && !mawb.valid) r_t_ref = i_SR[0];
@@ -4958,8 +4987,6 @@ always_comb begin
     end
 end
 always_ff @(posedge i_CLK) begin
-    if(i_RST_n && cen && r_t_d !== r_t_ref)
-        $fatal(1, "the running T's next value differs from the original order: r_t_d=%b ref=%b", r_t_d, r_t_ref);
     if(i_RST_n && cen && ex_advance && alu_t_we && t_ex !== alu_t_value)
         $fatal(1, "EX's T differs from the selector's: t_ex=%b alu_t_value=%b alu_op=%0d", t_ex, alu_t_value, idex.alu_op);
 end
