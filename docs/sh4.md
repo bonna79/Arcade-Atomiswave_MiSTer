@@ -81,8 +81,8 @@ game has none (`../work/exp/fpdscan.sh`). The core now does those operations, fo
   after a switch back to PR = 0 would have been decoded as a double one.
 
 The trace bench ran Faster Than Speed's frame 3947 (the first with double precision, `../work/exp/ftstrace.sh`):
-all 3,000,000 instructions match Flycast, every register after every instruction, the six double instructions in it
-among them.
+all 3,000,000 instructions match Flycast, every register after every instruction, all eight double instructions
+among them (`../work/exp/trace_pr.py` lists them).
 
 ## A first block: `rtl/sh4_fpu.sv`
 
