@@ -40,7 +40,8 @@ module aw_sys
 	input  logic [1:0]  gun_trig,
 	input  logic [31:0] pad_axis [0:1], // an analogue game's axes 2 to 5 (holly_maple.sv), players 1 and 2
 	output logic [7:0]  hdr_flags,      // the header's fourth word: bit 0 a light-gun game (guns on Maple buses 2 and 3),
-	                                    // bits 2:1 an analogue game (1 paddles, 2 a wheel: controllers on buses 2 and 3)
+	                                    // bits 2:1 an analogue game (1 paddles, 2 a wheel: controllers on buses 2 and 3),
+	                                    // bit 3 a gun game whose library takes its 15 kHz gun table (holly_pvr.sv)
 	input  logic [3:0]  coin,
 
 	input  logic        p240,
@@ -388,7 +389,7 @@ module aw_sys
 	logic        snap_flip, snap_req, snap_busy, snap_hold, snap_merge;
 	holly_pvr #(.TEX_BASE(SNAP_BASE)) u_pvr (
 		.clk, .rst(rst_core), .rst_video(rst_mem), .p240, .swap, .filt, .flip, .elastic, .ta_late, .spg_fast,
-		.lg_set, .lg_off(1'b0), .lg_x(gun_aim[lg_bus[0]][9:0]), .lg_y(gun_aim[lg_bus[0]][18:10]), .lg_mdclr, .lg_vbo,
+		.lg_set, .lg_off(1'b0), .lg_x(gun_aim[lg_bus[0]][9:0]), .lg_y(gun_aim[lg_bus[0]][18:10]), .lg_t15(hdr_flags[3]), .lg_mdclr, .lg_vbo,
 		.r_req(r_req[2]), .r_we, .r_addr(r_addr[12:0]), .r_wdata, .r_ack(ack[2]), .r_rdata(rd[2]),
 		.tw_valid, .tw_ready, .tw_data, .tw_last, .c2_valid, .c2_ready, .c2_data,
 		.nrm_ev(pvr_ev), .snap_flip, .snap_req, .snap_busy, .snap_merge, .snap_hold, .ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,

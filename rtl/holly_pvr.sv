@@ -53,6 +53,7 @@ module holly_pvr
 	input  logic        lg_off,
 	input  logic [9:0]  lg_x,
 	input  logic [8:0]  lg_y,
+	input  logic        lg_t15,         // the game's gun library takes the 15 kHz table in every mode (below)
 	output logic        lg_mdclr,       // SB_MDST cleared: at the aimed line, or at vblank-in
 	output logic        lg_vbo,         // vblank-out raised
 
@@ -286,14 +287,28 @@ module holly_pvr
 	wire  ev_quiet = (ev_q == '0);
 	wire  ev_open;
 	always_comb nxt = (scanline == spg_load[25:16]) ? 10'd0 : scanline + 10'd1;
-	// The light gun: an aim sets the line the gun sees its spot on, vblank-out's line plus y (halved when interlaced),
-	// and the dot, x + 286; on reaching that line SPG_TRIGGER_POS takes both and SB_MDST is cleared. Off the screen, or
-	// the line not reached, vblank-in clears SB_MDST and SPG_TRIGGER_POS stays. The same place twice reads as off the
-	// screen in the games, so the line's and the dot's lowest bits change from one aim to the next (Flycast: Sega Clay
-	// Challenge needs both).
+	// The light gun: an aim sets the line the gun sees its spot on and the dot; on reaching that line SPG_TRIGGER_POS
+	// takes both and SB_MDST is cleared. Off the screen, or the line not reached, vblank-in clears SB_MDST and
+	// SPG_TRIGGER_POS stays. The same place twice reads as off the screen in the games, so the line's and the dot's
+	// lowest bits change from one aim to the next (Flycast: Sega Clay Challenge needs both).
+	// Line and dot are what the games' own gun library takes for the aimed place: all five games carry its factory
+	// tables, three points a coordinate (left/top edge, centre, right/bottom edge of the picture) turning the register
+	// into a place by straight lines between them. The 31 kHz table (dot 409, 695, 1013 for x 0, 320, 640; line 82, 300,
+	// 519 for y 0, 240, 480) serves the library's 31 kHz mode, the 15 kHz table (dot 295, 620, 891 for x 8, 320, 632;
+	// line 45, 152, 254 for y 32, 240, 448) its 15 kHz modes. The core's games run in 31 kHz mode (PDTRA: a VGA cable),
+	// where Ranger Mission and Sports Shooting USA take the 31 kHz table; Extreme Hunting 1 and 2 and Sega Clay Challenge
+	// have an older library that takes the 15 kHz table in every mode (lg_t15: the header's bit 3). Flycast's place
+	// (y, halved when interlaced, plus vblank-out's line; x + 286) missed both: up and left on the first, far down on the
+	// second. Two clocks after the aim: the distance from the centre, times the slope on that side (/ 1024).
 	logic [9:0]  lg_line, lg_hpos, lg_tline, lg_tpos, lg_sl;
 	logic        lg_on, lg_pend;
 	logic [1:0]  lg_flip;
+	logic [1:0]  lg_calc;               // the aim's place being worked out: 2, then 1
+	logic        lg_xl, lg_yl, lg_t;    // left of / above the centre; the 15 kHz table
+	logic [8:0]  lg_dx;
+	logic [7:0]  lg_dy;
+	logic [19:0] lg_px;
+	logic [17:0] lg_py;
 	assign lg_vbo = ev_spg[1];
 	always_ff @(posedge clk)
 	begin
@@ -305,18 +320,32 @@ module holly_pvr
 			lg_on <= 1'b0; lg_pend <= 1'b0; lg_mdclr <= 1'b1;
 		end
 		if (ev_spg[0] && lg_pend) begin lg_pend <= 1'b0; lg_mdclr <= 1'b1; end
+		if (lg_calc == 2'd2)
+		begin
+			lg_px <= 20'(lg_dx) * (lg_t ? (lg_xl ? 20'd1067 : 20'd889) : (lg_xl ? 20'd915 : 20'd1018));
+			lg_py <= 18'(lg_dy) * (lg_t ? (lg_yl ? 18'd527 : 18'd502) : (lg_yl ? 18'd930 : 18'd934));
+			lg_calc <= 2'd1;
+		end
+		if (lg_calc == 2'd1)
+		begin
+			lg_line <= (lg_yl ? (lg_t ? 10'd152 : 10'd300) - {2'd0, lg_py[17:10]} : (lg_t ? 10'd152 : 10'd300) + {2'd0, lg_py[17:10]})
+				^ {9'd0, lg_flip[1]};
+			lg_hpos <= (lg_xl ? (lg_t ? 10'd620 : 10'd695) - lg_px[19:10] : (lg_t ? 10'd620 : 10'd695) + lg_px[19:10])
+				^ {9'd0, lg_flip[0]};
+			lg_flip <= lg_flip + 2'd1;
+			lg_on <= 1'b1;
+			lg_calc <= 2'd0;
+		end
 		if (lg_set)
 		begin
 			lg_pend <= 1'b1;
-			lg_on <= !lg_off;
-			if (!lg_off)
-			begin
-				lg_line <= ((spg_control[4] ? {2'd0, lg_y[8:1]} : {1'b0, lg_y}) + spg_vblank_int[25:16]) ^ {9'd0, lg_flip[1]};
-				lg_hpos <= (lg_x + 10'd286) ^ {9'd0, lg_flip[0]};
-				lg_flip <= lg_flip + 2'd1;
-			end
+			lg_on <= 1'b0;
+			lg_calc <= lg_off ? 2'd0 : 2'd2;
+			lg_xl <= lg_x < 10'd320; lg_dx <= 9'(lg_x < 10'd320 ? 10'd320 - lg_x : lg_x - 10'd320);
+			lg_yl <= lg_y < 9'd240;  lg_dy <= 8'(lg_y < 9'd240 ? 9'd240 - lg_y : lg_y - 9'd240);
+			lg_t <= spg_control[4] | lg_t15;
 		end
-		if (rst) begin lg_on <= 1'b0; lg_pend <= 1'b0; lg_tline <= '0; lg_tpos <= '0; lg_flip <= '0; end
+		if (rst) begin lg_on <= 1'b0; lg_pend <= 1'b0; lg_calc <= '0; lg_tline <= '0; lg_tpos <= '0; lg_flip <= '0; end
 	end
 	// how far the counter is past SPG_VBLANK.vstart (modulo the lines)
 	always_comb dvb = (scanline >= spg_vblank[9:0]) ? scanline - spg_vblank[9:0] : scanline + spg_load[25:16] + 10'd1 - spg_vblank[9:0];

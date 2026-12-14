@@ -74,7 +74,9 @@ def folder(out, game):
     return os.path.join(d, '_alternatives', '_' + NAMES[parent]) if game in PARENT else d
 # Each game's buttons, cabinet button 1 to 5 (the core's A to E: Atomiswave SHOT1-3 and SHOT4-5), with a default
 # place on a pad for each (MiSTer's names: A right, B bottom, X top, Y left). The MRA's <buttons> names them in the
-# OSD and hides the others ("-"): only what the game uses can be mapped. From flycast's per-game input names,
+# OSD and hides the others ("-"): only what the game uses can be mapped. MiSTer gives the defaults to the shown names
+# in turn, so a "-" has no default (Maximum Speed's had one until 2026-12-14: its gas was on Y and Start on B, the
+# owner's report that no button worked). From flycast's per-game input names,
 # the publishers' panel pictures and manuals (docs/core.md lists the sources).
 # Not listed: no reliable source (the core's A to E stay). A game with no buttons has only Start and Coin (its
 # controller, a wheel, gun, trackball or touch panel, is not in the core yet).
@@ -98,7 +100,7 @@ BUTTONS = {
     'xtrmhunt': (('Trigger', 'Pump'), ('A', 'B')), 'xtrmhnt2': (('Trigger', 'Pump'), ('A', 'B')),
     'rangrmsn': (('Trigger', 'Pump'), ('A', 'B')), 'claychal': (('Trigger', 'Pump'), ('A', 'B')),
     'sprtshot': (('Trigger', 'Pump'), ('A', 'B')), 'ftspeed': (('Boost', 'Gas', 'Brake'), ('Y', 'A', 'B')),
-    'blokpong': ((), ()), 'maxspeed': (('-', 'Gas', 'Brake'), ('Y', 'A', 'B')), 'salmankt': ((), ()), 'vfurlong': ((), ()),
+    'blokpong': ((), ()), 'maxspeed': (('-', 'Gas', 'Brake'), ('A', 'B')), 'salmankt': ((), ()), 'vfurlong': ((), ()),
     # no reliable description of their controls: the core's own names and places, so that Test and Service have no
     # default place here either (as in every other game's MRA)
     'anmlbskt': (('A', 'B', 'C', 'D', 'E'), ('A', 'B', 'X', 'Y', 'R')),
@@ -110,15 +112,17 @@ BUTTONS = {
 # The header's fourth word, the game's controls for the core (Atomiswave.sv's hdr_flags): bit 0 the light-gun games
 # (guns on Maple buses 2 and 3, flycast's createAtomiswaveDevices; rtl/aw_guns.sv); bits 2:1 the games that read
 # analogue axes from controllers on buses 2 and 3: 1 paddles (Block Pong-Pong), 2 a wheel and pedals (the driving
-# games; the pedals are buttons 2 and 3). A clone has its parent's.
+# games; the pedals are buttons 2 and 3); bit 3 the gun games whose gun library takes its 15 kHz table in every video
+# mode (rtl/holly_pvr.sv: the place the gun reports). A clone has its parent's.
 GUNS = {'xtrmhunt', 'xtrmhnt2', 'rangrmsn', 'claychal', 'sprtshot'}
+GUNS_15K = {'xtrmhunt', 'xtrmhnt2', 'claychal'}
 PADDLES = {'blokpong'}
 WHEELS = {'ftspeed', 'maxspeed'}
 
 
 def flags(game):
     g = PARENT.get(game, game)
-    return 1 if g in GUNS else 2 if g in PADDLES else 4 if g in WHEELS else 0
+    return (9 if g in GUNS_15K else 1) if g in GUNS else 2 if g in PADDLES else 4 if g in WHEELS else 0
 
 
 def buttons(game):
