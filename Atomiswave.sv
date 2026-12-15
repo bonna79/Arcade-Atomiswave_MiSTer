@@ -117,6 +117,7 @@ localparam CONF_STR = {
 	"T[11],Save NVRAM;",
 	"T[12],Service menu;",
 	"O[15],Speed monitor,Off,On;",
+	"O[20],Elastic vblank,On,Off;",
 	"-;",
 	"H2O[46:45],Crosshair,Off,P1,P2,P1+P2;",
 	"H3O[48:47],P1 stick,Auto,Aim,D-pad;",
@@ -355,7 +356,7 @@ aw_sys #(.PCLK_NUM(55), .PCLK_DEN(81), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
 	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(~pll_locked), .rst(hold), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
 	.pad(pad), .pad_present(4'b0011), .coin(coin), .gun_aim(gun_aim), .gun_trig(gun_trig), .pad_axis(pad_axis), .hdr_flags(hdr_flags),
-	.p240(1'b0), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(~gun_game), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
+	.p240(1'b0), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(~gun_game && !status[20]), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
 	.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
 	.audio_l, .audio_r,
 	.ld_we(1'b0), .ld_addr(26'd0), .ld_data(64'd0), .ld_be(8'd0), .ld_busy(),
