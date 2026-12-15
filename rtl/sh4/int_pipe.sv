@@ -874,6 +874,15 @@ always_comb begin
     wb_v_e = wb_mvw ? {wb_fmov ? mv_src[31] : wb_fm == 4'h4 && !mv_src[31], mv_src[30:0]} : wb_r_e;
     wb_v_o = wb_mvw ? {wb_fmov ? mv_src[31] : wb_fm == 4'h4 && !mv_src[31], mv_src[30:0]} : wb_r_o;
 end
+//WB's one-register word as its readers take it (wb_f), the file's write word without what only PR = 1 writes (2026-12-15):
+//its readers (wbf_ed, wbf_od: the single unit's, the divider's and a single FCMP's operands) run with PR = 0 only, and
+//FPSCR.PR now is the PR of WB's instruction (only an FPSCR writer changes it, and an FPU reader waits in ID until that
+//writer is in WB): so while WB writes FCNVSD's pair, a double's (dpu_res) or FABS's DRn with PR = 1, no reader is in MA
+//(checked in simulation below). Neither FPUL's conversion nor the double's result nor PR is on the forwarded word's way
+//to an FCMP's T (20261215a seed 13 missed the CPU clock from fpul_r, seed 6 from fpscr_r[19], into r_t).
+wire    [31:0]  mv_srf  = (wb_fmov ? wb_fm[0] : wb_fn[0]) ? fr_mv_o : fr_mv_e;
+wire    [31:0]  wb_f    = wb_mvw ? {wb_fmov ? mv_srf[31] : wb_fm == 4'h4 && !mv_srf[31], mv_srf[30:0]} :
+                          wb_fm == 4'h0 ? fpul_r : wb_fm == 4'h9 ? 32'h3F80_0000 : 32'd0;
 //WB's words into the halves this clock, as the write below takes them, from the packet's registered fields (wb_he,
 //wb_ho say whether; no commit in it: a WB the redirect drops takes its readers with it): for the units' operands
 logic   [3:0]   wbf_ea, wbf_oa;
@@ -886,7 +895,7 @@ always_comb begin
         wbf_ea = {wb_fr ^ wb_fn[0], wb_fn[3:1]}; wbf_ed = fr_mv_e; wbf_od = fr_mv_o;
     end
     else begin
-        wbf_ea = {wb_fr, wb_fn[3:1]}; wbf_ed = wb_v_e; wbf_od = wb_v_o;
+        wbf_ea = {wb_fr, wb_fn[3:1]}; wbf_ed = wb_f; wbf_od = wb_f;     //(wb_f: as wb_v_e, wb_v_o have it with PR = 0)
     end
     wbf_oa = wbf_ea;
 end
@@ -3900,6 +3909,13 @@ logic           dpu_busy, dpu_fin, dpu_t;
 logic   [63:0]  dpu_res;
 wire            dpu_go       = fpu_arith_ma && ma_dbl && ma_quiet && !dpu_busy && !dpu_fin && !fpu_kill;
 wire            dpu_cpl      = fpu_arith_ma && ma_dbl && dpu_fin;
+//(wb_f's premise, above: no single-precision FPU reader in MA while PR = 1; FSCA reads FPUL only)
+// synthesis translate_off
+always_ff @(posedge i_CLK)
+    if(i_RST_n && exma.valid && !exma.fault && exma.fpu_op == FOP_ARITH && fpscr_r[19] && !ma_dbl &&
+       exma.inst[7:0] != 8'hFD)
+        $fatal(1, "int_pipe: a single-precision FPU reader in MA with FPSCR.PR = 1: inst=%04x", exma.inst);
+// synthesis translate_on
 wire            fcmp_ok      = fcmp_sok && !ma_pr;                     //a double FCMP completes by dpu_cpl
 wire            div_go       = fpu_arith_ma && ma_div && !bgf_busy && !bgd_busy;
 wire            div_bg_go    = !fpu_kill && div_go;
