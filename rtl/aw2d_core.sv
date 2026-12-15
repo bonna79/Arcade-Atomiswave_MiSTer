@@ -364,7 +364,8 @@ module aw2d_core #(
     reg signed [31:0] q1_u, q2_u, q3_u, q4_u, q5_u, q1_vv, q2_vv, q3_vv, q4_vv, q5_vv;
     reg   [4:0]  q1_p, q2_p, q3_p, q4_p, q5_p;
     reg   [5:0]  q1_shu, q2_shu, q3_shu, q4_shu, q1_shv, q2_shv, q3_shv, q4_shv;   // the pixel's primitive's shifts
-    reg  [30:0]  q1_zn;
+    reg  [30:0]  q1_zc;             // the depth, its leading one at q1_p: shifted up to bit 30 in Q2 (from the NAOMI
+                                    // core, 2026-12-05 there: the search and the shift in one clock were too slow)
     reg  [17:0]  q2_zm, q2_r0, q3_r0, q4_r0;
     reg  [35:0]  q3_t;
     reg signed [44:0] q4_rd;
@@ -393,10 +394,11 @@ module aw2d_core #(
             psat = (y < -60'sd8388608) ? 24'h800000 : (y > 60'sd8388607) ? 24'h7fffff : y[23:0];
         end
     endfunction
+    wire [30:0]  q1_zn = q1_zc << (5'd30 - q1_p);
     always_ff @(posedge clk) begin
         if (fen) begin
             q1_v <= c_persp && w_valid; q1_sb <= sb0; q1_u <= cur[0]; q1_vv <= cur[1];
-            q1_p <= zc_p; q1_zn <= zc[30:0] << (5'd30 - zc_p); q1_shu <= shu; q1_shv <= shv;
+            q1_p <= zc_p; q1_zc <= zc[30:0]; q1_shu <= shu; q1_shv <= shv;
             q2_v <= q1_v; q2_sb <= q1_sb; q2_u <= q1_u; q2_vv <= q1_vv; q2_p <= q1_p;
             q2_zm <= q1_zn[30:13]; q2_r0 <= rtab[q1_zn[29:20]]; q2_shu <= q1_shu; q2_shv <= q1_shv;
             q3_v <= q2_v; q3_sb <= q2_sb; q3_u <= q2_u; q3_vv <= q2_vv; q3_p <= q2_p;
@@ -419,7 +421,10 @@ module aw2d_core #(
     // Two pixels' room before the texture unit: the walker (and the stages above) advance on a registered "not full"
     // rather than on the texture unit taking the pixel in the same clock, whose answer comes late (its cache test).
     localparam FBW = 48 + SB;
-    reg  [FBW-1:0] fbf [0:1];
+    // u and v in registers, the side band in a memory (from the NAOMI core, 2026-12-05 there: in one memory, an MLAB,
+    // its read came ~2.6 ns after the clock and headed the texture unit's F0 paths)
+    reg  [SB-1:0] fbf [0:1];
+    reg    [47:0] fbuv0, fbuv1;
     reg   [1:0]  fb_n;
     reg          fb_rp, fb_wp;
     wire         fb_in_v = c_persp ? q8_v : w_valid;
@@ -431,10 +436,12 @@ module aw2d_core #(
     wire [FBW-1:0] fb_in = c_persp ? {q8_u, v_lim, q8_sb} : {cur[0][31:8], v_lim, sb0};
     wire         fb_push = fen && fb_in_v;
     wire         fb_pop  = fb_n != 2'd0 && tx_rdy;
-    wire [FBW-1:0] fb_q  = fbf[fb_rp];
+    wire [FBW-1:0] fb_q  = {fb_rp ? fbuv1 : fbuv0, fbf[fb_rp]};
     assign       fen     = fb_n != 2'd2;
     always_ff @(posedge clk) begin
-        if (fb_push) fbf[fb_wp] <= fb_in;
+        if (fb_push) fbf[fb_wp] <= fb_in[SB-1:0];
+        if (fb_push && !fb_wp) fbuv0 <= fb_in[FBW-1:SB];
+        if (fb_push && fb_wp) fbuv1 <= fb_in[FBW-1:SB];
         fb_wp <= fb_wp ^ fb_push;
         fb_rp <= fb_rp ^ fb_pop;
         fb_n  <= fb_n + {1'b0, fb_push} - {1'b0, fb_pop};

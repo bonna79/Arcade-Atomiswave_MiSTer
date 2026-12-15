@@ -229,9 +229,12 @@ module aw2d_tex #(
     wire        cb_start;           // a codebook is to be loaded
     wire [20:0] w_addr;
     wire        d_grant  = d_req && can_alloc;
-    wire        cb_grant = cb_start && !rq_full && !d_grant;
-    wire        f_grant  = f_miss && can_alloc && !d_req && !cb_grant;
+    // One request a clock: the back's line first, then the front's, then a codebook (from the NAOMI core). The codebook
+    // comes last so that its lookup (sixteen tag compares) is not on the path of the line requests or of the walker's
+    // i_ready.
+    wire        f_grant  = f_miss && can_alloc && !d_req;
     wire        alloc    = d_grant || f_grant;
+    wire        cb_grant = cb_start && !rq_full && !alloc;
     wire [17:0] al       = d_req ? d_line : f_line;
 
     // A line's first beat marks its place in the cache as pending for it again, and its last beat as valid. A line
