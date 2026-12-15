@@ -1815,6 +1815,9 @@ logic           ex_advance;       //executed packet transfers into EX/MA
 logic           data_response;    //accepted MA request returned data or a fault
 logic           ex_data_req_valid;//EX AGU request presented before EX/MA captures
 logic           ex_data_req_accept;//EX AGU request accepted (driven by u_ma_seq)
+//The advance loop's late selects (made with the rails before the running T, used before them): the IF/ID data
+//cluster's and the hz_*_id flops' pair_serve / ifid_ld.
+(* keep *) logic pair_serve_dat, ifid_ld_dat, pair_serve_hz, ifid_ld_hz;
 logic           early_d_req_valid;//EX primary (first) data request is meaningful
 logic           wb_fault_pending; //registered fault will flush younger work this edge
 logic           mac_dsp_operation;//current EX/MA packet needs the pipelined DSP
@@ -3320,8 +3323,7 @@ wire            ifid_clr  = redir_eff;
 wire            ifid_clr_u = ifid_clr && !tgt_pend;   //clear that also blocks the insert
 wire            ifid_ld   = !i_REDIRECT_VALID && !wb_fault_kill && !ifid_clr_u &&
                             if_accept && !fetch_drop;               //response insert into IF/ID
-(* keep *) wire ifid_ld_dat = !i_REDIRECT_VALID && !wb_fault_kill && !ifid_clr_u &&
-                    if_accept && !fetch_drop;   //data-cluster CE duplicate (placement-local)
+//(its data-cluster CE copy, ifid_ld_dat, and the hz_*_id flops' ifid_ld_hz: late selects, see the advance rails)
 
 //Pair slot events. Capture = the response inserts into IF/ID this edge AND pairs
 //(ifid_ld already folds every kill term); at that edge fetch_pc == the sibling's PC
@@ -3534,9 +3536,9 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         hz_st_id <= 5'd8;
     end
     else begin if(cen) begin
-        hz_a_id  <= pair_serve ? hz_a_pair  : ifid_ld ? hz_a_rsp  : hz_a_hold;
-        hz_b_id  <= pair_serve ? hz_b_pair  : ifid_ld ? hz_b_rsp  : hz_b_hold;
-        hz_st_id <= pair_serve ? hz_st_pair : ifid_ld ? hz_st_rsp : hz_st_hold;
+        hz_a_id  <= pair_serve_hz ? hz_a_pair  : ifid_ld_hz ? hz_a_rsp  : hz_a_hold;
+        hz_b_id  <= pair_serve_hz ? hz_b_pair  : ifid_ld_hz ? hz_b_rsp  : hz_b_hold;
+        hz_st_id <= pair_serve_hz ? hz_st_pair : ifid_ld_hz ? hz_st_rsp : hz_st_hold;
     end end
 end
 // synthesis translate_off
@@ -3861,7 +3863,17 @@ wire            fpu_go       = fpu_arith_ma && !fpu_started && (!bgf_busy || (ma
 //there): once no result is in the main unit's background and no division writes one of their registers, all their
 //operands are in the file (fcmp_ok). Their T leaves MA with the packet into the running T (r_t).
 wire            ma_fcmp      = fpu_is_fcmp(exma.inst);
-wire            fcmp_ok      = (!bgf_busy || main_wr_now) && !div_cf;   //(the written result forwarded: fpu_opnd)
+logic           fc_wbhit_q;     //WB writes one of this FCMP's registers in its first MA clock (below, at fc_a)
+wire            fcmp_ok      = (!bgf_busy || main_wr_now) && !div_cf && !fc_wbhit_q;   //(the written result forwarded: fpu_opnd)
+wire    [2:0]   id_fc_m      = idex.inst[7:5], id_fc_n = idex.inst[11:9];
+wire            ex_fc_wr     = exma.valid &&
+                               ((exma.fpu_op == FOP_DATA && !exma.fpu_dst[5] &&
+                                 (exma.fpu_dst[3:1] == id_fc_m || exma.fpu_dst[3:1] == id_fc_n)) ||
+                                (exma.fpu_op == FOP_INT && (exma.inst[11:9] == id_fc_m || exma.inst[11:9] == id_fc_n)));
+always_ff @(posedge i_CLK or negedge i_RST_n) begin
+    if(!i_RST_n) fc_wbhit_q <= 1'b0;
+    else         fc_wbhit_q <= ex_advance && idex.fpu_op == FOP_ARITH && fpu_is_fcmp(idex.inst) && ex_fc_wr;
+end
 wire            div_go       = fpu_arith_ma && ma_div && !bgf_busy && !bgd_busy;
 wire            div_bg_go    = !fpu_kill && div_go;
 wire            bgd_kill     = bgd_armed && i_REDIRECT_VALID;
@@ -3993,10 +4005,13 @@ wire    [127:0] fpu_fvm = fr_fvm;
 //the main unit's single result (fpu_opnd; an FCMP never compares while a vector result waits: fcmp_ok) and WB's.
 wire    [4:0]   fc_ra = {ma_fb, ma_fm};
 wire    [4:0]   fc_rb = {ma_fb, ma_fn};
-wire    [31:0]  fc_a  = fpu_wbf(fc_ra, fpu_opnd(fc_ra, fpu_fvm[32 * ma_fm[1:0] +: 32], op_bgwr && !bgf_dst[5], bgf_dst,
-                                                fpu_res, 128'd0), wb_he, wbf_ea, wbf_ed, wb_ho, wbf_oa, wbf_od);
-wire    [31:0]  fc_b  = fpu_wbf(fc_rb, fpu_opnd(fc_rb, fpu_fvn[32 * ma_fn[1:0] +: 32], op_bgwr && !bgf_dst[5], bgf_dst,
-                                                fpu_res, 128'd0), wb_he, wbf_ea, wbf_ed, wb_ho, wbf_oa, wbf_od);
+//No WB forward into an FCMP (from the NAOMI core, 2026-12-06 there): WB's word and its hit were late inputs into T.
+//An FCMP whose operand WB writes as it enters MA waits that clock instead (fc_wbhit_q, in fcmp_ok) and reads the
+//written register from the file in the next; the hit is registered, from the packet then in MA against the FCMP's two
+//register pairs, either bank (a superset: a wait too many costs a clock, never a wrong T). Only that FCMP: after its
+//first MA clock nothing new is in WB behind it.
+wire    [31:0]  fc_a  = fpu_opnd(fc_ra, fpu_fvm[32 * ma_fm[1:0] +: 32], op_bgwr && !bgf_dst[5], bgf_dst, fpu_res, 128'd0);
+wire    [31:0]  fc_b  = fpu_opnd(fc_rb, fpu_fvn[32 * ma_fn[1:0] +: 32], op_bgwr && !bgf_dst[5], bgf_dst, fpu_res, 128'd0);
 wire            fcmp_t = fcmp_res(fc_a, fc_b, exma.inst[0]);
 // synthesis translate_off
 always_ff @(posedge i_CLK) begin
@@ -4777,7 +4792,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         //local keep duplicate), halving the deep CE net's fanout.
         if(ifid_zero)    ifid.valid <= 1'b0;
         else if(ifid_ld || pair_serve) ifid.valid <= 1'b1;
-        if(pair_serve) begin
+        if(pair_serve_dat) begin
             //Held sibling insert: register-sourced, exclusive with the response insert.
             ifid.pc          <= pair_pc;
             ifid.inst        <= pair_inst;
@@ -4929,12 +4944,61 @@ wire            t_fc_we  = !i_REDIRECT_VALID && !t_rte && t_ma_we && exma.fpu_op
 //clock after the FCMP leaves MA at the soonest, when the deposit is in. A newer writer wins over the late deposit: EX's
 //T at the edge the FCMP leaves (fcq_we not set), or any writer of the clock after (redirect, RTE, EX, MA's RMW).
 logic           fcq_we, fcq_t;
-(* keep *) wire t_base   = i_REDIRECT_VALID ? i_SR[0] : t_rte ? i_SSR[0] :
-                           (t_ma_we && exma.mem_op == MEM_RMW) ? ma_result.t_data :
-                           fcq_we ? fcq_t :
-                           (!exma.valid && !mawb.valid) ? i_SR[0] : r_t;
-(* keep *) wire t_pre    = t_ex_we ? t_ex_rest : t_base;
-(* keep *) wire t_mag_we = t_ex_we && cmp_mag;
+//
+//THE ADVANCE RAILS (from the NAOMI core's int_pipe, 2026-12-05 there; ported 2026-12-15 with this core's late FCMP
+//deposit in T). Two late inputs carry the operand cache's hit into the advance loop: ma_complete (the hit response)
+//and ex_data_req_accept (the cache taking EX's request, its ready behind the same hit). From them to T, and to the
+//IF/ID packet's load selects, were 4-5 LUT levels (exma_allow, idex_allow, i_rsp_ready / ex_advance, then the
+//selects): the central chain of the 115.7 MHz paths. Here each of those selects is made four times, the two inputs
+//fixed at 0 and 1 (rail {mc, acc}), from the early terms, and the two pick the rail in one LUT at the end. Exact
+//whatever else is late: the rail picked is the one made with the true values (Shannon), the same expressions as the
+//originals, which stay for everything else; sim-checked below against them every clock.
+logic   [3:0]   rl_t_pre, rl_t_mag_we, rl_ifid_ld, rl_pair_serve;
+genvar g_rl;   //(Quartus 17: a generate region, the genvar outside it)
+generate for(g_rl = 0; g_rl < 4; g_rl = g_rl + 1) begin : g_adv_rail
+    localparam MC = (g_rl >= 2), ACC = (g_rl % 2 == 1);    //rail g_rl = {mc, acc} (1-bit compares)
+    wire exma_allow_r  = !exma.valid || MC;
+    wire id_hazard_r   = id_hazard_early || (hz_ld_exma_hit && !MC);
+    wire ex_complete_r = (!idex.valid || !idex.branch_delayed || (ifid.valid && !id_hazard_r)) &&
+                         (!(early_d_req_base && exma_allow_r) || ACC);
+    wire idex_allow_r  = !idex.valid || (ex_complete_r && exma_allow_r);
+    wire id_issue_r    = ifid.valid && idex_allow_r && !id_hazard_r && !fault_hold && !wb_kill_issue &&
+                         !(btbf_cancel_base && exma_allow_r);
+    wire id_consume_r  = id_issue_r && !id_split_first;
+    wire split_keep_r  = id_issue_r && id_split_first;
+    wire ex_advance_r  = idex.valid && ex_complete_r && exma_allow_r && !wb_kill_issue;
+    wire redir_eff_r   = (ex_advance_r && idex.branch_op != BR_NONE && branch_taken && !pred_ok_nd && !pred_ok_d) ||
+                         (ex_advance_r && ex_repair);
+    wire i_rsp_ready_r = fetch_pending &&
+                         (fetch_drop || ((!ifid.valid || id_consume_r) && !pair_ready && !(tgt_pend && !tgt_open)) ||
+                          i_REDIRECT_VALID || (redir_eff_r && !(split_keep_r && tgt_pend)));
+    wire ifid_clr_u_r  = redir_eff_r && !tgt_pend;
+    (* keep *) wire ifid_ld_r = !i_REDIRECT_VALID && !wb_fault_kill && !ifid_clr_u_r &&
+                                i_rsp_valid && i_rsp_ready_r && !fetch_drop;
+    (* keep *) wire pair_serve_r = pair_ready && !i_REDIRECT_VALID && !wb_fault_kill && !redir_eff_r &&
+                                   (!ifid.valid || id_consume_r);
+    wire t_rte_r   = ex_advance_r && idex.event_rte;
+    wire t_ex_we_r = !i_REDIRECT_VALID && !t_rte_r && ex_advance_r && alu_t_we;
+    wire t_ma_we_r = MC && exma.valid && !exma.fault && !wb_fault_pending && ma_result.t_we;
+    wire t_base_r  = i_REDIRECT_VALID ? i_SR[0] : t_rte_r ? i_SSR[0] :
+                     (t_ma_we_r && exma.mem_op == MEM_RMW) ? ma_result.t_data :
+                     fcq_we ? fcq_t :
+                     (!exma.valid && !mawb.valid) ? i_SR[0] : r_t;
+    (* keep *) wire t_pre_r    = t_ex_we_r ? t_ex_rest : t_base_r;
+    (* keep *) wire t_mag_we_r = t_ex_we_r && cmp_mag;
+    assign rl_ifid_ld[g_rl]    = ifid_ld_r;
+    assign rl_pair_serve[g_rl] = pair_serve_r;
+    assign rl_t_pre[g_rl]      = t_pre_r;
+    assign rl_t_mag_we[g_rl]   = t_mag_we_r;
+end endgenerate
+wire    [1:0]   adv_late = {ma_complete, ex_data_req_accept};
+assign  ifid_ld_dat    = rl_ifid_ld[adv_late];
+assign  pair_serve_dat = rl_pair_serve[adv_late];
+assign  ifid_ld_hz     = rl_ifid_ld[adv_late];
+assign  pair_serve_hz  = rl_pair_serve[adv_late];
+//T: the rails pick t_pre and t_mag_we; t_mag (EX's own late compare) stays last, at the register.
+(* keep *) wire t_pre    = rl_t_pre[adv_late];
+(* keep *) wire t_mag_we = rl_t_mag_we[adv_late];
 wire            r_t_d    = t_mag_we ? t_mag : t_pre;
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin
@@ -4971,6 +5035,11 @@ end
 always_ff @(posedge i_CLK) begin
     if(i_RST_n && !fcq_we && r_t !== r_t_old)
         $fatal(1, "the running T differs from the original order's: r_t=%b old=%b", r_t, r_t_old);
+    //the advance rails' picks against the originals (they are the same expressions, the late inputs fixed)
+    if(i_RST_n && cen && (ifid_ld_dat !== ifid_ld || ifid_ld_hz !== ifid_ld ||
+                          pair_serve_dat !== pair_serve || pair_serve_hz !== pair_serve))
+        $fatal(1, "an advance rail's pick differs from the original: ifid_ld=%b/%b pair_serve=%b/%b (mc=%b acc=%b)",
+               ifid_ld_dat, ifid_ld, pair_serve_dat, pair_serve, ma_complete, ex_data_req_accept);
     if(i_RST_n && fcq_we && idex.valid && pd_route(idex.inst).reads_t)
         $fatal(1, "a T reader in EX while an FCMP's T is still due: inst=%04x", idex.inst);
 end
