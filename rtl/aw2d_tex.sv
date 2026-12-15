@@ -66,6 +66,10 @@ module aw2d_tex #(
     input             c_bilu,       // filtering across u
     input             c_bilv,       // filtering across v
     input             c_fill,       // a texel with alpha 0 takes the colour of its partner across v
+    // What the back reads, in two banks: {fill, VQ, palette select, format}. A pixel's bank is the side band's top
+    // bit; the settings above are the front's (the pixel being taken in).
+    input      [10:0] k_cfg0,
+    input      [10:0] k_cfg1,
     // codebooks
     input             cb_need,      // the primitive at c_addr is VQ and about to be drawn (held until cb_ready)
     output            cb_ready,     // its codebook is loaded
@@ -79,6 +83,7 @@ module aw2d_tex #(
     output reg [31:0] o_argb,       // white for a pixel without texture
     output  [SBW-1:0] o_sb,
     output            busy,         // a pixel is inside
+    output            f_busy,       // a pixel is in the front (F0), before the queue
     output            fetching,     // a line or a codebook is on its way
     input       [1:0] pal_ctrl,     // palette entry format: 0 ARGB1555, 1 RGB565, 2 ARGB4444, 3 ARGB8888
     input             pal_we,
@@ -362,6 +367,14 @@ module aw2d_tex #(
         assign a1[gj] = q1[SBW + 23 * gj +: 23];
     end endgenerate
 
+    // the back's settings, by the bank of the pixel in B2, B4 and B5
+    wire [10:0] kc2 = sb2[SBW-1] ? k_cfg1 : k_cfg0;
+    wire [10:0] kc4 = sb4[SBW-1] ? k_cfg1 : k_cfg0;
+    wire [10:0] kc5 = sb5[SBW-1] ? k_cfg1 : k_cfg0;
+    wire        ispal2 = kc2[2:0] == 3'd5 || kc2[2:0] == 3'd6;
+    wire        pal4_4 = kc4[2:0] == 3'd5;
+    wire        ispal5 = kc5[2:0] == 3'd5 || kc5[2:0] == 3'd6;
+
     // the tags of the four texels' lines, and the hit test: a texel is there when its line is and its lane was read
     // at its word
     wire  [9:0] ta [0:3];
@@ -378,6 +391,7 @@ module aw2d_tex #(
     assign      o_en_lo = ben_lo;
     assign      o_valid = v8;
     assign      o_sb   = sb8;
+    assign      f_busy = f0_v;
     assign      busy   = f0_v || !q_empty || v1 || v2 || v3 || v4 || v5 || v6 || v7 || v8;
 
     // What is read: the pixel coming into B2, or while B2 waits, the one in B2. A lane is read at the word of the
@@ -469,13 +483,12 @@ module aw2d_tex #(
     endfunction
 
     // the palette, four copies; the address is made in B4 so that the entry is there in B6
-    wire        ispal = pal4 || pal8;
     wire [15:0] t4d [0:3];
     wire [31:0] pq_x [0:3];
     generate for (gj = 0; gj < 4; gj = gj + 1) begin : g_pal
-        assign t4d[gj] = c_vq ? cq[{quad4[2 * gj +: 2], 4'd0} +: 16] : d4[gj];
+        assign t4d[gj] = kc4[9] ? cq[{quad4[2 * gj +: 2], 4'd0} +: 16] : d4[gj];
         wire  [3:0] t4n = nib4[gj] ? t4d[gj][7:4] : t4d[gj][3:0];
-        wire  [9:0] ra  = pal4 ? {c_palsel, t4n} : {c_palsel[5:4], t4d[gj][7:0]};
+        wire  [9:0] ra  = pal4_4 ? {kc4[8:3], t4n} : {kc4[8:7], t4d[gj][7:0]};
         reg  [31:0] mem [0:1023];
         reg  [31:0] q;
         always_ff @(posedge clk) begin
@@ -490,11 +503,11 @@ module aw2d_tex #(
     wire [31:0] c5e [0:3];
     wire [31:0] c5f [0:3];
     generate for (gj = 0; gj < 4; gj = gj + 1) begin : g_exp
-        assign c5e[gj] = !t5 ? 32'hffffffff : ispal ? pq_x[gj] : expand(d5[gj], c_fmt[1:0]);
+        assign c5e[gj] = !t5 ? 32'hffffffff : ispal5 ? pq_x[gj] : expand(d5[gj], kc5[1:0]);
     end endgenerate
     generate for (gj = 0; gj < 4; gj = gj + 1) begin : g_fill
         wire [31:0] mate = c5e[gj ^ 2];
-        assign c5f[gj] = (c_fill && c5e[gj][31:24] == 8'd0 && mate[31:24] != 8'd0) ? {8'd0, mate[23:0]} : c5e[gj];
+        assign c5f[gj] = (kc5[10] && c5e[gj][31:24] == 8'd0 && mate[31:24] != 8'd0) ? {8'd0, mate[23:0]} : c5e[gj];
     end endgenerate
 
     // the filter: per channel, row 0 and row 1 across u, then across v, rounded once
@@ -538,7 +551,7 @@ module aw2d_tex #(
                 // B2 -> B3
                 v3 <= v2; t3 <= t2; nib3 <= nib2; quad3 <= quad2; fu3 <= fu2; fv3 <= fv2; sb3 <= sb2;
                 for (int i = 0; i < 4; i = i + 1) begin
-                    d3[i]  <= ispal ? {8'd0, ba[i]} : wa[i];
+                    d3[i]  <= ispal2 ? {8'd0, ba[i]} : wa[i];
                     cba[i] <= {cb_cur, cbc[i]};
                 end
                 // B3 -> B4

@@ -226,6 +226,16 @@ module aw2d_core #(
     wire         c_trl      = ctl[60] && !presort;
     wire  [2:0]  c_zmode    = ctl[15:13];
     wire  [1:0]  c_shade    = ctl[17:16];
+    // Two banks of the settings the stages after the walker read (2026-12-15: Hokuto no Ken's fights spent 9.5% of a
+    // field waiting for one primitive's pixels to get through before the next, with other settings, could start; its
+    // sprites are each a texture of their own). A primitive with other settings takes the bank its predecessor does
+    // not use, as soon as the stages before the texture unit's queue are empty and no pixel of that bank is still on
+    // its way; every pixel carries its bank (kb, beside it) and each stage reads its pixel's bank.
+    reg          kb;                        // the walker's primitive's bank
+    reg  [63:0]  bk_ctl [0:1];
+    reg  [31:0]  bk_depth [0:1];
+    reg  [23:0]  bk_ofs [0:1];
+    reg   [6:0]  bk_n [0:1];                // pixels of each bank between the buffer before the texture unit and stage 9
 
     // the part of the primitive in this tile's lines
     wire  [9:0]  tx0 = {tx, 5'd0};
@@ -272,7 +282,7 @@ module aw2d_core #(
     wire         ben;                       // the stages after the texel advance, up to the tile buffer's read
     wire         ben_lo;                    // the stages after that read (they go on while the read waits: hold)
     reg          hold;
-    wire         tex_busy, tex_fetching;
+    wire         tex_busy, tex_fetching, tex_fbusy;
     wire         cb_need, cb_ready;         // the primitive's VQ codebook: wanted, loaded
     wire         covered = !c_tri || !(cur[6][31] || cur[7][31] || cur[8][31]);
     // A run of pixels of a triangle's line that one edge has below zero at both its ends is outside: the walker
@@ -327,8 +337,8 @@ module aw2d_core #(
     // what travels beside the texel: the depth plane's exponent and value, place in the tile, colour (the exponent
     // differs from triangle to triangle of a model, so it goes with the pixel: the next primitive can start while the
     // last one's pixels are still on their way)
-    localparam SB = TA + 72;
-    wire [SB-1:0] sb0 = {zexp, cur[9], wy[ROWB + LINE_STEP - 2 : LINE_STEP - 1], wx[4:0], w_argb};
+    localparam SB = TA + 73;
+    wire [SB-1:0] sb0 = {kb, zexp, cur[9], wy[ROWB + LINE_STEP - 2 : LINE_STEP - 1], wx[4:0], w_argb};
 
     // ------------------------------------------------------------------------------------------------ perspective
     // A primitive in perspective has planes of U = u / w and V = v / w (texels with 12 fraction bits times the depth,
@@ -448,8 +458,10 @@ module aw2d_core #(
         .c_addr(tex_addr), .c_fmt(ctl[34:32]), .c_vq(ctl[35]), .c_vqmip(ctl[56]), .c_twid(ctl[36]), .c_su(ctl[39:37]), .c_sv(ctl[42:40]),
         .c_clampu(ctl[43]), .c_clampv(ctl[44]), .c_flipu(ctl[45]), .c_flipv(ctl[46]), .c_palsel(ctl[52:47]),
         .c_bilu(ctl[53]), .c_bilv(ctl[54]), .c_fill(ctl[55]),
+        .k_cfg0({bk_ctl[0][55], bk_ctl[0][35], bk_ctl[0][52:47], bk_ctl[0][34:32]}),
+        .k_cfg1({bk_ctl[1][55], bk_ctl[1][35], bk_ctl[1][52:47], bk_ctl[1][34:32]}),
         .cb_need(cb_need), .cb_ready(cb_ready), .cb_hint(cb_hint), .cb_hint_addr(cb_hint_addr),
-        .hold(hold), .o_en(ben), .o_en_lo(ben_lo), .o_valid(p6_v), .o_argb(t_argb), .o_sb(sb6), .busy(tex_busy), .fetching(tex_fetching),
+        .hold(hold), .o_en(ben), .o_en_lo(ben_lo), .o_valid(p6_v), .o_argb(t_argb), .o_sb(sb6), .busy(tex_busy), .fetching(tex_fetching), .f_busy(tex_fbusy),
         .pal_ctrl(pal_ctrl), .pal_we(pal_we), .pal_waddr(pal_waddr), .pal_wdata(pal_wdata),
         .tx_req(tx_req), .tx_addr(tx_addr), .tx_beats(tx_beats), .tx_ack(tx_ack), .tx_valid(tx_valid), .tx_data(tx_data)
     );
@@ -457,6 +469,14 @@ module aw2d_core #(
     wire [31:0]   p6_c = sb6[31:0];
     wire [31:0]   p6_z = sb6[32 + TA +: 32];
     wire  [7:0]   p6_ze = sb6[64 + TA +: 8];       // its primitive's depth exponent
+    wire          k6    = sb6[SB-1];                 // its bank
+    reg           k7, k8;
+    // each stage's settings: its pixel's bank
+    wire [63:0]   s7c   = bk_ctl[k6];
+    wire [63:0]   s8c   = bk_ctl[k7];
+    wire [23:0]   s8o   = bk_ofs[k7];
+    wire [63:0]   s9c   = bk_ctl[k8];
+    wire [31:0]   s9d   = bk_depth[k8];
 
     function automatic [7:0] mul8(input [7:0] x, input [7:0] f);    // x * f / 255, f = 255 gives x
         reg [16:0] p;
@@ -501,14 +521,15 @@ module aw2d_core #(
     reg           p7_v;
     reg [TA-1:0]  p7_a;
     reg [31:0]    p7_c;
-    wire [7:0]    tex_a = c_igna ? 8'hff : t_argb[31:24];
-    wire [7:0]    col_a = c_usea ? p6_c[31:24] : 8'hff;
-    wire          mod   = c_shade != 2'd0;              // 0 decal; 1, 2, 3 multiply by the colour
-    wire          moda  = c_shade == 2'd3;
+    wire [7:0]    tex_a = s7c[5] ? 8'hff : t_argb[31:24];
+    wire [7:0]    col_a = s7c[4] ? p6_c[31:24] : 8'hff;
+    wire          mod   = s7c[17:16] != 2'd0;           // 0 decal; 1, 2, 3 multiply by the colour
+    wire          moda  = s7c[17:16] == 2'd3;
     always_ff @(posedge clk) if (ben) begin
         p7_v <= p6_v;
         p7_a <= p6_a;
-        if (!c_tex) p7_c <= {col_a, p6_c[23:0]};
+        k7   <= k6;
+        if (!s7c[1]) p7_c <= {col_a, p6_c[23:0]};
         else begin
             p7_c[31:24] <= moda ? mul8(tex_a, col_a) : tex_a;
             p7_c[23:16] <= mod ? mul8(t_argb[23:16], p6_c[23:16]) : t_argb[23:16];
@@ -523,8 +544,9 @@ module aw2d_core #(
     always_ff @(posedge clk) if (ben_lo) begin
         p8_v <= p7_v && ben;                // held: a bubble
         p8_a <= p7_a;
-        p8_c <= c_ofs ? {p7_c[31:24], add8(p7_c[23:16], ofs_rgb[23:16]), add8(p7_c[15:8], ofs_rgb[15:8]),
-                         add8(p7_c[7:0], ofs_rgb[7:0])} : p7_c;
+        k8   <= k7;
+        p8_c <= s8c[3] ? {p7_c[31:24], add8(p7_c[23:16], s8o[23:16]), add8(p7_c[15:8], s8o[15:8]),
+                         add8(p7_c[7:0], s8o[7:0])} : p7_c;
     end
 
     // The pixel in stage 7 reads its place in the tile buffer as it moves on; a pixel ahead of it in stage 8 or 9
@@ -595,7 +617,7 @@ module aw2d_core #(
     // (seed 7: -0.32 ns). A kept word misses the codes written meanwhile: codes only rise, so it fails no pixel that
     // would pass.
     wire          ez_fsw = line_end && last_y && nx_ok && nsame && !s_empty;    // fastsw, were the walker to step
-    wire [8:0]    ez_ra = st == S_ENT ? s_ys : st == S_SETTLE ? ys :
+    wire [8:0]    ez_ra = (st == S_ENT || st == S_SWAP) ? s_ys : st == S_SETTLE ? ys :
                           (st != S_WALK || !line_end) ? wy : ez_fsw ? s_ys : wy + LINE_STEP[8:0];
     wire          ez_re = !(st == S_WALK && !fen);
     reg  [31:0][EZB-1:0] ezm [0:(1 << ROWB) - 1];
@@ -630,9 +652,10 @@ module aw2d_core #(
 
     // stage 9: depth test and blend
     reg           zpass;
-    wire [31:0]   pz = c_zg ? p8_zf : depth;
+    wire [31:0]   pz = s9c[57] ? p8_zf : s9d;
+    wire          s9_trl = s9c[60] && !presort;
     always_comb begin
-        case (c_zmode)
+        case (s9c[15:13])
             3'd0:    zpass = 1'b0;
             3'd1:    zpass = pz <  dst_z;
             3'd2:    zpass = pz == dst_z;
@@ -671,15 +694,15 @@ module aw2d_core #(
         // (nor does a translucent pixel behind what is there, drawn with the test "always": the chip tests a translucent
         // layer against the opaque depth only; Victory Furlong's flash at 0.02 on the horse at 0.043 let the red veil at
         // 0.025 through the horse, 2026-12-11)
-        p9_z  <= (c_nozw || (c_trl && pz < dst_z)) ? dst_z : pz;
+        p9_z  <= (s9c[12] || (s9_trl && pz < dst_z)) ? dst_z : pz;
         p9_dz <= dst_z;
         p9_dk <= 1'b1;
-        p9_ft <= c_trl;
+        p9_ft <= s9_trl;
         for (ch = 0; ch < 4; ch = ch + 1) begin
-            bs[8 * ch +: 8] <= mul8(p8_c[8 * ch +: 8], factor(c_src, dst[8 * ch +: 8],  p8_c[31:24], dst[31:24]));
-            bd[8 * ch +: 8] <= mul8(dst[8 * ch +: 8],  factor(c_dst, p8_c[8 * ch +: 8], p8_c[31:24], dst[31:24]));
-            if (factor(c_dst, p8_c[8 * ch +: 8], p8_c[31:24], dst[31:24]) != 8'hff) p9_dk <= 1'b0;
-            if (factor(c_dst, p8_c[8 * ch +: 8], p8_c[31:24], dst[31:24]) < 8'h80) p9_ft <= 1'b0;
+            bs[8 * ch +: 8] <= mul8(p8_c[8 * ch +: 8], factor(s9c[8:6], dst[8 * ch +: 8],  p8_c[31:24], dst[31:24]));
+            bd[8 * ch +: 8] <= mul8(dst[8 * ch +: 8],  factor(s9c[11:9], p8_c[8 * ch +: 8], p8_c[31:24], dst[31:24]));
+            if (factor(s9c[11:9], p8_c[8 * ch +: 8], p8_c[31:24], dst[31:24]) != 8'hff) p9_dk <= 1'b0;
+            if (factor(s9c[11:9], p8_c[8 * ch +: 8], p8_c[31:24], dst[31:24]) < 8'h80) p9_ft <= 1'b0;
         end
     end
 
@@ -742,6 +765,16 @@ module aw2d_core #(
     // Not across a picture's start (ctl_ok): the texture unit forgets its codebooks then, and only S_SETTLE has one
     // loaded (Samurai Shodown VI's second field came out black where its first primitive was the last field's).
     reg          nsame, ctl_ok;
+    // A primitive with other settings may start while the last one's pixels are on their way (in the other bank) when
+    // neither is VQ (the codebook in use is the texture unit's one) and the early depth check stays safe: the pixels
+    // on their way can only raise the depth (translucent, no depth write, tests "never", "greater", "greater or
+    // equal"), or the new primitive's test has no check (whatever its plane: a primitive after it with the same settings
+    // takes over in the same bank, and its plane may allow the check).
+    reg          n_ov;
+    always_ff @(posedge clk)
+        n_ov  <= !(ctl[1] && ctl[35]) && !(n_ctl[1] && n_ctl[35]) &&
+                 ((ctl[60] && !presort) || ctl[12] || ctl[15:13] == 3'd0 || ctl[15:13] == 3'd4 || ctl[15:13] == 3'd6 ||
+                  !(n_ctl[15:13] == 3'd4 || n_ctl[15:13] == 3'd6));
     always_ff @(posedge clk)
         nsame <= ctl_ok && ((ctl ^ n_ctl) & M_AFTER) == 64'd0 && tex_addr == n_tex_addr && (ctl[57] || depth == n_depth) &&
                  (!ctl[3] || ofs_rgb == n_ofs_rgb) && (!ctl[59] || (vlo_r == n_vlo && vsp_r == n_vspan));
@@ -749,13 +782,19 @@ module aw2d_core #(
     // walker had to wait for it), and is walked from the next
     wire         fastsw = st == S_WALK && fen && line_end && last_y && nx_ok && nsame && !s_empty;
     wire         entsw  = st == S_ENT && nx_ok && nsame && !s_empty && !ezc_busy;
-    wire         cp     = (st == S_SWAP && nx_ok && !dr_pend) || fastsw || entsw;
+    // the stages before the texture unit's queue are empty, and no pixel of the other bank is on its way
+    wire         ov_rdy = !q_any && fb_n == 2'd0 && !tex_fbusy && bk_n[!kb] == 7'd0;
+    wire         ovsw   = (st == S_ENT || st == S_SWAP) && nx_ok && !s_empty && ctl_ok && !nsame && n_ov && ov_rdy &&
+                          !ezc_busy;
+    wire         cp     = (st == S_SWAP && nx_ok && !dr_pend) || fastsw || entsw || ovsw;
+    wire         kflip  = cp && !fastsw && !entsw;       // the new primitive takes the other bank
 
     // where the walker goes at this edge (the early depth check's memories are read there)
     always_comb begin
         wx_n = wx; wy_n = wy;
         case (st)
-            S_ENT:    if (nx_ok && entsw) begin wx_n = s_xs; wy_n = s_ys; end
+            S_ENT:    if (entsw || ovsw) begin wx_n = s_xs; wy_n = s_ys; end
+            S_SWAP:   if (ovsw) begin wx_n = s_xs; wy_n = s_ys; end
             S_SETTLE: if (dcnt == 4'd2 && (!cb_need || cb_ready) && !ezc_busy) begin wx_n = xs; wy_n = ys; end
             S_WALK:   if (fen) begin
                 if (!line_end) wx_n = wx + (skip8 ? 10'd8 : skip4 ? 10'd4 : 10'd1);
@@ -774,7 +813,7 @@ module aw2d_core #(
         cb_need_q <= st == S_SETTLE && c_tex && ctl[35] && !empty;
         if (rst) begin
             cb_need_q <= 1'b0;
-            st <= S_IDLE; busy <= 1'b0; lm_req <= 1'b0; rbuf <= 1'b0;
+            st <= S_IDLE; busy <= 1'b0; lm_req <= 1'b0; rbuf <= 1'b0; kb <= 1'b0;
             pf <= P_IDLE; pf_run <= 1'b0; pf_b <= 2'd0; rv_b <= 2'd0; rv_i <= 5'd0; n_buf <= 3'd0; n_rq <= 3'd0;
             rb_ok <= 4'd0; h_ok <= 4'd0;
             ub <= 2'd0; su <= 1'b0; u_end <= 1'b0; uv <= 1'b0; nx_ok <= 1'b0;
@@ -928,7 +967,7 @@ module aw2d_core #(
             // draw entry e: wait until it is unpacked (S_REC is no longer used). One with no pixels in this tile's
             // lines is passed over at once.
             S_ENT: if (nx_ok) begin
-                if (entsw) st <= S_WALK;                                     // (wx, wy: wx_n, wy_n)
+                if (entsw || ovsw) st <= S_WALK;                             // (wx, wy: wx_n, wy_n)
                 else if (!s_empty) st <= S_SWAP;
                 else begin
                     nx_ok <= 1'b0;
@@ -937,7 +976,8 @@ module aw2d_core #(
                 end
             end
             // the last primitive's pixels through: the new one's settings take over (cp), the walker's in the same clock
-            S_SWAP: if (cp) begin dcnt <= 4'd0; st <= S_SETTLE; ctl_ok <= 1'b1; end
+            S_SWAP: if (ovsw) st <= S_WALK;
+                    else if (cp) begin dcnt <= 4'd0; st <= S_SETTLE; ctl_ok <= 1'b1; end
             // a VQ texture's codebook must be there (cb_need rises in the second clock); then walk
             S_SETTLE: begin
                 if (dcnt != 4'd2) dcnt <= dcnt + 4'd1;
@@ -987,7 +1027,19 @@ module aw2d_core #(
             xs <= s_xs; xe <= s_xe; ys <= s_ys; ye <= s_ye; empty <= s_empty; flat_argb <= s_flat;
             nx_ok <= 1'b0;
         end
+        if (kflip) begin
+            kb <= !kb; bk_ctl[!kb] <= n_ctl; bk_depth[!kb] <= n_depth; bk_ofs[!kb] <= n_ofs_rgb;
         end
+        end
+    end
+
+    // pixels of each bank on their way: in at the buffer before the texture unit, out as they leave stage 8
+    wire          bi = fb_in[SB-1];
+    wire          bo = p8_v && ben_lo;
+    always_ff @(posedge clk) begin
+        bk_n[0] <= bk_n[0] + {6'd0, fb_push && !bi} - {6'd0, bo && !k8};
+        bk_n[1] <= bk_n[1] + {6'd0, fb_push && bi} - {6'd0, bo && k8};
+        if (rst) begin bk_n[0] <= 7'd0; bk_n[1] <= 7'd0; end
     end
 
     // The stages after the walker are empty when the texture unit, the perspective stages and the buffer before it
