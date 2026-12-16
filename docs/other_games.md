@@ -18,7 +18,7 @@ game's state; by the study's groups:
 | B. 3D, CPU in reach | NeoGeo Battle Coliseum | a lean 3D core | works |
 | | Knights of Valour 7 Spirits | the same | works, small audio issues |
 | | Maximum Speed | the same | works, with the wheel (the owner, 12-16) |
-| | Extreme Hunting 2, Sega Clay Challenge, Sega Bass Fishing Challenge | the same | preliminary: run; guns are in the core since `20261212d`; no fishing reel |
+| | Extreme Hunting 2, Sega Clay Challenge, Sega Bass Fishing Challenge | the same | preliminary: run; guns are in the core since `20261212d`; Extreme Hunting 2 past its network-board stop with its MRA's patches (12-16); no fishing reel |
 | C. 2D, CPU too slow | Guilty Gear X ver. 1.5, Fist of the North Star | none on this board | work |
 | D. 3D, CPU too slow | The Rumble Fish, The Rumble Fish 2 | none on this board | work, near full speed at 115.7 MHz (the owner, 12-13) |
 | | Dolphin Blue | none on this board | works, slowdowns in heavy 3D scenes |
@@ -26,7 +26,7 @@ game's state; by the study's groups:
 | | Block Pong-Pong | none on this board | works, with its paddles (the owner, 12-13); its logo right in 240p since `20261215b` (the owner, 12-16) |
 | | Extreme Hunting | none on this board | works, with the guns (the owner, 12-16) |
 | | Ranger Mission | none on this board | works, with the guns, slowly (the owner, 12-16) |
-| | Faster Than Speed, Sports Shooting USA | none on this board | preliminary: run; guns and a wheel are in the core since `20261212d`; Faster Than Speed reaches its race since `20261215b`, seen from a wrong place; Sports Shooting USA's own gun calibration is empty |
+| | Faster Than Speed, Sports Shooting USA | none on this board | preliminary: run; guns and a wheel are in the core since `20261212d`; Faster Than Speed reaches its race since `20261215b`, seen from a wrong place; Sports Shooting USA's own gun calibration is empty, and its MRA gives the core's table when it is (12-16) |
 
 What changed against the study's reasoning:
 

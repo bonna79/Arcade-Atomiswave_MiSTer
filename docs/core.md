@@ -126,9 +126,14 @@ Mission the 31 kHz ones (both aim right on the owner's MiSTercade). Two games pu
 their test menus. Sega Clay Challenge's GUN ADJUST defaults, until adjusted, for the 31 kHz mode to one dot and one line
 a pixel from dot 531, line 295 (constants at 0x8C118F94; 502 and 141 for 15 kHz): the header's bit 5 (GUNS_OWN) has
 `holly_pvr.sv` report that instead (with the 15 kHz table the owner's shots landed up and right of the aim). Sports
-Shooting USA's tables are all zero until its START CALIBRATION is done, so every shot reads as the middle whatever
-the core reports; neither the owner's saves nor Flycast's hold a calibration. Extreme Hunting 2 sets no table before
-it stops on its network board (below).
+Shooting USA's tables are all zero until its START CALIBRATION is done, so every shot read as the middle whatever
+the core reported; neither the owner's saves nor Flycast's hold a calibration. Its MRA (2026-12-16) patches the routine
+that sets them (`mkmra.py` CART_PATCHES, written encrypted with `tools/aw_rom/awcrypt.py`): a player whose table is
+zero gets what the core's 31 kHz table gives at the game's own calibration points, x -300, 0, 300 and y -220, 0, 150
+(dot 427, 695, 993; line 100, 300, 437), and a calibration done in the test menu is still used (on the board with a
+fresh save: both players). Extreme Hunting 2 stopped at start-up on its network board ("ERROR OCCURRED, 100 NETBD NOT
+RESPOND"); its MRA carries Flycast's two patches for that and a third for its loader, whose memory pool wrote over the
+game's first word, and it runs its attract on the board with the 15 kHz tables, as Extreme Hunting (2026-12-16).
 
 ### Paddles and wheels (2026-12-12; Block Pong-Pong's paddles and Maximum Speed's wheel work on the owner's boards)
 
