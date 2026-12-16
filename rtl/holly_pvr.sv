@@ -270,7 +270,7 @@ module holly_pvr
 		: {1'b0, spg_load[9:0]} + 11'd1;
 	logic [9:0]  nxt, dvb;
 	// The elastic vblank (an OSD option from 2026-12-09, always on since 12-10: the owner played with it on in the
-	// slow games and the full-speed ones and found only the gain; `elastic` is tied high at the top level). The games write STARTRENDER in their vblank-in interrupt, for
+	// slow games and the full-speed ones and found only the gain; `elastic` is low at the top level only for the gun games and the games whose header has bit 4: Metal Slug 6 and Dirty Pigskin). The games write STARTRENDER in their vblank-in interrupt, for
 	// the scene whose lists were complete by then (Dolphin Blue's register log): a scene that takes the CPU 1.4 fields
 	// is complete 0.4 fields after a vblank, and the game idles 0.6 fields to the next one, so 1.01 fields of work
 	// cost 2. With the option the vblank-in interrupt (and a vblank-out due behind it) waits while a scene is being

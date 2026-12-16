@@ -41,7 +41,8 @@ module aw_sys
 	input  logic [31:0] pad_axis [0:1], // an analogue game's axes 2 to 5 (holly_maple.sv), players 1 and 2
 	output logic [7:0]  hdr_flags,      // the header's fourth word: bit 0 a light-gun game (guns on Maple buses 2 and 3),
 	                                    // bits 2:1 an analogue game (1 paddles, 2 a wheel: controllers on buses 2 and 3),
-	                                    // bit 3 a gun game whose library takes its 15 kHz gun table (holly_pvr.sv)
+	                                    // bit 3 a gun game whose library takes its 15 kHz gun table (holly_pvr.sv),
+	                                    // bit 4 a game that runs slower with the elastic vblank (Atomiswave.sv: off)
 	input  logic [3:0]  coin,
 
 	input  logic        p240,

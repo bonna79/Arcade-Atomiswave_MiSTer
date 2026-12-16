@@ -167,6 +167,7 @@ wire  [24:0] ps2_mouse;
 wire   [7:0] hdr_flags;         // the game's header (tools/aw_rom/mkmra.py): bit 0 a light-gun game
 wire         gun_game;          // a light-gun game is loaded: its OSD lines, its inputs (below)
 wire         pdl_game, whl_game; // a paddle game, a driving game: their controllers' analogue axes (below)
+wire         no_elastic;        // a game that runs slower with the elastic vblank (the header's bit 4, mkmra.py)
 
 wire         ioctl_upload;
 wire   [7:0] nv_rdata;
@@ -229,6 +230,7 @@ end
 assign gun_game = loaded && hdr_flags[0];
 assign pdl_game = loaded && hdr_flags[2:1] == 2'd1;
 assign whl_game = loaded && hdr_flags[2:1] == 2'd2;
+assign no_elastic = loaded && hdr_flags[4];
 
 // The backup SRAM to and from the SD card (as the owner's PGM2 and Atari GX2 cores): a game's load clears it first (the
 // last game's must not stay), Main_MiSTer then sends the saved file if there is one (index 4); the core asks it to
@@ -350,7 +352,7 @@ aw_sys #(.PCLK_NUM(55), .PCLK_DEN(81), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
 	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(~pll_locked), .rst(hold), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
 	.pad(pad), .pad_present(4'b0011), .coin(coin), .gun_aim(gun_aim), .gun_trig(gun_trig), .pad_axis(pad_axis), .hdr_flags(hdr_flags),
-	.p240(status[2]), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(~gun_game), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
+	.p240(status[2]), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(~gun_game & ~no_elastic), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
 	.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
 	.audio_l, .audio_r,
 	.ld_we(1'b0), .ld_addr(26'd0), .ld_data(64'd0), .ld_be(8'd0), .ld_busy(),

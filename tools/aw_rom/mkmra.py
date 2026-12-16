@@ -113,16 +113,21 @@ BUTTONS = {
 # (guns on Maple buses 2 and 3, flycast's createAtomiswaveDevices; rtl/aw_guns.sv); bits 2:1 the games that read
 # analogue axes from controllers on buses 2 and 3: 1 paddles (Block Pong-Pong), 2 a wheel and pedals (the driving
 # games; the pedals are buttons 2 and 3); bit 3 the gun games whose gun library takes its 15 kHz table in every video
-# mode (rtl/holly_pvr.sv: the place the gun reports). A clone has its parent's.
+# mode (rtl/holly_pvr.sv: the place the gun reports); bit 4 the games that run slower with the elastic vblank
+# (holly_pvr.sv), so the core keeps the vblank interrupt on time for them: they draw a picture every two interrupts,
+# and an interrupt held for the scene stretches both (board, attract, 2026-12-16: Metal Slug 6's frame counter 40.5 a
+# second without it, 21 to 27 with it; Dirty Pigskin 34.4 and 28.0). A clone has its parent's.
 GUNS = {'xtrmhunt', 'xtrmhnt2', 'rangrmsn', 'claychal', 'sprtshot'}
 GUNS_15K = {'xtrmhunt', 'xtrmhnt2', 'claychal'}
 PADDLES = {'blokpong'}
 WHEELS = {'ftspeed', 'maxspeed'}
+NO_ELASTIC = {'mslug6', 'dirtypig'}
 
 
 def flags(game):
     g = PARENT.get(game, game)
-    return (9 if g in GUNS_15K else 1) if g in GUNS else 2 if g in PADDLES else 4 if g in WHEELS else 0
+    f = (9 if g in GUNS_15K else 1) if g in GUNS else 2 if g in PADDLES else 4 if g in WHEELS else 0
+    return f | (16 if g in NO_ELASTIC else 0)
 
 
 def buttons(game):

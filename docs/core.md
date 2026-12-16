@@ -145,7 +145,11 @@ date or later.
   0.9 fields for the next interrupt and the game runs at half speed. With the option the vblank-in interrupt waits
   while a scene is being sent to the tile accelerator (a list open at its input, a word waiting, or either within the last
   32,768 clocks) and is raised when that ends, at the third vblank at the latest; the picture, SPG_STATUS and the
-  scan-out keep the screen's time (`holly_pvr.sv`). Not for the light-gun games. The DV1 / CRT build (the releases, `_DV1`) has no HDMI scaler, so it also leaves out what only the
+  scan-out keep the screen's time (`holly_pvr.sv`). Not for the light-gun games, nor (since 2026-12-16, the header's bit 4:
+  `mkmra.py` NO_ELASTIC) for Metal Slug 6 and Dirty Pigskin Football: they draw a picture every two interrupts, and an interrupt
+  held for the scene stretches both (board, attract, game frames a second without / with it: Metal Slug 6 40.5 / 21 to 27,
+  as a player found on release 20261213; Dirty Pigskin 34.4 / 28.0; Victory Furlong, Fist of the North Star, Bass Fishing
+  and Demolish Fist the same or a little faster with it). The DV1 / CRT build (the releases, `_DV1`) has no HDMI scaler, so it also leaves out what only the
   scaler uses: the **HDMI deinterlace**, **Aspect ratio** and **Scale** lines, and the scandoubler (31 kHz VGA output).
   An HDMI build, later, keeps them.
 - **CPU clock (overclock)**, a page of its own (since 2026-11-30, the owner's wording): **Clock** with `73.6 MHz: No OC
