@@ -390,7 +390,7 @@ module aw_sys
 	logic        snap_flip, snap_req, snap_busy, snap_hold, snap_merge;
 	holly_pvr #(.TEX_BASE(SNAP_BASE)) u_pvr (
 		.clk, .rst(rst_core), .rst_video(rst_mem), .p240, .swap, .filt, .flip, .elastic, .ta_late, .spg_fast,
-		.lg_set, .lg_off(1'b0), .lg_x(gun_aim[lg_bus[0]][9:0]), .lg_y(gun_aim[lg_bus[0]][18:10]), .lg_t15(hdr_flags[3]), .lg_mdclr, .lg_vbo,
+		.lg_set, .lg_off(1'b0), .lg_x(gun_aim[lg_bus[0]][9:0]), .lg_y(gun_aim[lg_bus[0]][18:10]), .lg_t15(hdr_flags[3]), .lg_tc(hdr_flags[5]), .lg_mdclr, .lg_vbo,
 		.r_req(r_req[2]), .r_we, .r_addr(r_addr[12:0]), .r_wdata, .r_ack(ack[2]), .r_rdata(rd[2]),
 		.tw_valid, .tw_ready, .tw_data, .tw_last, .c2_valid, .c2_ready, .c2_data,
 		.nrm_ev(pvr_ev), .snap_flip, .snap_req, .snap_busy, .snap_merge, .snap_hold, .ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,

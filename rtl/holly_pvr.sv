@@ -54,6 +54,7 @@ module holly_pvr
 	input  logic [9:0]  lg_x,
 	input  logic [8:0]  lg_y,
 	input  logic        lg_t15,         // the game's gun library takes the 15 kHz table in every mode (below)
+	input  logic        lg_tc,          // the game's own default calibration instead (Sega Clay Challenge, below)
 	output logic        lg_mdclr,       // SB_MDST cleared: at the aimed line, or at vblank-in
 	output logic        lg_vbo,         // vblank-out raised
 
@@ -299,12 +300,20 @@ module holly_pvr
 	// where Ranger Mission and Sports Shooting USA take the 31 kHz table; Extreme Hunting 1 and 2 and Sega Clay Challenge
 	// have an older library that takes the 15 kHz table in every mode (lg_t15: the header's bit 3). Flycast's place
 	// (y, halved when interlaced, plus vblank-out's line; x + 286) missed both: up and left on the first, far down on the
-	// second. Two clocks after the aim: the distance from the centre, times the slope on that side (/ 1024).
+	// second. Sega Clay Challenge sets the library's tables to its own calibration (its GUN ADJUST menu; read on the
+	// owner's MiSTercade, 2026-12-16): until adjusted the default, for the 31 kHz mode one dot and one line a pixel from
+	// the centre's dot 531 and line 295 (the 15 kHz default's centre 502, 141), so dot 211, 531, 851 for x 0, 320, 640
+	// and line 55, 295, 535 for y 0, 240, 480 (lg_tc: the header's bit 5; the bottom ten lines are past the counter's
+	// 525 and read as off the screen). With the 15 kHz table its shots landed up and right of the aim.
+	// Two clocks after the aim: the distance from the centre, times the slope on that side (/ 1024).
 	logic [9:0]  lg_line, lg_hpos, lg_tline, lg_tpos, lg_sl;
 	logic        lg_on, lg_pend;
 	logic [1:0]  lg_flip;
 	logic [1:0]  lg_calc;               // the aim's place being worked out: 2, then 1
-	logic        lg_xl, lg_yl, lg_t;    // left of / above the centre; the 15 kHz table
+	logic        lg_xl, lg_yl;          // left of / above the centre
+	logic [1:0]  lg_t;                  // the table: 0 the 31 kHz, 1 the 15 kHz, 2 Sega Clay Challenge's own
+	wire  [9:0]  lg_cx = lg_t[1] ? 10'd531 : lg_t[0] ? 10'd620 : 10'd695;
+	wire  [9:0]  lg_cy = lg_t[1] ? 10'd295 : lg_t[0] ? 10'd152 : 10'd300;
 	logic [8:0]  lg_dx;
 	logic [7:0]  lg_dy;
 	logic [19:0] lg_px;
@@ -322,15 +331,15 @@ module holly_pvr
 		if (ev_spg[0] && lg_pend) begin lg_pend <= 1'b0; lg_mdclr <= 1'b1; end
 		if (lg_calc == 2'd2)
 		begin
-			lg_px <= 20'(lg_dx) * (lg_t ? (lg_xl ? 20'd1067 : 20'd889) : (lg_xl ? 20'd915 : 20'd1018));
-			lg_py <= 18'(lg_dy) * (lg_t ? (lg_yl ? 18'd527 : 18'd502) : (lg_yl ? 18'd930 : 18'd934));
+			lg_px <= 20'(lg_dx) * (lg_t[1] ? 20'd1024 : lg_t[0] ? (lg_xl ? 20'd1067 : 20'd889) : (lg_xl ? 20'd915 : 20'd1018));
+			lg_py <= 18'(lg_dy) * (lg_t[1] ? 18'd1024 : lg_t[0] ? (lg_yl ? 18'd527 : 18'd502) : (lg_yl ? 18'd930 : 18'd934));
 			lg_calc <= 2'd1;
 		end
 		if (lg_calc == 2'd1)
 		begin
-			lg_line <= (lg_yl ? (lg_t ? 10'd152 : 10'd300) - {2'd0, lg_py[17:10]} : (lg_t ? 10'd152 : 10'd300) + {2'd0, lg_py[17:10]})
+			lg_line <= (lg_yl ? lg_cy - {2'd0, lg_py[17:10]} : lg_cy + {2'd0, lg_py[17:10]})
 				^ {9'd0, lg_flip[1]};
-			lg_hpos <= (lg_xl ? (lg_t ? 10'd620 : 10'd695) - lg_px[19:10] : (lg_t ? 10'd620 : 10'd695) + lg_px[19:10])
+			lg_hpos <= (lg_xl ? lg_cx - lg_px[19:10] : lg_cx + lg_px[19:10])
 				^ {9'd0, lg_flip[0]};
 			lg_flip <= lg_flip + 2'd1;
 			lg_on <= 1'b1;
@@ -343,7 +352,7 @@ module holly_pvr
 			lg_calc <= lg_off ? 2'd0 : 2'd2;
 			lg_xl <= lg_x < 10'd320; lg_dx <= 9'(lg_x < 10'd320 ? 10'd320 - lg_x : lg_x - 10'd320);
 			lg_yl <= lg_y < 9'd240;  lg_dy <= 8'(lg_y < 9'd240 ? 9'd240 - lg_y : lg_y - 9'd240);
-			lg_t <= spg_control[4] | lg_t15;
+			lg_t <= lg_tc ? 2'd2 : {1'b0, spg_control[4] | lg_t15};
 		end
 		if (rst) begin lg_on <= 1'b0; lg_pend <= 1'b0; lg_calc <= '0; lg_tline <= '0; lg_tpos <= '0; lg_flip <= '0; end
 	end
