@@ -12,7 +12,11 @@
     <part name="bios0.ic23" crc="719b2b0b" offset="0x7B2"/>
   </rom>
   <rom index="2" zip="xtrmhnt2.zip" md5="none" address="0x24040000">
-    <part name="610-0752.u3" crc="bab6182e"/>
+    <part name="610-0752.u3" crc="bab6182e" length="0x240D2"/>
+    <part>6D 04</part>
+    <part name="610-0752.u3" crc="bab6182e" offset="0x240D4" length="0x366CF4"/>
+    <part>29 D8</part>
+    <part name="610-0752.u3" crc="bab6182e" offset="0x38ADCA"/>
     <part name="610-0752.u1" crc="3086bc47"/>
   </rom>
   <rom index="2" zip="xtrmhnt2.zip" md5="none" address="0x26040000">
