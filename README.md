@@ -62,9 +62,11 @@ tells the core which gun table the game uses) and Ranger Mission (its aim fixed)
 | Game | Tests (2026-12-13, 12-16) |
 |---|---|
 | Sega Clay Challenge | Shooting and the game work, but the shots land up and right of the aim (12-16: the game's own gun calibration, fix coming). In 240p the leaderboard is scrambled |
-| Sports Shooting USA | Every shot goes to the middle of the screen (12-16: the game's own gun calibration is empty, fix coming) |
+| Sports Shooting USA | Every shot goes to the middle of the screen (12-16: the game's own gun calibration is empty until its test menu's calibration is done) |
 | Faster Than Speed | Reaches its race since build 20261215b, but the race is seen from a wrong place: not playable yet |
-| Extreme Hunting 2, Sega Bass Fishing Challenge, Victory Furlong | Not tested for play (the fishing reel is not in the core) |
+| Extreme Hunting 2 | Stops at start-up: ERROR OCCURRED, 100 NETBD NOT RESPOND (it waits for a network board; Flycast patches the check out) |
+| Victory Furlong | A touch-screen game (its title asks you to touch the screen): no touch panel in the core |
+| Sega Bass Fishing Challenge | Not tested for play (the fishing reel is not in the core) |
 
 The pictures are the core's own frame buffer on a MiSTer (480i): each game's title and a moment of its attract demo.
 

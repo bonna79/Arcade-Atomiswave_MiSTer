@@ -120,6 +120,16 @@ Hunting 1 and 2 and Sega Clay Challenge have an older library whose mode test kn
 marks those three (bit 3, `tools/aw_rom/mkmra.py` GUNS_15K), and `holly_pvr.sv` reports the line and the dot from the
 table the game uses: the distance from the centre times the slope on that side.
 
+What the library's table variables point to in each game (2026-12-16, read from main RAM during the attract on both
+of the owner's boards, `../work/board6/board_tools/gunprobe.py`): Extreme Hunting the 15 kHz factory tables and Ranger
+Mission the 31 kHz ones (both aim right on the owner's MiSTercade). Two games put their own calibration there, set in
+their test menus. Sega Clay Challenge's GUN ADJUST defaults, until adjusted, for the 31 kHz mode to one dot and one line
+a pixel from dot 531, line 295 (constants at 0x8C118F94; 502 and 141 for 15 kHz): the header's bit 5 (GUNS_OWN) has
+`holly_pvr.sv` report that instead (with the 15 kHz table the owner's shots landed up and right of the aim). Sports
+Shooting USA's tables are all zero until its START CALIBRATION is done, so every shot reads as the middle whatever
+the core reports; neither the owner's saves nor Flycast's hold a calibration. Extreme Hunting 2 sets no table before
+it stops on its network board (below).
+
 ### Paddles and wheels (2026-12-12; Block Pong-Pong's paddles and Maximum Speed's wheel work on the owner's boards)
 
 Block Pong-Pong, Faster Than Speed and Maximum Speed read analogue axes from two more controllers, on Maple buses 2
