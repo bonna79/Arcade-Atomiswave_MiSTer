@@ -22,7 +22,7 @@ game's state; by the study's groups:
 | D. 3D, CPU too slow | The Rumble Fish, The Rumble Fish 2 | none on this board | work, near full speed at 115.7 MHz (the owner, 12-13) |
 | | Dolphin Blue | none on this board | works, slowdowns in heavy 3D scenes |
 | | Demolish Fist, Dirty Pigskin Football | none on this board | play, slow in their heavy scenes |
-| | Block Pong-Pong | none on this board | preliminary: plays with its paddles (the owner, 12-13); marks on its logo in 240p |
+| | Block Pong-Pong | none on this board | works, with its paddles (the owner, 12-13); its logo right in 240p since `20261215b` (the owner, 12-16) |
 | | Faster Than Speed, Extreme Hunting, Ranger Mission, Sports Shooting USA | none on this board | preliminary: run; guns and a wheel are in the core since `20261212d`; Faster Than Speed hangs when a race should start |
 
 What changed against the study's reasoning:

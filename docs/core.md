@@ -20,7 +20,7 @@ arcade cores load), with nothing converted:
 |---|---|
 | `releases/AtomiswaveDV1_<date>.rbf` | `/media/fat/_Arcade/cores/`, its name kept (it must start with `AtomiswaveDV1_`) |
 | (or the release zip, `dist/Atomiswave_MiSTer_<date>.zip` from `tools/package.py`: unzipped over the SD card's root it puts the core in `_Arcade/cores/` and the MRAs in `_Arcade/_Atomiswave/_DV1/`) | |
-| the folder `mra/_DV1/` (18 games; `_alternatives/` with five clones; `_preliminary/` with ten preliminary games, most of them not tested for play yet, and one clone) | a folder of `/media/fat/_Arcade/` whose name starts with `_`, for example `/media/fat/_Arcade/_Atomiswave/_DV1/` |
+| the folder `mra/_DV1/` (19 games; `_alternatives/` with five clones; `_preliminary/` with nine preliminary games, most of them not tested for play yet, and one clone) | a folder of `/media/fat/_Arcade/` whose name starts with `_`, for example `/media/fat/_Arcade/_Atomiswave/_DV1/` |
 | your `kofxi.zip`, `mslug6.zip`, ... and `awbios.zip` | `/media/fat/games/mame/` |
 
 Each build of the core has its own name and its own set of `.mra` files (since 2026-11-30): the DV1 / CRT build is
@@ -52,8 +52,8 @@ The clones MAME 0.289 has are in `_alternatives/_<the parent's name>/`, as in th
 Fighters NeoWave (Japan), NeoGeo Battle Coliseum (Japan) (the Japanese cartridges, their network data filled in), The
 Rumble Fish (prototype), The Rumble Fish 2 (prototype), Animal Basket (19 Jan 2005) and Sega Bass Fishing Challenge
 (the version before Version A). Each looks in its own zip, then in the parent's (merged sets keep the clones' files
-there). Since 2026-11-30 the ten games the owner has not tested for play (most need a gun, a wheel or a fishing reel)
-are in `_preliminary/`, with Block Pong-Pong (its paddles work since `20261212d`; it stays there until its logo's marks in 240p are solved: the owner, 2026-12-13), their clone (Sega Bass Fishing Challenge) in `_preliminary/_alternatives/`; the README's games
+there). Since 2026-11-30 the nine games the owner has not tested for play (most need a gun, a wheel or a fishing reel)
+are in `_preliminary/` (Block Pong-Pong, there from 2026-12-13 for its logo's marks in 240p, is in the main folder since the owner saw the logo right on 2026-12-16, build `20261215b`), their clone (Sega Bass Fishing Challenge) in `_preliminary/_alternatives/`; the README's games
 table gives every game's state. As MAME has it, the Atomiswave has no region setting: the BIOS (one Sammy BIOS) only boots the cartridge and checks the backup
 memory, and each game has its own test menu.
 

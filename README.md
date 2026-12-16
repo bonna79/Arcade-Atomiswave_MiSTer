@@ -1,7 +1,7 @@
 # Sammy Atomiswave for MiSTer
 
-> **Work in progress.** This is an early release of a core that is still being developed: 18 games play, four of them
-> with known faults (below), and ten more are only preliminary. **Only direct video (DV1) and the analogue output
+> **Work in progress.** This is an early release of a core that is still being developed: 19 games play, four of them
+> with known faults (below), and nine more are only preliminary. **Only direct video (DV1) and the analogue output
 > to a 15 kHz CRT are supported at this point**: the core puts out 480i or 240p at 15 kHz and has no HDMI scaler. An
 > HDMI build is planned for later. **An SDRAM module is needed** since release 20261213 (any size).
 
@@ -27,6 +27,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Game | Sets | State |
 |---|---|---|
 | Animal Basket | `anmlbskt`, `anmlbskta` (19 Jan 2005) | Works |
+| Block Pong-Pong | `blokpong` | Works |
 | Demolish Fist | `demofist` | Works, slow gameplay |
 | Dirty Pigskin Football | `dirtypig` | Works, slow gameplay |
 | Dolphin Blue | `dolphin` | Works, slowdowns in heavy 3D scenes |
@@ -45,22 +46,22 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | The Rumble Fish 2 | `rumblef2`, `rumblf2p` (prototype) | Works |
 | WaiWai Drive | `waidrive` | Works |
 
-**Preliminary** (in `_preliminary/`): Block Pong-Pong, Extreme Hunting 1 and 2, Faster Than Speed,
+**Preliminary** (in `_preliminary/`): Extreme Hunting 1 and 2, Faster Than Speed,
 Maximum Speed, Ranger Mission, Sega Bass Fishing Challenge (both versions), Sega Clay Challenge, Sports Shooting USA and
 Victory Furlong. They boot and run their attract loops but are not ready for play. Release 20261213 brings their
 controllers for a normal pad, a mouse or a light gun that acts as a stick: two guns for the five gun games, a wheel and
 pedals for the two driving games, paddles for Block Pong-Pong (Controls, below). They were first tried on a MiSTer in
-this release, and most have faults:
+this release, and most have faults (Block Pong-Pong, which played with its paddles but for marks on its logo in 240p, is
+in the main folder since its logo was fixed, the owner's test on 2026-12-16):
 
 | Game | First test (2026-12-13) |
 |---|---|
-| Block Pong-Pong | Plays, with its paddles. In 240p the Atomiswave logo has stray marks |
 | Sega Clay Challenge | Shooting and the game work. In 240p the leaderboard is scrambled |
 | Extreme Hunting | The shot lands well below the aim |
 | Ranger Mission | The shots land up and left of the aim |
 | Sports Shooting USA | Every shot goes to the middle of the screen |
 | Faster Than Speed | Hangs when a race should start |
-| Maximum Speed | The buttons do not work. In 240p the intro is scrambled |
+| Maximum Speed | The buttons do not work. In 240p the intro is scrambled (right since build 20261215b, the owner's test on 2026-12-16) |
 | Extreme Hunting 2, Sega Bass Fishing Challenge, Victory Furlong | Not tested for play (the fishing reel is not in the core) |
 
 The pictures are the core's own frame buffer on a MiSTer (480i): each game's title and a moment of its attract demo.
