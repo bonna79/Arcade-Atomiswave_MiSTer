@@ -294,8 +294,14 @@ wire  [1:0] gun_trig, gun_pump;
 function automatic [15:0] gunpad(input [15:0] p, input pump);
 	gunpad = {p[15:3], pump, 2'b00};
 endfunction
-assign pad[0] = (gun_game ? gunpad(awpad(joystick_0), gun_pump[0]) : awpad(joystick_0)) | ((svc_n != 25'd0) ? 16'h4000 : 16'h0000);
-assign pad[1] = gun_game ? gunpad(awpad(joystick_1), gun_pump[1]) : awpad(joystick_1);
+// A driving game: buttons 2 and 3 are its pedals (pad_axis, below) and nothing else, as Flycast's ftspeed_inputs and
+// maxspeed_inputs (the owner's report, 2026-12-16: Faster Than Speed's gas and brake pressed its BTN1 and BTN2 too)
+function automatic [15:0] whlpad(input [15:0] p);
+	whlpad = {p[15:2], 2'b00};
+endfunction
+assign pad[0] = (gun_game ? gunpad(awpad(joystick_0), gun_pump[0]) : whl_game ? whlpad(awpad(joystick_0)) : awpad(joystick_0))
+              | ((svc_n != 25'd0) ? 16'h4000 : 16'h0000);
+assign pad[1] = gun_game ? gunpad(awpad(joystick_1), gun_pump[1]) : whl_game ? whlpad(awpad(joystick_1)) : awpad(joystick_1);
 assign pad[2] = awpad(joystick_2);
 assign pad[3] = awpad(joystick_3);
 wire  [3:0] coin = {joystick_3[10], joystick_2[10], joystick_1[10], joystick_0[10]};

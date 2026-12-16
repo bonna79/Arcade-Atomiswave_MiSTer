@@ -140,7 +140,7 @@ date or later.
 | Game | With a normal controller |
 |---|---|
 | Block Pong-Pong | the paddle is a held position, as a gun's aim: the left stick sets it (its position), the d-pad moves it (four steps a field), the mouse moves it; the **P1 stick**, **P2 stick** and **Mouse aims** lines choose as for the guns |
-| Faster Than Speed, Maximum Speed | the wheel is the left stick's X, or all the way left or right while the d-pad is held; the accelerator is button 2, the brake button 3, each all the way down (Faster Than Speed's button 1 is its boost, up and down its gears) |
+| Faster Than Speed, Maximum Speed | the wheel is the left stick's X, or all the way left or right while the d-pad is held; the accelerator is button 2, the brake button 3, each all the way down and nothing else (before 2026-12-16 they also pressed the controller's BTN1 and BTN2: MAME's wheel games have a BUTTON2 on BTN1; the owner's report); Faster Than Speed's button 1 is its boost, up and down its gears |
 
 The driving games keep the wheel's and the pedals' ranges in their backup memory, set on their CONTROLER SETTING SCREEN,
 which opens on a first start (an empty save): wheel all the way left, all the way right, the accelerator, the brake,
