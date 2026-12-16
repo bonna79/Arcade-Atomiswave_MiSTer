@@ -17,13 +17,15 @@ game's state; by the study's groups:
 | | Victory Furlong | the 2D core | preliminary: runs, not tested for play |
 | B. 3D, CPU in reach | NeoGeo Battle Coliseum | a lean 3D core | works |
 | | Knights of Valour 7 Spirits | the same | works, small audio issues |
-| | Extreme Hunting 2, Sega Clay Challenge, Maximum Speed, Sega Bass Fishing Challenge | the same | preliminary: run; guns and a wheel are in the core since `20261212d`, not tried on the board yet; no fishing reel |
+| | Maximum Speed | the same | works, with the wheel (the owner, 12-16) |
+| | Extreme Hunting 2, Sega Clay Challenge, Sega Bass Fishing Challenge | the same | preliminary: run; guns are in the core since `20261212d`; no fishing reel |
 | C. 2D, CPU too slow | Guilty Gear X ver. 1.5, Fist of the North Star | none on this board | work |
 | D. 3D, CPU too slow | The Rumble Fish, The Rumble Fish 2 | none on this board | work, near full speed at 115.7 MHz (the owner, 12-13) |
 | | Dolphin Blue | none on this board | works, slowdowns in heavy 3D scenes |
 | | Demolish Fist, Dirty Pigskin Football | none on this board | play, slow in their heavy scenes |
 | | Block Pong-Pong | none on this board | works, with its paddles (the owner, 12-13); its logo right in 240p since `20261215b` (the owner, 12-16) |
-| | Faster Than Speed, Extreme Hunting, Ranger Mission, Sports Shooting USA | none on this board | preliminary: run; guns and a wheel are in the core since `20261212d`; Faster Than Speed hangs when a race should start |
+| | Extreme Hunting | none on this board | works, with the guns (the owner, 12-16) |
+| | Faster Than Speed, Ranger Mission, Sports Shooting USA | none on this board | preliminary: run; guns and a wheel are in the core since `20261212d`; Faster Than Speed reaches its race since `20261215b`, seen from a wrong place |
 
 What changed against the study's reasoning:
 

@@ -20,7 +20,7 @@ arcade cores load), with nothing converted:
 |---|---|
 | `releases/AtomiswaveDV1_<date>.rbf` | `/media/fat/_Arcade/cores/`, its name kept (it must start with `AtomiswaveDV1_`) |
 | (or the release zip, `dist/Atomiswave_MiSTer_<date>.zip` from `tools/package.py`: unzipped over the SD card's root it puts the core in `_Arcade/cores/` and the MRAs in `_Arcade/_Atomiswave/_DV1/`) | |
-| the folder `mra/_DV1/` (19 games; `_alternatives/` with five clones; `_preliminary/` with nine preliminary games, most of them not tested for play yet, and one clone) | a folder of `/media/fat/_Arcade/` whose name starts with `_`, for example `/media/fat/_Arcade/_Atomiswave/_DV1/` |
+| the folder `mra/_DV1/` (21 games; `_alternatives/` with five clones; `_preliminary/` with seven preliminary games, most of them not tested for play yet, and one clone) | a folder of `/media/fat/_Arcade/` whose name starts with `_`, for example `/media/fat/_Arcade/_Atomiswave/_DV1/` |
 | your `kofxi.zip`, `mslug6.zip`, ... and `awbios.zip` | `/media/fat/games/mame/` |
 
 Each build of the core has its own name and its own set of `.mra` files (since 2026-11-30): the DV1 / CRT build is
@@ -52,8 +52,8 @@ The clones MAME 0.289 has are in `_alternatives/_<the parent's name>/`, as in th
 Fighters NeoWave (Japan), NeoGeo Battle Coliseum (Japan) (the Japanese cartridges, their network data filled in), The
 Rumble Fish (prototype), The Rumble Fish 2 (prototype), Animal Basket (19 Jan 2005) and Sega Bass Fishing Challenge
 (the version before Version A). Each looks in its own zip, then in the parent's (merged sets keep the clones' files
-there). Since 2026-11-30 the nine games the owner has not tested for play (most need a gun, a wheel or a fishing reel)
-are in `_preliminary/` (Block Pong-Pong, there from 2026-12-13 for its logo's marks in 240p, is in the main folder since the owner saw the logo right on 2026-12-16, build `20261215b`), their clone (Sega Bass Fishing Challenge) in `_preliminary/_alternatives/`; the README's games
+there). Since 2026-11-30 the seven games the owner has not tested for play (most need a gun, a wheel or a fishing reel)
+are in `_preliminary/` (Block Pong-Pong, there from 2026-12-13 for its logo's marks in 240p, is in the main folder since the owner saw the logo right on 2026-12-16, build `20261215b`, Maximum Speed and Extreme Hunting since the owner played them on 2026-12-16), their clone (Sega Bass Fishing Challenge) in `_preliminary/_alternatives/`; the README's games
 table gives every game's state. As MAME has it, the Atomiswave has no region setting: the BIOS (one Sammy BIOS) only boots the cartridge and checks the backup
 memory, and each game has its own test menu.
 
@@ -102,7 +102,8 @@ guns' answers and the held DMA against Flycast's, 23,016 checks), `sim/sys/run_p
 video modes, both tables).
 
 The line and the dot for a place (2026-12-14, after the owner's first gun tests: Extreme Hunting's shots far below
-the aim, Ranger Mission's up and to the left, Sports Shooting USA's seemingly in the middle) are not Flycast's
+the aim, Ranger Mission's up and to the left, Sports Shooting USA's seemingly in the middle; Extreme Hunting's aim is
+right since, the owner's test on 2026-12-16 with its new MRA) are not Flycast's
 (vblank-out's line plus y, halved when interlaced; x + 286). All five games carry one gun library, and in it factory
 tables that turn the register into a place: three points a coordinate, straight lines between them. Read from the
 games' main RAM on the board:
@@ -119,7 +120,7 @@ Hunting 1 and 2 and Sega Clay Challenge have an older library whose mode test kn
 marks those three (bit 3, `tools/aw_rom/mkmra.py` GUNS_15K), and `holly_pvr.sv` reports the line and the dot from the
 table the game uses: the distance from the centre times the slope on that side.
 
-### Paddles and wheels (2026-12-12; Block Pong-Pong's paddles work on the owner's board, the wheels not tried yet)
+### Paddles and wheels (2026-12-12; Block Pong-Pong's paddles and Maximum Speed's wheel work on the owner's boards)
 
 Block Pong-Pong, Faster Than Speed and Maximum Speed read analogue axes from two more controllers, on Maple buses 2
 and 3 (player 1's and player 2's, as Flycast makes them): until now those were absent and every axis read centred, so
@@ -130,6 +131,13 @@ date or later.
 |---|---|
 | Block Pong-Pong | the paddle is a held position, as a gun's aim: the left stick sets it (its position), the d-pad moves it (four steps a field), the mouse moves it; the **P1 stick**, **P2 stick** and **Mouse aims** lines choose as for the guns |
 | Faster Than Speed, Maximum Speed | the wheel is the left stick's X, or all the way left or right while the d-pad is held; the accelerator is button 2, the brake button 3, each all the way down (Faster Than Speed's button 1 is its boost, up and down its gears) |
+
+The driving games keep the wheel's and the pedals' ranges in their backup memory, set on their CONTROLER SETTING SCREEN,
+which opens on a first start (an empty save): wheel all the way left, all the way right, the accelerator, the brake,
+Start. Maximum Speed's record (offset 0x2210 of its `.nvm`) holds them as signed words: Flycast's save -47 and 46 for the
+wheel, -128 for the pedals at rest. The owner's saves from before the wheel was in the core (12-04 on the MiSTercade,
+12-10 on the MMS2) held zeros there, so nothing moved, with any MRA; with the save moved aside and the screen gone
+through once, the game plays (the owner, 2026-12-16, on the MiSTercade).
 
 ## The menu
 

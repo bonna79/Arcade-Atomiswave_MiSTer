@@ -1,7 +1,7 @@
 # Sammy Atomiswave for MiSTer
 
-> **Work in progress.** This is an early release of a core that is still being developed: 19 games play, four of them
-> with known faults (below), and nine more are only preliminary. **Only direct video (DV1) and the analogue output
+> **Work in progress.** This is an early release of a core that is still being developed: 21 games play, four of them
+> with known faults (below), and seven more are only preliminary. **Only direct video (DV1) and the analogue output
 > to a 15 kHz CRT are supported at this point**: the core puts out 480i or 240p at 15 kHz and has no HDMI scaler. An
 > HDMI build is planned for later. **An SDRAM module is needed** since release 20261213 (any size).
 
@@ -31,10 +31,12 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Demolish Fist | `demofist` | Works, slow gameplay |
 | Dirty Pigskin Football | `dirtypig` | Works, slow gameplay |
 | Dolphin Blue | `dolphin` | Works, slowdowns in heavy 3D scenes |
+| Extreme Hunting | `xtrmhunt` | Works |
 | Fist Of The North Star | `fotns` | Works |
 | Guilty Gear Isuka | `ggisuka` | Works |
 | Guilty Gear X ver. 1.5 | `ggx15` | Works |
 | Knights of Valour - The Seven Spirits | `kov7sprt` | Works, small audio issues |
+| Maximum Speed | `maxspeed` | Works |
 | Metal Slug 6 | `mslug6` | Works |
 | NeoGeo Battle Coliseum | `ngbc`, `ngbcj` (Japan) | Works |
 | Salaryman Kintaro | `salmankt` | Works |
@@ -46,22 +48,22 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | The Rumble Fish 2 | `rumblef2`, `rumblf2p` (prototype) | Works |
 | WaiWai Drive | `waidrive` | Works |
 
-**Preliminary** (in `_preliminary/`): Extreme Hunting 1 and 2, Faster Than Speed,
-Maximum Speed, Ranger Mission, Sega Bass Fishing Challenge (both versions), Sega Clay Challenge, Sports Shooting USA and
+**Preliminary** (in `_preliminary/`): Extreme Hunting 2, Faster Than Speed,
+Ranger Mission, Sega Bass Fishing Challenge (both versions), Sega Clay Challenge, Sports Shooting USA and
 Victory Furlong. They boot and run their attract loops but are not ready for play. Release 20261213 brings their
 controllers for a normal pad, a mouse or a light gun that acts as a stick: two guns for the five gun games, a wheel and
 pedals for the two driving games, paddles for Block Pong-Pong (Controls, below). They were first tried on a MiSTer in
-this release, and most have faults (Block Pong-Pong, which played with its paddles but for marks on its logo in 240p, is
-in the main folder since its logo was fixed, the owner's test on 2026-12-16):
+this release, and most have faults. Three are in the main folder since the owner's tests on 2026-12-16: Block Pong-Pong
+(it played with its paddles but for marks on its logo in 240p, now fixed), Maximum Speed (its buttons and its 240p
+intro fixed; set the wheel up once, Controls below) and Extreme Hunting (its aim fixed; it needs its new MRA, which
+tells the core which gun table the game uses):
 
-| Game | First test (2026-12-13) |
+| Game | Tests (2026-12-13, 12-16) |
 |---|---|
-| Sega Clay Challenge | Shooting and the game work. In 240p the leaderboard is scrambled |
-| Extreme Hunting | The shot lands well below the aim |
+| Sega Clay Challenge | Shooting and the game work, but the shots land up and right of the aim (12-16: the game's own gun calibration, fix coming). In 240p the leaderboard is scrambled |
 | Ranger Mission | The shots land up and left of the aim |
 | Sports Shooting USA | Every shot goes to the middle of the screen |
-| Faster Than Speed | Hangs when a race should start |
-| Maximum Speed | The buttons do not work. In 240p the intro is scrambled (right since build 20261215b, the owner's test on 2026-12-16) |
+| Faster Than Speed | Reaches its race since build 20261215b, but the race is seen from a wrong place: not playable yet |
 | Extreme Hunting 2, Sega Bass Fishing Challenge, Victory Furlong | Not tested for play (the fishing reel is not in the core) |
 
 The pictures are the core's own frame buffer on a MiSTer (480i): each game's title and a moment of its attract demo.
@@ -137,7 +139,7 @@ mapping if you want the games' test menus (or use the OSD's **Service menu** lin
 Drive keep the core's own A to E (no reliable description of their controls was found). Guilty Gear Isuka's players 3 and
 4 and WaiWai Drive's trackballs are not connected yet.
 
-The preliminary games' controllers (new in 20261213; their faults are in the table at the top):
+The gun, paddle and driving games' controllers (new in 20261213; the preliminary games' faults are in the table at the top):
 
 * **Light guns** (Extreme Hunting 1 and 2, Ranger Mission, Sega Clay Challenge, Sports Shooting USA), two players: the
   d-pad moves the aim, the left stick moves it or sets it (a Sinden or GUN4IR gun that acts as a stick), and so can the
@@ -145,7 +147,11 @@ The preliminary games' controllers (new in 20261213; their faults are in the tab
   crosshair if asked.
 * **Paddles** (Block Pong-Pong): the left stick's position, the d-pad or the mouse.
 * **Wheel and pedals** (Faster Than Speed, Maximum Speed): the left stick or the d-pad steers; buttons are the
-  accelerator and the brake.
+  accelerator and the brake. On its first start (no saved memory yet) the game opens its controller setting screen,
+  which records how far the wheel and the pedals go: hold the stick or the d-pad all the way left, then all the way
+  right, press the accelerator, then the brake, and press Start. Open the MiSTer menu once afterwards so the setting is
+  saved. A saved memory from an earlier release may hold no ranges at all, and then the wheel and the pedals do nothing:
+  delete the game's file in `config/nvram/` (`Maximum Speed.nvm`) and set them up again.
 
 These games need the MRAs of this release: the MRA tells the core which controller its game has.
 
