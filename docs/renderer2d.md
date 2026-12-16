@@ -117,7 +117,15 @@ what the tile core reads: a record per primitive, an entry per primitive and til
   captured frames is 113 (Maximum Speed), in the 3D ones 1,116 (Dolphin Blue's intro and first stage; Demolish
   Fist's intro 836, after leaving out the triangles within 2 x 2 pixels that cover none of their centres: 1,349 with
   them).
-- **Not in it:** the cull modes' small-area test and user clipping (culling by orientation is done since 2026-12-02:
+- **User clipping** (2026-12-16), by tiles: a user tile clip parameter (words 4 to 7: the first tile's x and y, the
+  last tile's x and y, inclusive; the whole screen at a picture's start) sets the rectangle, and a polygon or sprite
+  takes the one in force at its global parameter, whose PCW bits 17-16 say how: 2 entries only in the tiles inside
+  it, 3 only in the tiles outside it (Group_En not needed, as Flycast has it). Of 1,041 captured frames of all the
+  games only Faster Than Speed's use it: its race draws the rear-view mirror in the same picture, the scene behind
+  the car inside the mirror's tiles (x 7-12, y 1-2) and the race outside them. Without the clipping the scene behind
+  the car, nearer, covered the race: the owner's "view from back window behind the car", on the board and in the
+  bench alike. The race frame's entries went from 16,814 to 13,796 (1.53 to 1.14 million clocks a field).
+- **Not in it:** the cull modes' small-area test (culling by orientation is done since 2026-12-02:
   the last section), the punch-through list's
   alpha test (the list is drawn as opaque; the games leave it empty), the background plane (the bench gives the
   core its colour). A triangle with a corner beyond 1,024 pixels from the origin is left out, because its edge
@@ -148,7 +156,8 @@ The profiler's frame dumps now also hold the polygon stream as the game sent it 
 - **Lists:** every vertex is in the opaque or the translucent list. Some games open the punch-through and
   modifier volume lists and send nothing in them.
 - **Strips:** 98% have four vertices; KOF XI and Samurai Shodown VI also send strips of eight and more.
-- **Culling and clipping:** no polygon asks for culling by orientation or for user clipping.
+- **Culling and clipping:** no polygon asks for culling by orientation or for user clipping (of the 3D games, only
+  Faster Than Speed clips: above).
 - **Coordinates:** more than half of Samurai Shodown VI's vertices fall between sixteenths of a pixel (it scales
   its sprites); the other games mostly use whole pixels.
 

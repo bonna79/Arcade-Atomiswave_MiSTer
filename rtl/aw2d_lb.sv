@@ -21,7 +21,13 @@
 //     of the largest, whose 24-bit mantissa they become; its exponent in the record) and is tested per pixel. Its
 //     record's depth (beat 1) is then its nearest corner's, for the tile core's early depth check, which skips it
 //     when its depth's steps saturated (bit 58 of the depth's first word).
-//     Culling by orientation is done (the ISP word's cull modes 2 and 3; not the "small" test); user clipping is not.
+//     Culling by orientation is done (the ISP word's cull modes 2 and 3; not the "small" test).
+//   - user clipping, by tiles (2026-12-16): a user tile clip parameter sets a rectangle of tiles (words 4 to 7: x and
+//     y of the first tile, x and y of the last; the whole screen at a picture's start), and a polygon or sprite takes
+//     the one in force at its global parameter, whose PCW bits 17-16 say how (Group_En not needed, as Flycast has
+//     it): 2 its entries only in tiles inside it, 3 only in tiles outside it. Faster Than Speed draws its rear-view
+//     mirror in the same picture as the race, the mirror's scene inside the mirror's tiles and the race outside them;
+//     without the clipping the scene behind the car covered the screen (the owner's "view from back window").
 //   - with p240 the picture is for 240p: the tile core draws the even lines only, every frame, so each is sampled
 //     one line further down than its centre, in the middle of the line pair it stands for, and every texture is
 //     filtered vertically. A sprite drawn a texel a pixel then shows the average of the pair's two lines. In a
@@ -86,7 +92,8 @@ module aw2d_lb (
     // a 64-byte parameter's second half: a polygon's face colours, a sprite's, one not read, a vertex's float colours
     localparam H_NONE = 3'd0, H_GLOBAL = 3'd1, H_SPRITE = 3'd2, H_SKIP = 3'd3, H_FCOL = 3'd4;
     localparam K_NONE = 2'd0, K_POLY = 2'd1, K_SPRITE = 2'd2, K_SKIP = 2'd3;        // what the vertices belong to
-    localparam C_IGN = 3'd0, C_GPOLY = 3'd1, C_GSPR = 3'd2, C_VPOLY = 3'd3, C_VSPR = 3'd4;  // the parameter being read
+    localparam C_IGN = 3'd0, C_GPOLY = 3'd1, C_GSPR = 3'd2, C_VPOLY = 3'd3, C_VSPR = 3'd4,  // the parameter being read
+               C_UCLIP = 3'd5;
     localparam ACT_VTX = 3'd0, ACT_SHIFT = 3'd1, ACT_UVROT = 3'd2, ACT_UVROTQ = 3'd3, ACT_QUAD = 3'd4;
     localparam AF_RX = 2'd0, AF_VDONE = 2'd1, AF_EMIT = 2'd2;
     localparam R_RX = 2'd0, R_PCW = 2'd1, R_FIN = 2'd2;
@@ -101,6 +108,12 @@ module aw2d_lb (
     reg   [1:0]  kind;
     reg   [2:0]  cur;
     reg          g_tex, g_ofs, g_gour, g_uv16, g_int, g_flt;   // the polygon's format
+    reg   [5:0]  uc_x0, uc_x1;          // the user clip rectangle in force, in tiles (first and last, inclusive)
+    reg   [4:0]  uc_y0, uc_y1;
+    reg   [1:0]  g_uc;                  // the polygon's user clip mode (2 inside, 3 outside) and its rectangle
+    reg   [5:0]  g_ucx0, g_ucx1;
+    reg   [4:0]  g_ucy0, g_ucy1;
+    reg          uc_out;                // B_RD: the tile is clipped away
     reg          unsup, vert64, face_ld;
     reg  [31:0]  isp_r, tsp_r, tcw_r, sbase;
     reg  [23:0]  sofs;
@@ -695,7 +708,7 @@ module aw2d_lb (
         cwe = 1'b0;
         cwd = 22'd0;
         if (st == M_CLEAR) cwe = 1'b1;
-        else if (st == B_CK && !t_full && wr_ok) begin
+        else if (st == B_CK && !uc_out && !t_full && wr_ok) begin
             cwe = 1'b1;
             cwd = list_tr ? {n_tr + 11'd1, n_op} : {n_tr, n_op + 11'd1};
         end
@@ -766,9 +779,11 @@ module aw2d_lb (
             s_o <= 1'b0; s_ko <= 1'b0; ofs_pend <= 1'b0; s_c <= 1'b0;
             rot_c <= 2'd0; rotd <= 1'b0; c1_r <= 1'b0; c2_r <= 1'b0; zrs <= 1'b0;
             for (i = 0; i < 4; i = i + 1) begin face[i] <= 8'hff; fofs[i] <= 8'h00; end
+            uc_x0 <= 6'd0; uc_x1 <= 6'd39; uc_y0 <= 5'd0; uc_y1 <= 5'd14; g_uc <= 2'd0;
         end else if (start) begin
             st <= M_CLEAR; ci <= 9'd0; in_list <= 1'b0; kind <= K_NONE; half <= H_NONE; wi <= 3'd0; cnt <= 3'd0;
             spar <= 1'b0; fin_pend <= 1'b0; rec_ptr <= rec_base; dropped <= 16'd0;
+            uc_x0 <= 6'd0; uc_x1 <= 6'd39; uc_y0 <= 5'd0; uc_y1 <= 5'd14; g_uc <= 2'd0;
         end else begin
         case (st)
             M_CLEAR: begin
@@ -813,6 +828,13 @@ module aw2d_lb (
                         // the second half of something not read
                     end else begin
                         case (cur)
+                            C_UCLIP: case (wi)
+                                3'd4: uc_x0 <= w[5:0];
+                                3'd5: uc_y0 <= w[4:0];
+                                3'd6: uc_x1 <= w[5:0];
+                                3'd7: uc_y1 <= w[4:0];
+                                default: ;
+                            endcase
                             C_GPOLY, C_GSPR: begin
                                 if (wi == 3'd1) isp_r <= w;
                                 if (wi == 3'd2) tsp_r <= w;
@@ -880,7 +902,9 @@ module aw2d_lb (
                     if (pc_para != 3'd7) begin cnt <= 3'd0; spar <= 1'b0; end
                     case (pc_para)
                         3'd0: begin in_list <= 1'b0; kind <= K_NONE; eol <= 1'b1; eol_list <= pc_list; end
+                        3'd1: cur <= C_UCLIP;
                         3'd4, 3'd5: begin
+                            g_uc <= pcw[17:16]; g_ucx0 <= uc_x0; g_ucx1 <= uc_x1; g_ucy0 <= uc_y0; g_ucy1 <= uc_y1;
                             in_list   <= 1'b1;
                             list_r    <= pc_list;
                             list_tr   <= pc_list == 3'd2;
@@ -1164,6 +1188,8 @@ module aw2d_lb (
                 blk <= {1'b0, tile, 10'd0} + {2'd0, tile, 9'd0};
                 zc_r  <= zt[39] ? 31'd0 : (|zt[38:31]) ? 31'h7fffffff : zt[30:0];
                 zcp_r <= !zt[39] && zt != 40'sd0;
+                uc_out <= g_uc[1] && (g_uc[0] == ({1'b0, tx} >= g_ucx0 && {1'b0, tx} <= g_ucx1 &&
+                                                   {1'b0, ty} >= g_ucy0 && {1'b0, ty} <= g_ucy1));
                 st <= (sub_r && cov == 4'd0) ? E_DONE : kz ? B_K0 : B_CK;
             end
             B_K0: begin zp_r <= msb31(zc_r); st <= B_K1; end
@@ -1173,7 +1199,8 @@ module aw2d_lb (
             end
             B_K2: begin key_r <= zkf_r > zmx_r ? zmx_r : zkf_r < zmn_r ? zmn_r : zkf_r; st <= B_CK; end
             B_CK: begin
-                if (t_full) begin if (!(&dropped)) dropped <= dropped + 16'd1; st <= B_NEXT; end
+                if (uc_out) st <= B_NEXT;
+                else if (t_full) begin if (!(&dropped)) dropped <= dropped + 16'd1; st <= B_NEXT; end
                 else if (wr_ok) begin
                     lw_valid <= 1'b1;
                     lw_addr  <= ent_base + {4'd0, blk} + (list_tr ? {13'd0, 11'd1535 - n_tr} : {13'd0, n_op});

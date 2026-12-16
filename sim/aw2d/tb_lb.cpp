@@ -71,6 +71,11 @@ static void genList(int list, int npolys)
             for (int i = 0; i < 8; i++) w[i] = rnd();
             static const int para[] = { 1, 2, 3, 6 };
             w[0] = (w[0] & 0x1fffffff) | (uint32_t)para[rnd() % 4] << 29;
+            if ((w[0] >> 29) == 1 && chance(70)) {     // a user clip rectangle on the screen (the bits above kept)
+                const int x0 = rndi(0, 19), y0 = rndi(0, 14);
+                w[4] = (w[4] & ~63u) | (uint32_t)x0; w[6] = (w[6] & ~63u) | (uint32_t)(x0 + rndi(0, 12));
+                w[5] = (w[5] & ~31u) | (uint32_t)y0; w[7] = (w[7] & ~31u) | (uint32_t)(y0 + rndi(0, 8));
+            }
             put8(w);
         }
         const bool sprite = chance(12);
@@ -349,8 +354,9 @@ int main(int argc, char **argv)
                (unsigned long long)totalPrims, (unsigned long long)totalEntries, (unsigned long long)(cycles - c0),
                (unsigned long long)differ);
         printf("left out: %d without area, %d culled, %d off screen, %d within 2 x 2 pixels covering none, %d out of range, "
-               "%d large triangles, %d vertices of formats not read, %d with no room for their records\n", model.nDegenerate,
-               model.nCulled, model.nEmpty, model.nSubpix, model.nBad, model.nBig, model.nUnsup, model.nRecFull);
+               "%d large triangles, %d vertices of formats not read, %d with no room for their records; %d tile entries user clipped\n",
+               model.nDegenerate, model.nCulled, model.nEmpty, model.nSubpix, model.nBad, model.nBig, model.nUnsup, model.nRecFull,
+               model.nUclip);
         printf("by list: opaque %d, translucent %d, punch-through %d\n", model.nList[0], model.nList[2], model.nList[4]);
         if (doProf) {
             uint64_t t = 0;
@@ -365,10 +371,10 @@ int main(int argc, char **argv)
                    "intensity colours, %d with float colours, %d with 16-bit texture coordinates; %d strips ended by another "
                    "parameter; %d long polygon parameters; %d modifier volume parameters; %d triangles with far corners; "
                    "left out: %d without area, %d culled, %d off screen, %d triangles within 2 x 2 pixels covering none, %d out of "
-                   "range, %d large triangles, %d vertices of formats not read; %d steps clamped\n",
+                   "range, %d large triangles, %d vertices of formats not read; %d steps clamped; %d tile entries user clipped\n",
                    model.cSpriteRect, model.cSpriteFan, model.cGrad, model.cIntensity, model.cFloat, model.cUv16, model.cFlush,
                    model.cGlobal64, model.cModVol, model.nFar, model.nDegenerate, model.nCulled, model.nEmpty, model.nSubpix, model.nBad,
-                   model.nBig, model.nUnsup, model.nClamped);
+                   model.nBig, model.nUnsup, model.nClamped, model.nUclip);
         printf("%d streams, %llu words in, %llu primitives, %llu entries, %llu words of list memory checked, %llu differ; %llu clocks\n",
                scenes, (unsigned long long)totalWords, (unsigned long long)totalPrims, (unsigned long long)totalEntries,
                (unsigned long long)checkedWords, (unsigned long long)differ, (unsigned long long)cycles);

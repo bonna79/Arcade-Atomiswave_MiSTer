@@ -10,6 +10,8 @@
 //   - a strip of exactly four vertices that is a screen-aligned rectangle with affine texture coordinates and
 //     colours becomes one rectangle; every other strip becomes triangles. A sprite (corners A, B, C, D in turn)
 //     becomes one rectangle if it is screen-aligned, else the triangles A B C and A C D.
+//   - user clipping by tiles (2026-12-16): a polygon whose PCW asks for it (bits 17-16: 2 inside, 3 outside) gets
+//     entries only in the tiles inside (or outside) the user tile clip rectangle in force at its global parameter.
 //   - a primitive takes the depth of its first vertex; a translucent triangle with a depth plane is sorted per
 //     tile by the plane's value at the tile's middle.
 //
@@ -215,6 +217,10 @@ struct LbModel {
     enum { K_NONE, K_POLY, K_SPRITE, K_SKIP } kind = K_NONE;
     enum { H_NONE, H_GLOBAL, H_SPRITE, H_SKIP, H_FCOL } half = H_NONE;     // a 64-byte parameter's second half is due
     uint32_t gpcw = 0, isp = 0, tsp = 0, tcw = 0, sbase = 0, sofs = 0;
+    // user clipping by tiles (2026-12-16): the rectangle in force (first and last tile, inclusive), and the polygon's
+    // mode (PCW bits 17-16: 2 inside, 3 outside) with the rectangle in force at its global parameter
+    int ucx0 = 0, ucy0 = 0, ucx1 = 39, ucy1 = 14, guc = 0, gx0 = 0, gy0 = 0, gx1 = 39, gy1 = 14;
+    int nUclip = 0;                         // tile entries left out by user clipping
     int face[4] = { 255, 255, 255, 255 };   // a r g b
     int fofs[4] = { 0, 0, 0, 0 };           // the face offset colour (intensity with an offset)
     bool unsup = false, vert64 = false;
@@ -235,6 +241,7 @@ struct LbModel {
         nop.assign(TW * TH, 0); ntr.assign(TW * TH, 0);
         recPtr = recBase;
         list = -1; kind = K_NONE; half = H_NONE; cnt = 0; tri = 0; wn = 0;
+        ucx0 = 0; ucy0 = 0; ucx1 = 39; ucy1 = 14; guc = 0;
     }
     uint64_t nPut = 0;                      // words written
     void put(uint32_t a, uint64_t d) { if (a >= lm.size()) lm.resize(a + 1, 0); lm[a] = d; nPut++; }
@@ -275,7 +282,9 @@ struct LbModel {
         const int para = pcw >> 29;
         if (para != 7) flush();
         if (para == 0) { list = -1; kind = K_NONE; }
+        else if (para == 1) { ucx0 = w[4] & 63; ucy0 = w[5] & 31; ucx1 = w[6] & 63; ucy1 = w[7] & 31; }
         else if (para == 4 || para == 5) {
+            guc = (pcw >> 16) & 3; gx0 = ucx0; gy0 = ucy0; gx1 = ucx1; gy1 = ucy1;
             if (list < 0) list = (pcw >> 24) & 7;
             const int col = (pcw >> 4) & 3;
             const bool vol = (pcw >> 6) & 1, tex = (pcw >> 3) & 1, ofs = (pcw >> 2) & 1, uv16 = pcw & 1;
@@ -301,7 +310,7 @@ struct LbModel {
                 if (kind != K_NONE && vert64) half = H_SKIP;
             }
         }
-        // user clipping (1), object list set (2) and the reserved kinds are read and ignored
+        // object list set (2) and the reserved kinds are read and ignored
     }
 
     // A coordinate the 24 bits do not hold (beyond 32768 pixels) but below 2^31 pixels (exponent 141 to 157) is kept
@@ -752,6 +761,7 @@ struct LbModel {
         for (int ty = p.y0 >> 5; ty <= p.y1 >> 5; ty++)
             for (int tx = p.x0 >> 5; tx <= p.x1 >> 5; tx++) {
                 const int t = ty * TW + tx;
+                if (guc >= 2 && (guc & 1) == (int)(tx >= gx0 && tx <= gx1 && ty >= gy0 && ty <= gy1)) { nUclip++; continue; }
                 want[t]++;
                 if (nop[t] + ntr[t] >= 1535) { nDropped++; continue; }
                 // a translucent triangle with a depth plane is sorted per tile by the plane's value at the tile's

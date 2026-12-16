@@ -125,9 +125,19 @@ struct Frag { float z; uint32_t argb; int src, dst; uint32_t order; };
 struct Tri {
     Vert v[3];
     uint32_t pcw, isp, tsp, tcw;
+    uint32_t tileclip;                  // Flycast's: mode << 28, first x, last x << 6, first y << 12, last y << 17 (tiles)
     int list;
     uint32_t order;
 };
+// user clipping by tiles (2026-12-16): mode 2 draws only in the rectangle's tiles, 3 only outside them
+static bool clipped(uint32_t tc, int x, int y)
+{
+    const uint32_t m = tc >> 28;
+    if (m < 2) return false;
+    const int tx = x >> 5, ty = y >> 5;
+    const bool in = tx >= (int)(tc & 63) && tx <= (int)((tc >> 6) & 63) && ty >= (int)((tc >> 12) & 31) && ty <= (int)((tc >> 17) & 31);
+    return (m & 1) == (uint32_t)in;
+}
 static bool pointOnly;
 static int mipMode;                     // -mip: 0 the largest level (as MAME), 1 a level per pixel, 2 one per triangle
 static float pixLod;                    // log2 of texels per pixel at this pixel (or the triangle's), largest level
@@ -353,7 +363,7 @@ int main(int argc, char **argv)
             for (uint32_t i = 0; i + 2 < s.count; i++) {
                 Tri t;
                 for (int k = 0; k < 3; k++) t.v[k] = verts[s.first + i + k];
-                t.pcw = s.pcw; t.isp = s.isp; t.tsp = s.tsp; t.tcw = s.tcw; t.list = list; t.order = (uint32_t)tris.size();
+                t.pcw = s.pcw; t.isp = s.isp; t.tsp = s.tsp; t.tcw = s.tcw; t.tileclip = s.tileclip; t.list = list; t.order = (uint32_t)tris.size();
                 tris.push_back(t);
             }
         }
@@ -424,6 +434,7 @@ int main(int argc, char **argv)
                     float l2 = ((v[1].x - v[0].x) * (py - v[0].y) - (px - v[0].x) * (v[1].y - v[0].y)) / area;
                     float l0 = 1 - l1 - l2;
                     if (l0 < 0 || l1 < 0 || l2 < 0) continue;
+                    if (clipped(t.tileclip, x, y)) continue;
                     covered[t.list]++;
                     float z = l0 * v[0].z + l1 * v[1].z + l2 * v[2].z;
                     if (fxOn) {
