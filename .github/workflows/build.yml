@@ -40,6 +40,12 @@ jobs:
           sed -i 's/^set_global_assignment -name SEED .*/set_global_assignment -name SEED ${{ matrix.seed }}/' Atomiswave.qsf
           grep -n 'name SEED' Atomiswave.qsf
 
+      - name: Pin the build date (the same commit and seed give the same placement)
+        run: |
+          d="${AW_DATE:-$(git log -1 --format=%cd --date=format:%y%m%d)}"
+          sed -i "s/\[clock format \[ clock seconds \] -format %y%m%d\]/$d/" sys/build_id.tcl
+          grep -n "define BUILD_DATE" sys/build_id.tcl
+
       - name: Compile (Quartus Prime Lite 17.0.2)
         run: |
           docker run --rm -v "$PWD":/project -w /project \
