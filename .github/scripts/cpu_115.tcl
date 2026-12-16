@@ -36,6 +36,19 @@ foreach oc [get_available_operating_conditions] {
 		}
 	}
 }
+# The same summary at 101.25 MHz (9.877 ns: 3.703 ns of added uncertainty), the OSD's middle clock: the first target.
+set_clock_uncertainty -setup -add -from $cpu -to $cpu 3.703
+update_timing_netlist
+foreach oc [get_available_operating_conditions] {
+	set_operating_conditions $oc
+	update_timing_netlist
+	set n 0; set tns 0.0; set worst 999.0
+	foreach_in_collection p [get_timing_paths -setup -from_clock $cpu -to_clock $cpu -npaths 100000 -nworst 1 -less_than_slack 0.0] {
+		set s [get_path_info $p -slack]
+		incr n; set tns [expr {$tns + $s}]; if {$s < $worst} {set worst $s}
+	}
+	puts $out [format "== 101 MHz %s: %d failing endpoints, worst %.3f ns, TNS %.1f ns" $oc $n $worst $tns]
+}
 close $out
 delete_timing_netlist
 project_close
