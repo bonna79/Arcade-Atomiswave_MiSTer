@@ -73,7 +73,7 @@ The pictures are the core's own frame buffer on a MiSTer (480i): each game's tit
 | Game | Title | Gameplay |
 |---|---|---|
 | Animal Basket | ![Animal Basket title screen](docs/title_anmlbskt.png) | ![Animal Basket gameplay](docs/play_anmlbskt.png) |
-| Block Pong-Pong | ![Block Pong-Pong mode select screen](docs/title_blokpong.png) | ![Block Pong-Pong gameplay](docs/play_blokpong.png) |
+| Block Pong-Pong | ![Block Pong-Pong title screen](docs/title_blokpong.png) | ![Block Pong-Pong gameplay](docs/play_blokpong.png) |
 | Demolish Fist | ![Demolish Fist title screen](docs/title_demofist.png) | ![Demolish Fist gameplay](docs/play_demofist.png) |
 | Dirty Pigskin Football | ![Dirty Pigskin Football title screen](docs/title_dirtypig.png) | ![Dirty Pigskin Football gameplay](docs/play_dirtypig.png) |
 | Dolphin Blue | ![Dolphin Blue title screen](docs/title_dolphin.png) | ![Dolphin Blue gameplay](docs/play_dolphin.png) |
