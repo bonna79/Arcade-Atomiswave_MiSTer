@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """mkmra.py <out dir>: a set of .mra files for each build of the core (SETS: the DV1 build's in <out dir>/_DV1/,
 its <rbf> AtomiswaveDV1), each with an .mra for the 28 games (and the six clones in
-_alternatives/_<the parent's name>/; the five preliminary games in _preliminary/, a clone of one in
+_alternatives/_<the parent's name>/; the four preliminary games in _preliminary/, a clone of one in
 _preliminary/_alternatives/), so that Main_MiSTer loads them from your MAME 0.289 zips
 (games/mame/<game>.zip and awbios.zip, merged or split) with no converted image.
 
@@ -67,8 +67,9 @@ NAMES = {
 # Speed since 2026-12-16 (the owner played it, with the wheel set up on its controller setting screen), Extreme Hunting
 # since 2026-12-16 (the owner's test: its aim right with the gun tables of 2026-12-14), Ranger Mission since 2026-12-16
 # (the owner's test: its aim and play right, slowly), Victory Furlong since 2026-12-16 (it runs, slowly; a touch-screen
-# game, and the core has no touch panel: the owner's call).
-PRELIM = {'basschal', 'xtrmhnt2', 'claychal', 'sprtshot', 'ftspeed'}
+# game, and the core has no touch panel: the owner's call), Sports Shooting USA since 2026-12-16 (the owner's
+# two-player game: both players' shots where aimed, with its calibration patch).
+PRELIM = {'basschal', 'xtrmhnt2', 'claychal', 'ftspeed'}
 
 
 # each build's set: its folder under <out dir> and its core's name (the rbf's name up to "_<date>")

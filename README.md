@@ -1,7 +1,7 @@
 # Sammy Atomiswave for MiSTer
 
-> **Work in progress.** This is an early release of a core that is still being developed: 23 games play, six of them
-> with known faults (below), and five more are only preliminary. **Only direct video (DV1) and the analogue output
+> **Work in progress.** This is an early release of a core that is still being developed: 24 games play, seven of them
+> with known faults (below), and four more are only preliminary. **Only direct video (DV1) and the analogue output
 > to a 15 kHz CRT are supported at this point**: the core puts out 480i or 240p at 15 kHz and has no HDMI scaler. An
 > HDMI build is planned for later. **An SDRAM module is needed** since release 20261213 (any size).
 
@@ -42,6 +42,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Ranger Mission | `rangrmsn` | Works, slow gameplay |
 | Salaryman Kintaro | `salmankt` | Works |
 | Samurai Shodown VI | `samsptk` | Works |
+| Sports Shooting USA | `sprtshot` | Works, slow gameplay |
 | Sushi Bar | `sushibar` | Works |
 | The King of Fighters NeoWave | `kofnw`, `kofnwj` (Japan) | Works |
 | The King of Fighters XI | `kofxi` | Works |
@@ -51,19 +52,19 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | WaiWai Drive | `waidrive` | Works |
 
 **Preliminary** (in `_preliminary/`): Extreme Hunting 2, Faster Than Speed,
-Sega Bass Fishing Challenge (both versions), Sega Clay Challenge and Sports Shooting USA. They boot and run their attract loops but are not ready for play. Release 20261213 brings their
+Sega Bass Fishing Challenge (both versions) and Sega Clay Challenge. They boot and run their attract loops but are not ready for play. Release 20261213 brings their
 controllers for a normal pad, a mouse or a light gun that acts as a stick: two guns for the five gun games, a wheel and
 pedals for the two driving games, paddles for Block Pong-Pong (Controls, below). They were first tried on a MiSTer in
-this release, and most have faults. Five are in the main folder since the owner's tests on 2026-12-16: Block Pong-Pong
+this release, and most have faults. Six are in the main folder since the owner's tests on 2026-12-16: Block Pong-Pong
 (it played with its paddles but for marks on its logo in 240p, now fixed), Maximum Speed (its buttons and its 240p
 intro fixed; set the wheel up once, Controls below), Extreme Hunting (its aim fixed; it needs its new MRA, which
-tells the core which gun table the game uses), Ranger Mission (its aim fixed) and Victory Furlong (it runs; it is
-played on a touch screen, which the core does not have):
+tells the core which gun table the game uses), Ranger Mission (its aim fixed), Victory Furlong (it runs; it is
+played on a touch screen, which the core does not have) and Sports Shooting USA (both players' shots land where they
+aim with no calibration; it needs its new MRA, which fills in the game's empty calibration):
 
 | Game | Tests (2026-12-13, 12-16) |
 |---|---|
 | Sega Clay Challenge | Shooting and the game work, but the shots land up and right of the aim (12-16: the game's own gun calibration, fix coming) |
-| Sports Shooting USA | Both players' shots land where they aim, in a two-player game (12-16, with its new MRA; no calibration needed). The test menu's calibration works for player 1; player 2's cursor ran off the bottom of the screen there |
 | Faster Than Speed | Reaches its race since build 20261215b, but the race is seen from a wrong place: not playable yet |
 | Extreme Hunting 2 | Stops at start-up: ERROR OCCURRED, 100 NETBD NOT RESPOND (it waits for a network board; Flycast patches the check out) |
 | Sega Bass Fishing Challenge | Not tested for play (the fishing reel is not in the core) |
@@ -108,6 +109,7 @@ the state names what is wrong:
 | Dolphin Blue | Slowdowns in heavy 3D scenes |
 | Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out |
 | Ranger Mission | Gameplay below full speed (its 3D attract about 49 pictures a second, 30 at its slowest) |
+| Sports Shooting USA | Gameplay below full speed (its 3D attract about 42 pictures a second, 30 at its slowest). The test menu's calibration works for player 1; player 2's cursor ran off the bottom of the screen there (not needed: both players aim right without it) |
 | Victory Furlong | Gameplay below full speed (its race about 41 pictures a second, 24 at its slowest); it is played on a touch screen (its title asks you to touch it), and the core has no touch panel |
 
 Known in every game for now:

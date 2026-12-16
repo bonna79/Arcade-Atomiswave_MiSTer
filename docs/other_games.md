@@ -26,7 +26,7 @@ game's state; by the study's groups:
 | | Block Pong-Pong | none on this board | works, with its paddles (the owner, 12-13); its logo right in 240p since `20261215b` (the owner, 12-16) |
 | | Extreme Hunting | none on this board | works, with the guns (the owner, 12-16) |
 | | Ranger Mission | none on this board | works, with the guns, slowly (the owner, 12-16) |
-| | Faster Than Speed, Sports Shooting USA | none on this board | preliminary: run; guns and a wheel are in the core since `20261212d`; Faster Than Speed reaches its race since `20261215b`, seen from a wrong place until the renderer's user clipping (12-16: its rear-view mirror's scene covered the race); Sports Shooting USA's own gun calibration is empty, and its MRA gives the core's table when it is (12-16) |
+| | Faster Than Speed, Sports Shooting USA | none on this board | preliminary: run; guns and a wheel are in the core since `20261212d`; Faster Than Speed reaches its race since `20261215b`, seen from a wrong place until the renderer's user clipping (12-16: its rear-view mirror's scene covered the race); Sports Shooting USA's own gun calibration is empty, and its MRA gives the core's table when it is (12-16); in the main folder since 12-16 (the owner's two-player game: both players' shots where aimed) |
 
 What changed against the study's reasoning:
 
