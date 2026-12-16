@@ -27,6 +27,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      AW_DATE: '261215'   # the date seeds 2 and 10 of 49cd9d3 were built on (run 49646138304)
     timeout-minutes: 350
     strategy:
       fail-fast: false
