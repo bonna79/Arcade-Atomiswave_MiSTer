@@ -97,13 +97,10 @@ the state names what is wrong:
 |---|---|
 | Demolish Fist | Gameplay below full speed in its heavy scenes |
 | Dirty Pigskin Football | Gameplay below full speed |
-| Dolphin Blue | Slowdowns in heavy 3D scenes. In 240p the continue screen is scrambled |
+| Dolphin Blue | Slowdowns in heavy 3D scenes |
 | Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out |
 
 Known in every game for now:
-
-* **In 240p a picture the game first draws into a texture is scrambled** (Dolphin Blue's continue screen, Maximum
-  Speed's intro): 480i shows them right. Fixed in the sources, in the next release.
 
 * The sound lacks the AICA's DSP effects (reverb, echo).
 * MiSTer's audio filter setting does nothing in this core: the filter is left out to make room on the FPGA. The core's
