@@ -251,6 +251,11 @@ end
 
 ifid_t  ifid;
 idex_t  idex, id_decode;
+//2026-12-16 (115.7 MHz): the adder's T (ADDC, SUBC, NEGC, ADDV, SUBV, DT) goes into the running T a clock after it
+//leaves EX (arq_*, below), like an FCMP's; a T reader waits in ID while one is in EX. ar_late: EX holds one.
+localparam bit  AR_LATE_DT = 1'b0;   //DT stays on the fast T (its DT-BF loops: Demolish Fist +2.3% clocks if late)
+wire            ar_late = idex.alu_op == ALU_ADDC || idex.alu_op == ALU_SUBC || idex.alu_op == ALU_NEGC ||
+                          idex.alu_op == ALU_ADDV || idex.alu_op == ALU_SUBV || (AR_LATE_DT && idex.alu_op == ALU_DT);
 exma_t  exma, ex_result;
 mawb_t  mawb;             //registered WB packet; commits after one full WB cycle
 mawb_t  ma_result;        //combinational MA-completion packet for MA/WB and forwarding
@@ -2029,6 +2034,7 @@ always_comb begin
         //waits for it in WB too (mawb.t_we, below).
         ifid.pd.reads_t && ((idex.valid && idex.fpu_op == FOP_ARITH && fpu_is_fcmp(idex.inst)) ||
                             (exma.valid && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst))),
+        ifid.pd.reads_t && idex.valid && ar_late,       //the adder's T, deposited a clock after EX (arq_*)
         id_reads_sr && ((idex.valid && (idex.t_write_decode || idex.s_write_decode ||
                                         idex.div_op != DIV_NONE)) ||
                         (exma.valid && (exma.t_we || exma.s_we || |exma.mq_we)) ||
@@ -2111,7 +2117,8 @@ wire    [6:0]   dbg_hz_terms = {
                      (exma.valid && (exma.t_we || exma.s_we || |exma.mq_we)) ||
                      (mawb.valid && (mawb.t_we || mawb.s_we || |mawb.mq_we)))) ||
     (ifid.pd.reads_t && ((idex.valid && idex.fpu_op == FOP_ARITH && fpu_is_fcmp(idex.inst)) ||
-                         (exma.valid && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst)))),
+                         (exma.valid && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst)))) ||
+    (ifid.pd.reads_t && idex.valid && ar_late),
     state_hazard };
 
 //A delayed branch cannot leave EX without securing its sequential packet; a memory op
@@ -2722,7 +2729,7 @@ always_comb begin
                                 (ex_a[15:8] == ex_b[15:8]) || (ex_a[7:0] == ex_b[7:0]);
         default:     ceu_rest = 1'b0;
     endcase
-    if(arith_t_we)      t_ex_rest_c = arith_t_value;
+    if(arith_t_we && !ar_late) t_ex_rest_c = arith_t_value;
     else if(shift_t_we) t_ex_rest_c = shift_t_value;
     else if(ceu_t_we)   t_ex_rest_c = ceu_rest;
     else if(div_t_we)   t_ex_rest_c = div_t_value;
@@ -3081,7 +3088,7 @@ always_comb begin
     ex_result.ctrl_dst      = idex.ctrl_dst;
     ex_result.ctrl_data     = alu_result;
     ex_result.t_we          = alu_t_we;
-    ex_result.t_data        = t_ex;
+    ex_result.t_data        = ar_late ? arith_t_value : t_ex;
     ex_result.s_we          = idex.s_write_decode;
     ex_result.s_data        = idex.s_decode_value;
     ex_result.mq_we         = div_mq_we;
@@ -4935,7 +4942,8 @@ end
 //2026-12-05: the choice made in the order the writers' values arrive. An EX magnitude compare's T (t_mag) is chosen
 //last, at the register; before it EX's other T or an FCMP's (t_pre), which come late too; before them the rest (t_base).
 wire            t_rte    = ex_advance && idex.event_rte;
-wire            t_ex_we  = !i_REDIRECT_VALID && !t_rte && ex_advance && alu_t_we;
+wire            t_ex_we  = !i_REDIRECT_VALID && !t_rte && ex_advance && alu_t_we && !ar_late;
+wire            t_ar_we  = !i_REDIRECT_VALID && !t_rte && ex_advance && ar_late;
 wire            t_ma_we  = ma_complete && exma.valid && !exma.fault && !wb_fault_pending && ma_result.t_we;
 wire            t_fc_we  = !i_REDIRECT_VALID && !t_rte && t_ma_we && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst);
 //2026-12-14 (115.7 MHz): an FCMP's T goes into the running T a clock after it leaves MA (fcq_*: registered), not at
@@ -4944,6 +4952,7 @@ wire            t_fc_we  = !i_REDIRECT_VALID && !t_rte && t_ma_we && exma.fpu_op
 //clock after the FCMP leaves MA at the soonest, when the deposit is in. A newer writer wins over the late deposit: EX's
 //T at the edge the FCMP leaves (fcq_we not set), or any writer of the clock after (redirect, RTE, EX, MA's RMW).
 logic           fcq_we, fcq_t;
+logic           arq_we, arq_t;     //the adder's T due (ar_late), a clock after it left EX
 //
 //THE ADVANCE RAILS (from the NAOMI core's int_pipe, 2026-12-05 there; ported 2026-12-15 with this core's late FCMP
 //deposit in T). Two late inputs carry the operand cache's hit into the advance loop: ma_complete (the hit response)
@@ -4978,11 +4987,11 @@ generate for(g_rl = 0; g_rl < 4; g_rl = g_rl + 1) begin : g_adv_rail
     (* keep *) wire pair_serve_r = pair_ready && !i_REDIRECT_VALID && !wb_fault_kill && !redir_eff_r &&
                                    (!ifid.valid || id_consume_r);
     wire t_rte_r   = ex_advance_r && idex.event_rte;
-    wire t_ex_we_r = !i_REDIRECT_VALID && !t_rte_r && ex_advance_r && alu_t_we;
+    wire t_ex_we_r = !i_REDIRECT_VALID && !t_rte_r && ex_advance_r && alu_t_we && !ar_late;
     wire t_ma_we_r = MC && exma.valid && !exma.fault && !wb_fault_pending && ma_result.t_we;
     wire t_base_r  = i_REDIRECT_VALID ? i_SR[0] : t_rte_r ? i_SSR[0] :
                      (t_ma_we_r && exma.mem_op == MEM_RMW) ? ma_result.t_data :
-                     fcq_we ? fcq_t :
+                     fcq_we ? fcq_t : arq_we ? arq_t :
                      (!exma.valid && !mawb.valid) ? i_SR[0] : r_t;
     (* keep *) wire t_pre_r    = t_ex_we_r ? t_ex_rest : t_base_r;
     (* keep *) wire t_mag_we_r = t_ex_we_r && cmp_mag;
@@ -5016,10 +5025,14 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin
         fcq_we <= 1'b0;
         fcq_t  <= 1'b0;
+        arq_we <= 1'b0;
+        arq_t  <= 1'b0;
     end
     else if(cen) begin
-        fcq_we <= t_fc_we && !t_ex_we;
+        fcq_we <= t_fc_we && !t_ex_we && !t_ar_we;
         fcq_t  <= fcmp_t;
+        arq_we <= t_ar_we;
+        arq_t  <= arith_t_value;
     end
 end
 // synthesis translate_off
@@ -5033,15 +5046,15 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
     else if(cen) r_t_old <= r_t_ref;
 end
 always_ff @(posedge i_CLK) begin
-    if(i_RST_n && !fcq_we && r_t !== r_t_old)
+    if(i_RST_n && !fcq_we && !arq_we && r_t !== r_t_old)
         $fatal(1, "the running T differs from the original order's: r_t=%b old=%b", r_t, r_t_old);
     //the advance rails' picks against the originals (they are the same expressions, the late inputs fixed)
     if(i_RST_n && cen && (ifid_ld_dat !== ifid_ld || ifid_ld_hz !== ifid_ld ||
                           pair_serve_dat !== pair_serve || pair_serve_hz !== pair_serve))
         $fatal(1, "an advance rail's pick differs from the original: ifid_ld=%b/%b pair_serve=%b/%b (mc=%b acc=%b)",
                ifid_ld_dat, ifid_ld, pair_serve_dat, pair_serve, ma_complete, ex_data_req_accept);
-    if(i_RST_n && fcq_we && idex.valid && pd_route(idex.inst).reads_t)
-        $fatal(1, "a T reader in EX while an FCMP's T is still due: inst=%04x", idex.inst);
+    if(i_RST_n && (fcq_we || arq_we) && idex.valid && pd_route(idex.inst).reads_t)
+        $fatal(1, "a T reader in EX while a late T (FCMP's, the adder's) is still due: inst=%04x", idex.inst);
 end
 always_comb begin
     r_t_ref = r_t_old;
@@ -5056,7 +5069,7 @@ always_comb begin
     end
 end
 always_ff @(posedge i_CLK) begin
-    if(i_RST_n && cen && ex_advance && alu_t_we && t_ex !== alu_t_value)
+    if(i_RST_n && cen && ex_advance && alu_t_we && !ar_late && t_ex !== alu_t_value)
         $fatal(1, "EX's T differs from the selector's: t_ex=%b alu_t_value=%b alu_op=%0d", t_ex, alu_t_value, idex.alu_op);
 end
 // synthesis translate_on
