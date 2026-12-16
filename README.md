@@ -1,7 +1,7 @@
 # Sammy Atomiswave for MiSTer
 
-> **Work in progress.** This is an early release of a core that is still being developed: 21 games play, four of them
-> with known faults (below), and seven more are only preliminary. **Only direct video (DV1) and the analogue output
+> **Work in progress.** This is an early release of a core that is still being developed: 22 games play, five of them
+> with known faults (below), and six more are only preliminary. **Only direct video (DV1) and the analogue output
 > to a 15 kHz CRT are supported at this point**: the core puts out 480i or 240p at 15 kHz and has no HDMI scaler. An
 > HDMI build is planned for later. **An SDRAM module is needed** since release 20261213 (any size).
 
@@ -39,6 +39,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Maximum Speed | `maxspeed` | Works |
 | Metal Slug 6 | `mslug6` | Works |
 | NeoGeo Battle Coliseum | `ngbc`, `ngbcj` (Japan) | Works |
+| Ranger Mission | `rangrmsn` | Works, slow gameplay |
 | Salaryman Kintaro | `salmankt` | Works |
 | Samurai Shodown VI | `samsptk` | Works |
 | Sushi Bar | `sushibar` | Works |
@@ -49,20 +50,19 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | WaiWai Drive | `waidrive` | Works |
 
 **Preliminary** (in `_preliminary/`): Extreme Hunting 2, Faster Than Speed,
-Ranger Mission, Sega Bass Fishing Challenge (both versions), Sega Clay Challenge, Sports Shooting USA and
+Sega Bass Fishing Challenge (both versions), Sega Clay Challenge, Sports Shooting USA and
 Victory Furlong. They boot and run their attract loops but are not ready for play. Release 20261213 brings their
 controllers for a normal pad, a mouse or a light gun that acts as a stick: two guns for the five gun games, a wheel and
 pedals for the two driving games, paddles for Block Pong-Pong (Controls, below). They were first tried on a MiSTer in
-this release, and most have faults. Three are in the main folder since the owner's tests on 2026-12-16: Block Pong-Pong
+this release, and most have faults. Four are in the main folder since the owner's tests on 2026-12-16: Block Pong-Pong
 (it played with its paddles but for marks on its logo in 240p, now fixed), Maximum Speed (its buttons and its 240p
-intro fixed; set the wheel up once, Controls below) and Extreme Hunting (its aim fixed; it needs its new MRA, which
-tells the core which gun table the game uses):
+intro fixed; set the wheel up once, Controls below), Extreme Hunting (its aim fixed; it needs its new MRA, which
+tells the core which gun table the game uses) and Ranger Mission (its aim fixed):
 
 | Game | Tests (2026-12-13, 12-16) |
 |---|---|
 | Sega Clay Challenge | Shooting and the game work, but the shots land up and right of the aim (12-16: the game's own gun calibration, fix coming). In 240p the leaderboard is scrambled |
-| Ranger Mission | The shots land up and left of the aim |
-| Sports Shooting USA | Every shot goes to the middle of the screen |
+| Sports Shooting USA | Every shot goes to the middle of the screen (12-16: the game's own gun calibration is empty, fix coming) |
 | Faster Than Speed | Reaches its race since build 20261215b, but the race is seen from a wrong place: not playable yet |
 | Extreme Hunting 2, Sega Bass Fishing Challenge, Victory Furlong | Not tested for play (the fishing reel is not in the core) |
 
@@ -102,6 +102,7 @@ the state names what is wrong:
 | Dirty Pigskin Football | Gameplay below full speed |
 | Dolphin Blue | Slowdowns in heavy 3D scenes |
 | Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out |
+| Ranger Mission | Gameplay below full speed (its 3D attract about 49 pictures a second, 30 at its slowest) |
 
 Known in every game for now:
 

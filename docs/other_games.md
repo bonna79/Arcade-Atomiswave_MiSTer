@@ -25,7 +25,8 @@ game's state; by the study's groups:
 | | Demolish Fist, Dirty Pigskin Football | none on this board | play, slow in their heavy scenes |
 | | Block Pong-Pong | none on this board | works, with its paddles (the owner, 12-13); its logo right in 240p since `20261215b` (the owner, 12-16) |
 | | Extreme Hunting | none on this board | works, with the guns (the owner, 12-16) |
-| | Faster Than Speed, Ranger Mission, Sports Shooting USA | none on this board | preliminary: run; guns and a wheel are in the core since `20261212d`; Faster Than Speed reaches its race since `20261215b`, seen from a wrong place |
+| | Ranger Mission | none on this board | works, with the guns, slowly (the owner, 12-16) |
+| | Faster Than Speed, Sports Shooting USA | none on this board | preliminary: run; guns and a wheel are in the core since `20261212d`; Faster Than Speed reaches its race since `20261215b`, seen from a wrong place; Sports Shooting USA's own gun calibration is empty |
 
 What changed against the study's reasoning:
 
