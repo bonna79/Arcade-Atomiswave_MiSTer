@@ -1,6 +1,6 @@
 # Sammy Atomiswave for MiSTer
 
-> **Work in progress.** This is an early release of a core that is still being developed: 24 games play, seven of them
+> **Work in progress.** This is an early release of a core that is still being developed: 24 games play, eight of them
 > with known faults (below), and four more are only preliminary. **Only direct video (DV1) and the analogue output
 > to a 15 kHz CRT are supported at this point**: the core puts out 480i or 240p at 15 kHz and has no HDMI scaler. An
 > HDMI build is planned for later. **An SDRAM module is needed** since release 20261213 (any size).
@@ -34,7 +34,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Extreme Hunting | `xtrmhunt` | Works |
 | Fist Of The North Star | `fotns` | Works |
 | Guilty Gear Isuka | `ggisuka` | Works |
-| Guilty Gear X ver. 1.5 | `ggx15` | Works |
+| Guilty Gear X ver. 1.5 | `ggx15` | Works, small slowdowns in matches |
 | Knights of Valour - The Seven Spirits | `kov7sprt` | Works, small audio issues |
 | Maximum Speed | `maxspeed` | Works |
 | Metal Slug 6 | `mslug6` | Works |
@@ -107,6 +107,7 @@ the state names what is wrong:
 | Demolish Fist | Gameplay below full speed in its heavy scenes |
 | Dirty Pigskin Football | Gameplay below full speed |
 | Dolphin Blue | Slowdowns in heavy 3D scenes |
+| Guilty Gear X ver. 1.5 | Small slowdowns in matches (its demo fight about 55 pictures a second at the 115.7 MHz CPU clock, 27 at its slowest; slower at the default 73.6 MHz) |
 | Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out |
 | Ranger Mission | Gameplay below full speed (its 3D attract about 49 pictures a second, 30 at its slowest) |
 | Sports Shooting USA | Gameplay below full speed (its 3D attract about 42 pictures a second, 30 at its slowest). The test menu's calibration works for player 1; player 2's cursor ran off the bottom of the screen there (not needed: both players aim right without it) |
