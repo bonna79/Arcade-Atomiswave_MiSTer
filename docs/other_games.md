@@ -14,7 +14,7 @@ game's state; by the study's groups:
 | The study's group | Games | The study said | Now |
 |---|---|---|---|
 | A. 2D | Salaryman Kintaro, KOF NeoWave, Metal Slug 6, Animal Basket, Guilty Gear Isuka, WaiWai Drive, Sushi Bar, KOF XI, Samurai Shodown VI | the 2D core | work |
-| | Victory Furlong | the 2D core | preliminary: runs, not tested for play |
+| | Victory Furlong | the 2D core | runs, slowly; played on a touch screen, which the core does not have (main folder since 12-16, the owner's call) |
 | B. 3D, CPU in reach | NeoGeo Battle Coliseum | a lean 3D core | works |
 | | Knights of Valour 7 Spirits | the same | works, small audio issues |
 | | Maximum Speed | the same | works, with the wheel (the owner, 12-16) |
