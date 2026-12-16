@@ -16,6 +16,10 @@ on:
         required: false
         default: '[6]'
 
+permissions:
+  contents: write
+  actions: read
+
 concurrency:
   group: build-${{ github.ref }}-${{ github.event.inputs.seeds || 'default' }}
   cancel-in-progress: true
@@ -106,6 +110,24 @@ jobs:
             msg=$(head -c 3800 "$f" | cut -c1-180 | awk '{printf "%s%%0A", $0}')
             echo "::notice title=Seed ${{ matrix.seed }} paths ${t}::${msg}"
           done
+
+      - name: CPU endpoints at 115.7 MHz (to a reports branch)
+        if: always()
+        run: |
+          [ -f output_files/Atomiswave.sta.summary ] || exit 0
+          docker run --rm -v "$PWD":/project -w /project \
+            theypsilon/quartus-lite-c5:17.0.2 \
+            quartus_sta -t .github/scripts/cpu_ep.tcl || true
+          [ -f output_files/cpu_ep.txt ] || exit 0
+          wc -l output_files/cpu_ep.txt
+          sha=$(git rev-parse --short HEAD)
+          b="reports/${sha}-seed${{ matrix.seed }}"
+          mkdir -p /tmp/rep && cd /tmp/rep && git init -q && git checkout -q -b "$b"
+          cp "$GITHUB_WORKSPACE/output_files/cpu_ep.txt" . && gzip -9 cpu_ep.txt
+          cp "$GITHUB_WORKSPACE/output_files/cpu_115.txt" . 2>/dev/null || true
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com add . 
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "CPU endpoints at 115.7 MHz: ${sha} seed ${{ matrix.seed }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "$b" && echo "pushed $b"
 
       - name: Name the RBF
         if: success()
