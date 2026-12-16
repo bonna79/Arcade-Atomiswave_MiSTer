@@ -180,6 +180,11 @@ CART_PATCHES = {
         # the game (cartridge 0x300100, at 0x8C010000): state 2 of its check (0x8C09ACB0) branches to "not
         # acceptable by main board"; the `bra` made a `nop`, as Flycast does
         (_at(0x300100, 0x8C09ACC8), [0x0009]),
+        # the BINary Loader (cartridge 0x80100, at 0x8CF00100) keeps a memory pool over 0x8C010000-0x8CF00000 and
+        # writes a pool link over the loaded game's first word (0x8C9378C0, the board's RAM); Flycast puts the word
+        # back each frame ("fix boot"). The pool's start (its literal at 0x8CF1C70C) made 0x8C010020: the link then
+        # lands in the game's padding (0x8C010014-0x8C01002F, which its branch at 0x8C010010 jumps over)
+        (0x80100 + 0x8CF1C70C - 0x8CF00100, [0x0020]),
     ],
     # Sports Shooting USA sets the gun library's tables (0x8C03D7D8: player, dot, line, x, y) from its settings
     # (0x8C24ACB8), which are all zero until its own calibration has been done in the test menu: every shot then
@@ -213,7 +218,7 @@ def cart_patches(game):
     """the game's cartridge patches as (byte offset, the bytes as the cartridge holds them)"""
     key = GAMES[game][2]
     out = []
-    for off, words in CART_PATCHES.get(game, []):          # a clone's ROM is its own: none of its parent's
+    for off, words in sorted(CART_PATCHES.get(game, [])):  # a clone's ROM is its own: none of its parent's
         out.append((off, b''.join(struct.pack('<H', encrypt(w, (off >> 1) + i, key)) for i, w in enumerate(words))))
     return out
 
