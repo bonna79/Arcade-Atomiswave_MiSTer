@@ -78,6 +78,7 @@ The pictures are the core's own frame buffer on a MiSTer (480i): each game's tit
 | Guilty Gear Isuka | ![Guilty Gear Isuka title screen](docs/title_ggisuka.png) | ![Guilty Gear Isuka gameplay](docs/play_ggisuka.png) |
 | Guilty Gear X ver. 1.5 | ![Guilty Gear X ver. 1.5 title screen](docs/title_ggx15.png) | ![Guilty Gear X ver. 1.5 gameplay](docs/play_ggx15.png) |
 | Knights of Valour - The Seven Spirits | ![Knights of Valour - The Seven Spirits title screen](docs/title_kov7sprt.png) | ![Knights of Valour - The Seven Spirits gameplay](docs/play_kov7sprt.png) |
+| Maximum Speed | ![Maximum Speed title screen](docs/title_maxspeed.png) | ![Maximum Speed gameplay](docs/play_maxspeed.png) |
 | Metal Slug 6 | ![Metal Slug 6 title screen](docs/title_mslug6.png) | ![Metal Slug 6 gameplay](docs/play_mslug6.png) |
 | NeoGeo Battle Coliseum | ![NeoGeo Battle Coliseum title screen](docs/title_ngbc.png) | ![NeoGeo Battle Coliseum gameplay](docs/play_ngbc.png) |
 | Salaryman Kintaro | ![Salaryman Kintaro title screen](docs/title_salmankt.png) | ![Salaryman Kintaro gameplay](docs/play_salmankt.png) |
