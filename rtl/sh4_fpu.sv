@@ -357,7 +357,8 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 							else if (A.zero || A.e < 8'd127) v = 32'd0;
 							else if (A.e >= 8'd158) v = A.s ? 32'h8000_0000 : 32'h7fff_ffff;
 							else begin
-								v = (A.e >= 8'd150) ? {8'd0, A.m} << (A.e - 8'd150) : {8'd0, A.m} >> (8'd150 - A.e);
+								// (one shifter, 2026-12-17, room: A.m at bits 30..7 moved down 157 - e, 0 to 30 places)
+								v = {1'b0, A.m, 7'd0} >> 5'(8'd157 - A.e);
 								if (A.s) v = -v;
 							end
 							sp <= 1'b1; spec <= v;
@@ -469,9 +470,12 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 			// FIPR / FTRV: their unit's result
 			S_VEC: if (!DIVU && vec_done) begin res <= vec_res; done <= 1'b1; st <= S_IDLE; end
 			// the leading one to bit 50: counted and shifted in one clock (there is room at the CPU's 73.6 MHz)
+			// (the divider's quotient or root has its leading one at bit 49 or 48: a quotient of two normal mantissas
+			// is above 0.5 and below 2, a root's is at 49; everything else is a special value, sp. Two places to
+			// shift by instead of 51, 2026-12-17, room; checked below in simulation)
 			S_LZ: begin
-				nm <= rm << lz;
-				ne <= re + 11'sd1 - 11'(lz);
+				nm <= DIVU ? (rm[49] ? rm << 1 : rm << 2) : rm << lz;
+				ne <= re + 11'sd1 - (DIVU ? (rm[49] ? 11'sd1 : 11'sd2) : 11'(lz));
 				nst <= rst_k;
 				st <= S_ROUND;
 			end
@@ -525,6 +529,10 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 		                                  (op == FLOAT && i_l != i) || op_l != op))
 			$fatal(1, "sh4_fpu: go with operands that changed (op %0d: a %08x/%08x b %08x/%08x c %08x/%08x i %08x/%08x)",
 			       op, a_x, a, b_x, b, c_x, c, i_l, i);
+	// the divider's normalising (S_LZ): its leading one is at bit 49 or 48 unless the result is a special value
+	always_ff @(posedge clk)
+		if (DIVU && !rst && !cancel && st == S_LZ && !sp && !rm[49] && !rm[48])
+			$fatal(1, "sh4_fpu: the divider's result has its leading one below bit 48 (op %0d, rm %013x)", o, rm);
 `endif
 
 endmodule
