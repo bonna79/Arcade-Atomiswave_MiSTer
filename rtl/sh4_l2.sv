@@ -143,7 +143,13 @@ module sh4_l2 #(
 	wire         fill_last = n == 7'(bstep);                    // ... and the fill's
 	// a line's last answer waits for the next line's tags; the arriving lines keep out of a set being given out
 	wire         last_wait = rxf && ahead && line_last && !fill_last && !nt_ok;
-	wire         bk_hold = (st == S_LOOK || st == S_HIT) && (r_addr[15:5] == f_line[10:0]);
+	// 2026-12-17 (115.7 MHz: fk -> f_line's adder -> this compare -> rsp_ready -> the data RAMs' write enables):
+	// r_set - b_base's set is registered (rb_d: from the request taken in S_IDLE, else from the registers; b_base
+	// only changes leaving S_LOOK for S_DTAG or S_RSP, never into S_LOOK or S_HIT), so the arriving line's set is
+	// the request's when fk[5:3] equals it. Sim-checked against the sum below.
+	logic [10:0] rb_d;
+	wire         rb_eq = (rb_d == {8'd0, fk[5:3]});
+	wire         bk_hold = (st == S_LOOK || st == S_HIT) && rb_eq;
 	assign B.rsp_ready = (st == S_RSP) ? ((o_free || !to_cpu) && !last_wait) : (bk_act && !bk_hold && !last_wait);
 	wire         b_rsp = B.rsp_valid && B.rsp_ready;
 
@@ -195,7 +201,7 @@ module sh4_l2 #(
 	wire         fill_go = !hit && !off && !r_write;            // S_LOOK: the line is fetched and put in
 	wire         f_end = b_rsp && filling && line_last;         // a line's last answer
 	// a request looked up while lines arrive: answered if found outside the arriving line's set, else it waits
-	wire         look_wait = tconf || (bk_act && (!hit || r_set == f_line[10:0]));
+	wire         look_wait = tconf || (bk_act && (!hit || rb_eq));     // (rb_eq: S_LOOK's r_set == f_line[10:0])
 	wire         rd_front = (st == S_IDLE) && (c_take || !(rx && ahead));
 	assign lk_hit = (st == S_LOOK) && hit && !look_wait && !u_pend;
 	always_comb
@@ -276,6 +282,12 @@ module sh4_l2 #(
 	bram_be #(.W(32), .D(8192), .LANE(32)) u_d1e (.clk, .we(d_we[1] && we_e), .wa(d_wa[13:1]), .be(d_be), .wd(d_wd), .ra(d_ra[13:1]), .rq(d1e_q));
 	bram_be #(.W(32), .D(8192), .LANE(32)) u_d1o (.clk, .we(d_we[1] && we_o), .wa(d_wa[13:1]), .be(d_be), .wd(d_wdo), .ra(d_ra[13:1]), .rq(d1o_q));
 	always_ff @(posedge clk) d_sel <= d_ra[0];
+	always_ff @(posedge clk) rb_d <= ((st == S_IDLE && c_take) ? C.req_addr[15:5] : r_addr[15:5]) - b_base[10:0];
+	// synthesis translate_off
+	always_ff @(posedge clk)
+		if (!rst && (st == S_LOOK || st == S_HIT) && rb_eq !== (r_addr[15:5] == f_line[10:0]))
+			$fatal(1, "sh4_l2: rb_d's compare differs from the sum's (st %0d fk %0d)", st, fk);
+	// synthesis translate_on
 	wire  [31:0] d0_q = d_sel ? d0o_q : d0e_q;
 	wire  [31:0] d1_q = d_sel ? d1o_q : d1e_q;
 	assign h_data = ((st == S_LOOK) ? hway : hw) ? d1_q : d0_q;
