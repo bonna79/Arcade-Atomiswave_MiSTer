@@ -356,7 +356,17 @@ module aw2d_tex #(
     reg  [11:0] cba [0:3];                          // the codebook lanes' addresses
     reg  [31:0] c6 [0:3];
     reg  [15:0] h0 [0:3], h1 [0:3];                 // per channel, filtered across u: row 0, row 1
-    reg  [SBW-1:0] sb2, sb3, sb4, sb5, sb6, sb7, sb8;
+    // the side band from B2 to B7 in block RAM, not in registers (2026-12-17, room: about 490 registers): a ring of
+    // eight written with q1's side band at every step (as sb2 was) and read five steps behind it, so that sb8 takes
+    // what sb7 would have held
+    (* ramstyle = "M10K, no_rw_check" *) reg [SBW-1:0] sbm [0:7];
+    reg  [SBW-1:0] sbq, sb8;
+    reg      [2:0] sb_wp = 3'd0;
+    always_ff @(posedge clk) if (!rst && ben) begin
+        sbm[sb_wp] <= q1[SBW-1:0];
+        sbq <= sbm[sb_wp + 3'd3];
+        sb_wp <= sb_wp + 3'd1;
+    end
     wire [22:0] a1 [0:3];
     generate for (gj = 0; gj < 4; gj = gj + 1) begin : g_a1
         assign a1[gj] = q1[SBW + 23 * gj +: 23];
@@ -534,27 +544,27 @@ module aw2d_tex #(
                 v2 <= v1; t2 <= v1 && q1[SBW + 120]; got <= 4'd0;
                 for (int i = 0; i < 4; i = i + 1) a2[i] <= a1[i];
                 nib2 <= q1[SBW + 92 +: 4]; quad2 <= q1[SBW + 96 +: 8];
-                fv2 <= q1[SBW + 104 +: 8]; fu2 <= q1[SBW + 112 +: 8]; sb2 <= q1[SBW-1:0];
+                fv2 <= q1[SBW + 104 +: 8]; fu2 <= q1[SBW + 112 +: 8];
                 // B2 -> B3
-                v3 <= v2; t3 <= t2; nib3 <= nib2; quad3 <= quad2; fu3 <= fu2; fv3 <= fv2; sb3 <= sb2;
+                v3 <= v2; t3 <= t2; nib3 <= nib2; quad3 <= quad2; fu3 <= fu2; fv3 <= fv2;
                 for (int i = 0; i < 4; i = i + 1) begin
                     d3[i]  <= ispal ? {8'd0, ba[i]} : wa[i];
                     cba[i] <= {cb_cur, cbc[i]};
                 end
                 // B3 -> B4
-                v4 <= v3; t4 <= t3; nib4 <= nib3; quad4 <= quad3; fu4 <= fu3; fv4 <= fv3; sb4 <= sb3;
+                v4 <= v3; t4 <= t3; nib4 <= nib3; quad4 <= quad3; fu4 <= fu3; fv4 <= fv3;
                 for (int i = 0; i < 4; i = i + 1) d4[i] <= d3[i];
                 // B4 -> B5
-                v5 <= v4; t5 <= t4; fu5 <= fu4; fv5 <= fv4; sb5 <= sb4;
+                v5 <= v4; t5 <= t4; fu5 <= fu4; fv5 <= fv4;
                 for (int i = 0; i < 4; i = i + 1) d5[i] <= t4d[i];
                 // B5 -> B6
-                v6 <= v5; fu6 <= fu5; fv6 <= fv5; sb6 <= sb5;
+                v6 <= v5; fu6 <= fu5; fv6 <= fv5;
                 for (int i = 0; i < 4; i = i + 1) c6[i] <= c5f[i];
                 // B6 -> B7
-                v7 <= v6; fv7 <= fv6; fvc7 <= 9'd256 - {1'b0, fv6}; sb7 <= sb6;
+                v7 <= v6; fv7 <= fv6; fvc7 <= 9'd256 - {1'b0, fv6};
                 for (int i = 0; i < 4; i = i + 1) begin h0[i] <= h0n[i]; h1[i] <= h1n[i]; end
                 // B7 -> B8
-                v8 <= v7; sb8 <= sb7;
+                v8 <= v7; sb8 <= sbq;
                 o_argb <= {outn[3], outn[2], outn[1], outn[0]};
             end
         end
