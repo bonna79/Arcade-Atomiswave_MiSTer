@@ -135,6 +135,10 @@ jobs:
           mkdir -p /tmp/rep && cd /tmp/rep && git init -q && git checkout -q -b "$b"
           cp "$GITHUB_WORKSPACE/output_files/cpu_ep.txt" . && gzip -9 cpu_ep.txt
           cp "$GITHUB_WORKSPACE/output_files/cpu_115.txt" . 2>/dev/null || true
+          # the space used per entity (fitter and synthesis tables, whole)
+          cp "$GITHUB_WORKSPACE/output_files/entity_usage.txt" . 2>/dev/null || true
+          grep -n -m1 -A 6000 "; Fitter Resource Utilization by Entity" "$GITHUB_WORKSPACE/output_files/Atomiswave.fit.rpt" > fit_entity.txt 2>/dev/null && gzip -9 fit_entity.txt || true
+          grep -n -m1 -A 6000 "; Analysis & Synthesis Resource Utilization by Entity" "$GITHUB_WORKSPACE/output_files/Atomiswave.map.rpt" > map_entity.txt 2>/dev/null && gzip -9 map_entity.txt || true
           git -c user.name=ci -c user.email=ci@users.noreply.github.com add . 
           git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "CPU endpoints at 115.7 MHz: ${sha} seed ${{ matrix.seed }}"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "$b" && echo "pushed $b"
