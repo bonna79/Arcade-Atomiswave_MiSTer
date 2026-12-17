@@ -2044,9 +2044,9 @@ always_comb begin
     //(ports_ready) died when the two-line read-port count guard proved constant.
     id_hazard_early = |{
         state_hazard,
-        //SH-4 port: an FCMP's T comes out of MA, into the running T as it leaves (r_t): a T reader waits while it
-        //is in EX or MA (2026-12-05; it held every younger instruction until past WB). STC SR's committed view
-        //waits for it in WB too (mawb.t_we, below).
+        //SH-4 port: an FCMP's T comes out of MA, into the running T as it leaves (r_t; a single one's a clock after,
+        //fc_pend, as the reader reaches EX): a T reader waits while it is in EX or MA (2026-12-05; it held every
+        //younger instruction until past WB). STC SR's committed view waits for it in WB too (mawb.t_we, below).
         ifid.pd.reads_t && ((idex.valid && idex.fpu_op == FOP_ARITH && fpu_is_fcmp(idex.inst)) ||
                             (exma.valid && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst))),
         id_reads_sr && ((idex.valid && (idex.t_write_decode || idex.s_write_decode ||
@@ -5013,11 +5013,29 @@ wire            t_dfc_we = t_ma_we && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(ex
 //through it fcmp_t reached r_t by t_base as well as by t_pre, two gates longer (20261214d seed 22's worst path)
 wire            rmw_t    = exma.byte_op == BYTE_TST ? (ma_first_value[7:0] & exma.mac_b[7:0]) == 8'd0 :
                            exma.byte_op == BYTE_TAS ? ma_first_value[7:0] == 8'd0 : exma.t_data;
+//A single FCMP's T reaches the running T a clock after the FCMP leaves MA (2026-12-17): fcmp_t into a register of its
+//own (fc_t_q), and from there into t_base with its write (fc_pend), under MA's and EX's newer writers, which win. The way
+//from WB's forwarded word through the FCMP's operands and compare into t_pre and r_t_d headed most of 20261216d's
+//failed CPU-clock seeds. It costs no clock: a T reader waits in ID while the FCMP is in EX or MA, so it reaches EX in
+//the clock after that one at the earliest, and r_t has the FCMP's T then (checked in simulation below). A newer EX
+//write in the clock the FCMP leaves (t_ex_we) supersedes it there, so it is not deposited after.
+logic           fc_pend, fc_t_q;
+always_ff @(posedge i_CLK or negedge i_RST_n) begin
+    if(!i_RST_n) begin
+        fc_pend <= 1'b0;
+        fc_t_q  <= 1'b0;
+    end
+    else if(cen) begin
+        fc_pend <= t_fc_we && !t_ex_we;
+        fc_t_q  <= fcmp_t;
+    end
+end
 (* keep *) wire t_base   = i_REDIRECT_VALID ? i_SR[0] : t_rte ? i_SSR[0] :
                            (t_ma_we && exma.mem_op == MEM_RMW) ? rmw_t :
                            t_dfc_we ? dpu_t :
+                           fc_pend ? fc_t_q :
                            (!exma.valid && !mawb.valid) ? i_SR[0] : r_t;
-(* keep *) wire t_pre    = t_ex_we ? t_ex_rest : t_fc_we ? fcmp_t : t_base;
+(* keep *) wire t_pre    = t_ex_we ? t_ex_rest : t_base;
 (* keep *) wire t_mag_we = t_ex_we && cmp_mag;
 wire            r_t_d    = t_mag_we ? t_mag : t_pre;
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
@@ -5035,24 +5053,38 @@ end
 // synthesis translate_off
 //the order above against the original's statements, every clock: EX's T from the selector (alu_t_value), MA's from
 //ma_result (whose FCMP T is fcmp_t: its operands are checked against the scalar port's where they are made)
-logic           r_t_ref;
+//(a single FCMP's T a clock late, from ma_result: ref_fc, ref_fc_t)
+logic           r_t_ref, ref_fc_now, ref_fc, ref_fc_t;
 always_comb begin
     r_t_ref = r_t;
+    ref_fc_now = 1'b0;
     if(i_REDIRECT_VALID) r_t_ref = i_SR[0];
     else begin
         if(!exma.valid && !mawb.valid) r_t_ref = i_SR[0];
+        if(ref_fc) r_t_ref = ref_fc_t;
         if(ma_complete && exma.valid && !exma.fault && !wb_fault_pending &&
-           (exma.mem_op == MEM_RMW || (exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst))) && ma_result.t_we)
-            r_t_ref = exma.mem_op != MEM_RMW && ma_pr ? dpu_t : ma_result.t_data;
-        if(ex_advance && alu_t_we) r_t_ref = alu_t_value;
-        if(ex_advance && idex.event_rte) r_t_ref = i_SSR[0];
+           (exma.mem_op == MEM_RMW || (exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst))) && ma_result.t_we) begin
+            if(exma.mem_op != MEM_RMW && !ma_pr) ref_fc_now = 1'b1;
+            else r_t_ref = exma.mem_op != MEM_RMW ? dpu_t : ma_result.t_data;
+        end
+        if(ex_advance && alu_t_we) begin r_t_ref = alu_t_value; ref_fc_now = 1'b0; end
+        if(ex_advance && idex.event_rte) begin r_t_ref = i_SSR[0]; ref_fc_now = 1'b0; end
     end
 end
+always_ff @(posedge i_CLK) if(cen) begin
+    ref_fc   <= i_RST_n && ref_fc_now;
+    ref_fc_t <= ma_result.t_data;
+end
+//the T an EX reader takes is never one a single FCMP's late deposit is still to change (see fc_pend)
+pd_route_t      pd_ex_ref;
+assign          pd_ex_ref = pd_route(idex.inst);
 always_ff @(posedge i_CLK) begin
     if(i_RST_n && cen && r_t_d !== r_t_ref)
         $fatal(1, "the running T's next value differs from the original order: r_t_d=%b ref=%b", r_t_d, r_t_ref);
     if(i_RST_n && cen && ex_advance && alu_t_we && t_ex !== alu_t_value)
         $fatal(1, "EX's T differs from the selector's: t_ex=%b alu_t_value=%b alu_op=%0d", t_ex, alu_t_value, idex.alu_op);
+    if(i_RST_n && cen && fc_pend && idex.valid && pd_ex_ref.reads_t)
+        $fatal(1, "a T reader in EX while a single FCMP's T is still to reach the running T: inst=%04x", idex.inst);
 end
 // synthesis translate_on
 
