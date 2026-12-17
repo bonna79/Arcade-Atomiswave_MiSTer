@@ -22,6 +22,12 @@ import int_pipe_pkg::*;
 module int_pipe #(
     parameter [31:0] RESET_PC   = 32'hA000_0000, //reset PC; manual table 2.1, p.22
     parameter        BIG_ENDIAN = 1'b1,         //byte order selection; manual section 2.2.2, p.25
+    parameter        EARLY_TGT  = 1'b0,        //SH-4 port: a taken branch in EX fetches its target off the AGU in that clock
+                                               //(EARLY TARGET FETCH). Off (2026-12-17): the AGU's sum and fetch_pc's lag
+                                               //adder were the instruction cache's read address paths at 115.7 MHz
+                                               //(~1,000 failing endpoints a seed, the RAM's address); the branch then
+                                               //takes the late path, a clock later: +0.06..0.74% clocks on the traces
+                                               //(the branch predictor fetches most taken branches' targets anyway)
     parameter        BPRED      = 1'b1          //SH-4 port: branch target prediction (needs the fetch bus of its own: off with HS3's one bus)
 ) (
     /* CLOCK AND RESET */
@@ -2890,7 +2896,7 @@ always_comb begin
     //exactly the EX branch target; a tagged redirect finds fetch_pc == that target.
     if(br_spec_agu !== br_spec || br_spec_idx !== br_spec)
         $fatal(1, "br_spec duplicate mismatch: %b %b %b", br_spec, br_spec_agu, br_spec_idx);
-    if(br_spec !== ((idex.br_mode == 2'd1 || (idex.br_mode == 2'd2 && r_t) || (idex.br_mode == 2'd3 && !r_t)) &&
+    if(EARLY_TGT && br_spec !== ((idex.br_mode == 2'd1 || (idex.br_mode == 2'd2 && r_t) || (idex.br_mode == 2'd3 && !r_t)) &&
                     !tgt_fired_q && agu_base_own && (!idex.branch_delayed || (ifid.valid && !ifid.pred))))
         $fatal(1, "br_spec != reference (mode_q=%0d mode=%0d own=%b fired=%b)", br_mode_q, idex.br_mode, agu_base_own, tgt_fired_q);
     if(tgt_fire && (ea_addr_sum !== branch_target))
@@ -4901,9 +4907,9 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             br_mode_idx <= 2'd0;
         end
         else if(idex_allow) begin
-            br_mode_q   <= (agu_hold_sel || !id_issue) ? 2'd0 : id_br_mode;
-            br_mode_agu <= (agu_hold_sel || !id_issue) ? 2'd0 : id_br_mode;
-            br_mode_idx <= (agu_hold_sel || !id_issue) ? 2'd0 : id_br_mode;
+            br_mode_q   <= (agu_hold_sel || !id_issue || !EARLY_TGT) ? 2'd0 : id_br_mode;
+            br_mode_agu <= (agu_hold_sel || !id_issue || !EARLY_TGT) ? 2'd0 : id_br_mode;
+            br_mode_idx <= (agu_hold_sel || !id_issue || !EARLY_TGT) ? 2'd0 : id_br_mode;
         end
         else if(agu_hold_sel || tgt_fire) begin
             br_mode_q   <= 2'd0;
