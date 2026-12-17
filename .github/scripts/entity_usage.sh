@@ -21,14 +21,14 @@ on && /^; / {
 		hdr = 1; next
 	}
 	name = c[2]; lead = match(name, /\|/) - 1
-	if (lead < 0 || lead > 19) next
+	if (lead < 0 || lead > 25) next
 	alm = c[ca]; sub(/ *\(.*/, "", alm); gsub(/ /, "", alm)
 	reg = c[cr]; sub(/ *\(.*/, "", reg); gsub(/ /, "", reg)
 	m10 = cm ? c[cm] : 0; sub(/ *\(.*/, "", m10); gsub(/ /, "", m10)
 	dsp = cd ? c[cd] : 0; sub(/ *\(.*/, "", dsp); gsub(/ /, "", dsp)
 	gsub(/^ +| +$/, "", name); sub(/ \(.*$/, "", name)
-	if (alm + 0 >= 300 || m10 + 0 >= 20) printf "%7.0f ALM %6d reg %4d M10K %3d DSP  %s%s\n", alm, reg, m10, dsp, substr("            ", 1, lead), name
-}' "$f" > output_files/entity_usage.txt
+	if (alm + 0 >= 250 || m10 + 0 >= 20) printf "%7.0f ALM %6d reg %4d M10K %3d DSP  %s%s\n", alm, reg, m10, dsp, substr("            ", 1, lead), name
+}' "$f" > entity_usage.txt
 else
 f=$(ls output_files/*.map.rpt 2>/dev/null | head -1)
 [ -n "$f" ] || exit 0
@@ -43,8 +43,8 @@ on && /^; / {
 	reg  = c[4]; sub(/ *\(.*/, "", reg);  gsub(/ /, "", reg)
 	gsub(/^ +| +$/, "", name)
 	if (alut + 0 >= 500) printf "%7d ALUT %7d reg  %s%s\n", alut, reg, substr("        ", 1, lead), name
-}' "$f" > output_files/entity_usage.txt
+}' "$f" > entity_usage.txt
 fi
-cat output_files/entity_usage.txt
-msg=$(head -80 output_files/entity_usage.txt | awk '{printf "%s%%0A", $0}')
+cat entity_usage.txt
+msg=$(head -80 entity_usage.txt | awk '{printf "%s%%0A", $0}')
 echo "::notice title=Seed $1 entity usage::${msg}"
