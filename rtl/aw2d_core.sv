@@ -340,35 +340,13 @@ module aw2d_core #(
             sat8 = v[31] ? 8'd0 : (|v[30:24]) ? 8'hff : v[23:16];
         end
     endfunction
-    // The values the pixel takes (u, v, colours, depth) are worked out at its place, from the line's first value and
-    // the step in x times the distance from the line's first pixel (a multiplier each), not kept up step by step: the
-    // walker steps only the edges (2026-12-17: the ten 32-bit sums and their selects of each step were the design's
-    // biggest multiplexer, ~1,100 LUTs). The same value to the bit: both are the first value plus the distance's steps,
-    // modulo 2^32.
-    wire  [4:0]  w_dx = wx[4:0] - xs[4:0];
-    wire signed [31:0] av [0:9];
-    genvar       ga;
-    generate for (ga = 0; ga < 10; ga = ga + 1) begin : g_av
-        if (ga >= 6 && ga <= 8) assign av[ga] = cur[ga];
-        else begin
-            wire signed [31:0] pr = $signed({1'b0, w_dx}) * ddx[ga];
-            assign av[ga] = row[ga] + pr;
-        end
-    end endgenerate
-`ifdef VERILATOR
-    // check: the values worked out are the ones stepped up as before (cur, still stepped in simulation)
-    integer      avc;
-    always @(posedge clk) if (w_valid && fen)
-        for (avc = 0; avc < 10; avc = avc + 1)
-            if (av[avc] != cur[avc]) $display("aw2d_core: value %0d at (%0d, %0d) is %08x, stepped %08x", avc, wx, wy, av[avc], cur[avc]);
-`endif
-    wire [31:0]  w_argb = c_grad ? {sat8(av[2]), sat8(av[3]), sat8(av[4]), sat8(av[5])} : flat_argb;
+    wire [31:0]  w_argb = c_grad ? {sat8(cur[2]), sat8(cur[3]), sat8(cur[4]), sat8(cur[5])} : flat_argb;
 
     // what travels beside the texel: the depth plane's exponent and value, place in the tile, colour (the exponent
     // differs from triangle to triangle of a model, so it goes with the pixel: the next primitive can start while the
     // last one's pixels are still on their way)
     localparam SB = TA + 73;
-    wire [SB-1:0] sb0 = {kb, zexp, av[9], wy[ROWB + LINE_STEP - 2 : LINE_STEP - 1], wx[4:0], w_argb};
+    wire [SB-1:0] sb0 = {kb, zexp, cur[9], wy[ROWB + LINE_STEP - 2 : LINE_STEP - 1], wx[4:0], w_argb};
 
     // ------------------------------------------------------------------------------------------------ perspective
     // A primitive in perspective has planes of U = u / w and V = v / w (texels with 12 fraction bits times the depth,
@@ -387,7 +365,7 @@ module aw2d_core #(
     reg  [17:0]  rtab [0:1023];
     integer      ri;
     initial for (ri = 0; ri < 1024; ri = ri + 1) rtab[ri] = ((1 << 28) + (2048 + 2 * ri + 1) / 2) / (2048 + 2 * ri + 1);
-    wire [31:0]  zc   = (av[9][31] || av[9] == 32'sd0) ? 32'd1 : av[9];
+    wire [31:0]  zc   = (cur[9][31] || cur[9] == 32'sd0) ? 32'd1 : cur[9];
     wire  [4:0]  zc_p = msb31(zc[30:0]);
     reg          q1_v, q2_v, q3_v, q4_v, q5_v, q6_v, q7_v, q8_v;
     reg [SB-1:0] q1_sb, q2_sb, q3_sb, q4_sb, q5_sb, q6_sb, q7_sb, q8_sb;
@@ -427,7 +405,7 @@ module aw2d_core #(
     wire [30:0]  q1_zn = q1_zc << (5'd30 - q1_p);
     always_ff @(posedge clk) begin
         if (fen) begin
-            q1_v <= c_persp && w_valid; q1_sb <= sb0; q1_u <= av[0]; q1_vv <= av[1];
+            q1_v <= c_persp && w_valid; q1_sb <= sb0; q1_u <= cur[0]; q1_vv <= cur[1];
             q1_p <= zc_p; q1_zc <= zc[30:0]; q1_shu <= shu; q1_shv <= shv;
             q2_v <= q1_v; q2_sb <= q1_sb; q2_u <= q1_u; q2_vv <= q1_vv; q2_p <= q1_p;
             q2_zm <= q1_zn[30:13]; q2_r0 <= rtab[q1_zn[29:20]]; q2_shu <= q1_shu; q2_shv <= q1_shv;
@@ -461,9 +439,9 @@ module aw2d_core #(
     // 240p (ctl[59]): v within the texel rows the primitive maps, so that the vertical filter never takes a row from
     // outside its picture (its first line is sampled at its top edge: half the row above, another picture's, came out
     // as a line across it). A pixel that would reach outside takes the edge row alone.
-    wire signed [23:0] v_raw = c_persp ? q8_vv : av[1][31:8];
+    wire signed [23:0] v_raw = c_persp ? q8_vv : cur[1][31:8];
     wire signed [23:0] v_lim = !ctl[59] ? v_raw : (v_raw < vlo_c) ? vlo_c : (v_raw > vhi_c) ? vhi_c : v_raw;
-    wire [FBW-1:0] fb_in = c_persp ? {q8_u, v_lim, q8_sb} : {av[0][31:8], v_lim, sb0};
+    wire [FBW-1:0] fb_in = c_persp ? {q8_u, v_lim, q8_sb} : {cur[0][31:8], v_lim, sb0};
     wire         fb_push = fen && fb_in_v;
     wire         fb_pop  = fb_n != 2'd0 && tx_rdy;
     wire [FBW-1:0] fb_q  = {fb_rp ? fbuv1 : fbuv0, fbf[fb_rp]};
