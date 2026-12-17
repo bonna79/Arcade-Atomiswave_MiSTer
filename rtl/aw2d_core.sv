@@ -329,7 +329,11 @@ module aw2d_core #(
     // zero stays below zero to the line's end (2026-12-17: Dolphin Blue's heaviest fields walked about 220,000 pixels
     // a field past their triangles' right sides, a clock each or a skip of 8 or 4)
     wire         x_out = c_tri && ((cur[6][31] && ddx[6][25]) || (cur[7][31] && ddx[7][25]) || (cur[8][31] && ddx[8][25]));
-    wire         line_end = last_x || x_out || (eg8 && wx7 == {1'b0, xe}) || (!eg8 && eg4 && wx3 == {1'b0, xe});
+    // and at its last pixel inside, when the next pixel is past the right side (so no clock goes to that pixel)
+    wire signed [31:0] e1_6 = cur[6] + {{6{ddx[6][25]}}, ddx[6]}, e1_7 = cur[7] + {{6{ddx[7][25]}}, ddx[7]};
+    wire signed [31:0] e1_8 = cur[8] + {{6{ddx[8][25]}}, ddx[8]};
+    wire         x_out1 = c_tri && covered && ((e1_6[31] && ddx[6][25]) || (e1_7[31] && ddx[7][25]) || (e1_8[31] && ddx[8][25]));
+    wire         line_end = last_x || x_out || x_out1 || (eg8 && wx7 == {1'b0, xe}) || (!eg8 && eg4 && wx3 == {1'b0, xe});
     wire         w_valid = st == S_WALK && covered && !skip8 && !skip4;
     function automatic [7:0] sat8(input signed [31:0] v);
         begin
