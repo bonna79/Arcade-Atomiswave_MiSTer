@@ -264,9 +264,10 @@ module aw2d_lb (
     // The attributes overlap: while one's steps are being divided, the next one's products are made (and wait in
     // pn_* if the dividers are still busy) and the one before has its first value made and written. dk: the
     // attribute being divided; rk: the one whose first value and steps are being written.
+    // (its numerators wait where they are made, nxr and ny: no other attribute's products are made while one waits,
+    // 2026-12-17, room)
     reg   [2:0]  dk, rk, pn_k;
     reg          dv_inf, pn_v;
-    reg signed [52:0] pnx, pny;
     reg  [23:0]  zf [0:2];
     // perspective (a textured triangle with a depth plane): its u and v planes are of u / w and v / w, u and v times
     // the depth, scaled down by shu_r / shv_r bits so that they stay below 2^24 (the bit lengths of the two factors
@@ -313,7 +314,6 @@ module aw2d_lb (
     always_ff @(posedge clk) begin lui_r <= lui; lvi_r <= lvi; end
     reg   [5:0]  lu, lv;
     wire  [5:0]  lu_n = (pk == 3'd1 || lui_r > lu) ? lui_r : lu, lv_n = (pk == 3'd1 || lvi_r > lv) ? lvi_r : lv;
-    wire signed [51:0] mp_s = mp >>> ((pk < 3'd5) ? shu_r : shv_r);     // a product landing in P_M, scaled
     reg   [2:0]  pk;                    // P_M: product pk asked for (0..5: u0 u1 u2 v0 v1 v2), pk - 2 landing
     wire  [2:0]  pk3 = pk - 3'd3;
     wire  [1:0]  pv  = (pk < 3'd3) ? pk[1:0] : (pk < 3'd6) ? pk3[1:0] : 2'd0;      // its corner
@@ -355,6 +355,9 @@ module aw2d_lb (
     // Pong-Pong's logo, the owner, 2026-12-13). The first column and how many follow go in u's step-down word
     // ([48:37] and [36:26]; zero without), the flag in beat 0 [61]
     reg signed [25:0] ul01, uh01, ul, uh;
+    // E_START's least and greatest of corners 0 and 1 from one compare each (2026-12-17, room: there were a < and a >;
+    // when the two are equal either is both)
+    wire         x01_lt = vx[0] < vx[1], y01_lt = vy[0] < vy[1], v01_lt = vv[0] < vv[1], u01_lt = vu[0] < vu[1];
     reg signed [13:0] ulo14;
     reg signed [14:0] uhi15, uhm15;
     reg  [11:0]  ulo_r;
@@ -379,6 +382,13 @@ module aw2d_lb (
     reg   [1:0]  ek;
     reg   [4:0]  beats;
     reg  [23:0]  rec_ptr;
+    // the record's words are at rec_ptr and a small offset: one adder for all of them (2026-12-17, room: there was
+    // one a state): the header beats 0..3 (beat 3 again in Z_W3), a step pair's two words at beats + 1 and beats
+    // (beats is even), the next record's place at rec_ptr + beats (B_NEXT)
+    wire  [4:0]  rec_o  = (st == A_D2 || st == G_M3) ? (beats | 5'd1) :
+                          (st == A_W0 || st == G_W0 || st == B_NEXT) ? beats :
+                          (st == E_H1) ? 5'd1 : (st == E_H2) ? 5'd2 : (st == E_H3 || st == Z_W3) ? 5'd3 : 5'd0;
+    wire [23:0]  rec_a  = rec_ptr + {19'd0, rec_o};
 
     // Far corners (beyond 32768 pixels, below 2^23: Knights of Valour's sky in its tower intro reaches 2.2 million). A
     // triangle with one or two is worked out from a corner in range: the corners are turned round (E_ROT, a place a
@@ -457,25 +467,37 @@ module aw2d_lb (
     always_ff @(posedge clk) mp <= ma * mb;
     // far corners: an attribute step's products (A_M2 da1 * dy2, A_M3 da2 * dy1, A_M4 da2 * dx1, A_M5 da1 * dx2), each
     // shifted down by the scale of the delta it does not hold
-    wire  [4:0]  m_sh = (st == A_M2 || st == A_M5) ? (c1_r ? fs_r : 5'd0) : (c2_r ? fs_r : 5'd0);
-    wire signed [51:0] mp_f = mp >>> m_sh;
+    // One shifter for both (2026-12-17, room): P_M's products by shu_r / shv_r, A_M2..A_M5's by m_sh. Its amount is a
+    // register, set a clock ahead from the state the product lands in (P_M at pk: the product of corner pk - 2; A_M1 ->
+    // A_M2 and A_M4 -> A_M5 take c1_r's scale, A_M2 -> A_M3 and A_M3 -> A_M4 c2_r's): none of those states waits.
+    reg   [5:0]  mp_sa;
+    always_ff @(posedge clk)
+        mp_sa <= (st == P_M) ? ((pk < 3'd4) ? shu_r : shv_r) :
+                 (st == A_M1 || st == A_M4) ? (c1_r ? {1'b0, fs_r} : 6'd0) : (c2_r ? {1'b0, fs_r} : 6'd0);
+    wire signed [51:0] mp_x = mp >>> mp_sa;
+    wire signed [51:0] mp_s = mp_x;     // a product landing in P_M, scaled
+    wire signed [51:0] mp_f = mp_x;
     reg signed [52:0] acc, nxr, sum_r;
     reg signed [25:0] ddx_r, ddy_r;
     reg  [31:0]  ref_r;
 
     // two dividers, one for each step of an attribute: n * 4096 / det rounded to nearest, as a signed 26-bit number
     // that saturates; three times det for their quotient digits, ready long before the first division
+    // The numerators are taken at go only: x's is nxr (made at A_M3, kept until the next attribute's A_M3), y's is ny
+    // (made at A_M5). An attribute's division starts at A_M5 or, if it waited, at A_D0, before any other attribute's
+    // products are made (disp: none while pn_v); z_halve's runs again are the depth's, the last attribute's (2026-12-17,
+    // room: the numbers were copied into dvx_n / dvy_n and pnx / pny, 159 registers)
     reg          dv_go;
-    reg signed [52:0] dvx_n, dvy_n;
+    reg signed [52:0] ny;
     reg  [51:0]  den3;
     always_ff @(posedge clk) den3 <= {2'd0, den} + {1'd0, den, 1'b0};
     wire         dvx_done, dvy_done;
     wire signed [25:0] dvx_res, dvy_res;
     wire         dvx_sat, dvy_sat;          // the quotient saturated
     reg          dvx_ok, dvy_ok;            // its quotient is there
-    aw2d_lb_div u_dvx (.clk(clk), .rst(rst), .go(dv_go), .n(dvx_n), .neg_d(sdet), .den(den), .den3(den3),
+    aw2d_lb_div u_dvx (.clk(clk), .rst(rst), .go(dv_go), .n(nxr), .neg_d(sdet), .den(den), .den3(den3),
                        .done(dvx_done), .res(dvx_res), .sat_o(dvx_sat));
-    aw2d_lb_div u_dvy (.clk(clk), .rst(rst), .go(dv_go), .n(dvy_n), .neg_d(sdet), .den(den), .den3(den3),
+    aw2d_lb_div u_dvy (.clk(clk), .rst(rst), .go(dv_go), .n(ny), .neg_d(sdet), .den(den), .den3(den3),
                        .done(dvy_done), .res(dvy_res), .sat_o(dvy_sat));
     // A sliver's depth plane (a triangle a tenth of a pixel high whose depth changes by a tenth across it, as at a
     // horizon) can change faster than the steps hold (2^25 a pixel, an eighth of its scale): its steps saturated, its
@@ -519,8 +541,9 @@ module aw2d_lb (
     // clock's worst path in build 20261209c)
     wire         zg01 = zc0 > zc1, zg02 = zc0 > zc2, zg12 = zc1 > zc2;
     wire [31:0]  zcmax = (zg01 && zg02) ? zc0 : (!zg01 && zg12) ? zc1 : zc2;
-    wire         zl01 = zc0 < zc1, zl02 = zc0 < zc2, zl12 = zc1 < zc2;
-    wire [31:0]  zcmin = (zl01 && zl02) ? zc0 : (!zl01 && zl12) ? zc1 : zc2;     // the smallest: the tile key's floor
+    // the smallest, the tile key's floor, from the same three compares (2026-12-17, room: it had its own three; corner
+    // 0 when not above either, else 1 when below 0 and not above 2, else 2: always a smallest value)
+    wire [31:0]  zcmin = (!zg01 && !zg02) ? zc0 : (zg01 && !zg12) ? zc1 : zc2;
     wire         zg_now = !rect_r && !sprite && !(vz[1] == vz[0] && vz[2] == vz[0]);     // a sprite keeps one depth
 
     // the edges of the triangle: edge k runs from vertex k to the next and is positive on the triangle's side. Their
@@ -534,8 +557,12 @@ module aw2d_lb (
     // fs_r): edge 1's two deltas are put on one scale (the one to a corner in range shifted down); edge 1 between two
     // far corners is measured from corner 1 at their scale (e_cf: the pixel's offset shifted down, the value fs_r bits
     // less down). An edge may be scaled as a whole: only its sign counts.
-    wire  [4:0]  al1 = (c2_r && !c1_r) ? fs_r : 5'd0, al2 = (c1_r && !c2_r) ? fs_r : 5'd0;
-    wire signed [25:0] dx1a = dx1w >>> al1, dy1a = dy1w >>> al1, dx2a = dx2w >>> al2, dy2a = dy2w >>> al2;
+    // (only one of the two deltas is ever shifted, delta 1 when only corner 2 is far, delta 2 when only corner 1 is:
+    // one shifter for x and one for y, 2026-12-17, room)
+    wire         al_1 = c2_r && !c1_r;
+    wire  [4:0]  al   = (c1_r ^ c2_r) ? fs_r : 5'd0;
+    wire signed [25:0] dxs = (al_1 ? dx1w : dx2w) >>> al, dys = (al_1 ? dy1w : dy2w) >>> al;
+    wire signed [25:0] dx1a = al_1 ? dxs : dx1w, dy1a = al_1 ? dys : dy1w, dx2a = al_1 ? dx2w : dxs, dy2a = al_1 ? dy2w : dys;
     always_ff @(posedge clk) begin
         logic signed [25:0] a, b;
         case (ek_ld)
@@ -991,10 +1018,10 @@ module aw2d_lb (
             E_START: begin
                 dx1 <= vx[1] - vx[0]; dy1 <= vy[1] - vy[0];
                 dx2 <= vx[2] - vx[0]; dy2 <= vy[2] - vy[0];
-                xl01 <= vx[0] < vx[1] ? vx[0] : vx[1]; xh01 <= vx[0] > vx[1] ? vx[0] : vx[1];
-                yl01 <= vy[0] < vy[1] ? vy[0] : vy[1]; yh01 <= vy[0] > vy[1] ? vy[0] : vy[1];
-                vl01 <= vv[0] < vv[1] ? vv[0] : vv[1]; vh01 <= vv[0] > vv[1] ? vv[0] : vv[1];
-                ul01 <= vu[0] < vu[1] ? vu[0] : vu[1]; uh01 <= vu[0] > vu[1] ? vu[0] : vu[1];
+                xl01 <= x01_lt ? vx[0] : vx[1]; xh01 <= x01_lt ? vx[1] : vx[0];
+                yl01 <= y01_lt ? vy[0] : vy[1]; yh01 <= y01_lt ? vy[1] : vy[0];
+                vl01 <= v01_lt ? vv[0] : vv[1]; vh01 <= v01_lt ? vv[1] : vv[0];
+                ul01 <= u01_lt ? vu[0] : vu[1]; uh01 <= u01_lt ? vu[1] : vu[0];
                 // (after the corners were turned round: the depth and colours stay the first corner's as sent. Sorting a
                 // far triangle by its corner in range instead fixed Knights of Valour's summon glow at 5,410 vblanks but
                 // hid its beast at 5,320 and holed its swirl at 5,210: tried and taken out, 2026-12-04)
@@ -1090,11 +1117,11 @@ module aw2d_lb (
                 pk <= pk + 3'd1;
                 if (pk == 3'd7) st <= E_H0;
             end
-            E_H0: if (wr_ok) begin lw_valid <= 1'b1; lw_addr <= rec_ptr; lw_data <= beat0; st <= E_H1; end
-            E_H1: if (wr_ok) begin lw_valid <= 1'b1; lw_addr <= rec_ptr + 24'd1; lw_data <= beat1; st <= E_H2; end
-            E_H2: if (wr_ok) begin lw_valid <= 1'b1; lw_addr <= rec_ptr + 24'd2; lw_data <= beat2; st <= E_H3; end
+            E_H0: if (wr_ok) begin lw_valid <= 1'b1; lw_addr <= rec_a; lw_data <= beat0; st <= E_H1; end
+            E_H1: if (wr_ok) begin lw_valid <= 1'b1; lw_addr <= rec_a; lw_data <= beat1; st <= E_H2; end
+            E_H2: if (wr_ok) begin lw_valid <= 1'b1; lw_addr <= rec_a; lw_data <= beat2; st <= E_H3; end
             E_H3: if (wr_ok) begin
-                lw_valid <= 1'b1; lw_addr <= rec_ptr + 24'd3; lw_data <= {vlo_r, shv_r, shu_r, zexp_r, flat_r};
+                lw_valid <= 1'b1; lw_addr <= rec_a; lw_data <= {vlo_r, shv_r, shu_r, zexp_r, flat_r};
                 beats <= 5'd4; ak <= nxt(present, 3'd0); ek <= 2'd0; dv_inf <= 1'b0; pn_v <= 1'b0;
                 st <= disp(nxt(present, 3'd0), 1'b0, 1'b0, 3'd0, 2'd0, rect_r);
             end
@@ -1106,8 +1133,9 @@ module aw2d_lb (
             A_M3: begin nxr <= acc - mp_f; ma <= da1; mb <= dx2; st <= A_M4; end
             A_M4: begin acc <= mp_f; st <= A_M5; end
             A_M5: begin
-                if (!dv_inf) begin dvx_n <= nxr; dvy_n <= acc - mp_f; dv_go <= 1'b1; dv_inf <= 1'b1; dk <= ak; end
-                else begin pnx <= nxr; pny <= acc - mp_f; pn_v <= 1'b1; pn_k <= ak; end
+                ny <= acc - mp_f;
+                if (!dv_inf) begin dv_go <= 1'b1; dv_inf <= 1'b1; dk <= ak; end
+                else begin pn_v <= 1'b1; pn_k <= ak; end
                 ak <= ak_n;
                 // after it: dividing (it now or the one before), with it waiting in pn_ if the dividers were busy
                 st <= disp(ak_n, dv_inf, 1'b1, dv_inf ? dk : ak, ek, rect_r);
@@ -1121,7 +1149,7 @@ module aw2d_lb (
                     zrs <= 1'b1; dv_go <= 1'b1;
                 end else begin
                     ddx_r <= dvx_res; ddy_r <= dvy_res; rk <= dk; zsat_r <= dvx_sat || dvy_sat;
-                    if (pn_v) begin dvx_n <= pnx; dvy_n <= pny; dv_go <= 1'b1; dk <= pn_k; pn_v <= 1'b0; end
+                    if (pn_v) begin dv_go <= 1'b1; dk <= pn_k; pn_v <= 1'b0; end
                     else dv_inf <= 1'b0;
                     st <= A_D2;
                 end
@@ -1129,7 +1157,7 @@ module aw2d_lb (
             // and its value at the first pixel's centre; the second word (the step down) goes out meanwhile
             A_D2: if (wr_ok) begin
                 ma <= {ddx_r[25], ddx_r}; mb <= ex;
-                lw_valid <= 1'b1; lw_addr <= rec_ptr + {19'd0, beats} + 24'd1;
+                lw_valid <= 1'b1; lw_addr <= rec_a;
                 lw_data <= {15'd0, rk == 3'd0 ? {ulo_r, uspan_r} : 23'd0, ddy_r};
                 st <= A_R0;
             end
@@ -1143,12 +1171,12 @@ module aw2d_lb (
                 st <= A_W0;
             end
             A_W0: if (wr_ok) begin
-                lw_valid <= 1'b1; lw_addr <= rec_ptr + {19'd0, beats}; lw_data <= {5'd0, rk == 3'd6 && zsat_r, ddx_r, ref_r};
+                lw_valid <= 1'b1; lw_addr <= rec_a; lw_data <= {5'd0, rk == 3'd6 && zsat_r, ddx_r, ref_r};
                 beats <= beats + 5'd2; st <= (rk == 3'd6 && zrs) ? Z_W3 : disp(ak, pn_v, dv_inf, dk, ek, rect_r);
             end
             // the depth went on a coarser scale: beat 3 again (zexp_r, shu_r, shv_r)
             Z_W3: if (wr_ok) begin
-                lw_valid <= 1'b1; lw_addr <= rec_ptr + 24'd3; lw_data <= {vlo_r, shv_r, shu_r, zexp_r, flat_r};
+                lw_valid <= 1'b1; lw_addr <= rec_a; lw_data <= {vlo_r, shv_r, shu_r, zexp_r, flat_r};
                 zrs <= 1'b0; st <= disp(ak, pn_v, dv_inf, dk, ek, rect_r);
             end
             // a triangle's edge: its value at the first pixel's centre has 16 fraction bits and the core keeps 8;
@@ -1159,11 +1187,11 @@ module aw2d_lb (
             // the value at the first pixel; the second word (the step down) goes out meanwhile
             G_M3: if (wr_ok) begin
                 sum_r <= acc + mp - (e_tl ? 53'sd0 : 53'sd1);
-                lw_valid <= 1'b1; lw_addr <= rec_ptr + {19'd0, beats} + 24'd1; lw_data <= {38'd0, {4{eBs_r[21]}}, eBs_r};
+                lw_valid <= 1'b1; lw_addr <= rec_a; lw_data <= {38'd0, {4{eBs_r[21]}}, eBs_r};
                 st <= G_W0;
             end
             G_W0: if (wr_ok) begin
-                lw_valid <= 1'b1; lw_addr <= rec_ptr + {19'd0, beats}; lw_data <= {6'd0, {4{eAs_r[21]}}, eAs_r, e_ref};
+                lw_valid <= 1'b1; lw_addr <= rec_a; lw_data <= {6'd0, {4{eAs_r[21]}}, eAs_r, e_ref};
                 beats <= beats + 5'd2; ek <= ek + 2'd1;
                 st <= ek == 2'd2 ? disp(ak, pn_v, dv_inf, dk, 2'd3, rect_r) : G_M0;
             end
@@ -1214,7 +1242,7 @@ module aw2d_lb (
                     tx <= x0p[9:5]; ty <= ty + 4'd1; trow <= trow + 9'd20; st <= B_RD;
                     zrow <= zrow + zsty; zt <= zrow + zsty;
                 end else begin
-                    rec_ptr <= rec_ptr + {19'd0, beats};
+                    rec_ptr <= rec_a;
                     st <= E_DONE;
                 end
             end
