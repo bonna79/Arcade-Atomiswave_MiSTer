@@ -211,8 +211,9 @@ static void waitIdle()
 	for (int i = 0; i < 400000; i++) {
 		const auto *r = t->rootp;
 		if (r->P(u_voices__DOT__qs) == 0 && r->P(u_voices__DOT__owed) == 0 &&
-			r->P(mph) == 0 && !r->P(v_done) && !t->audio_tick && !r->P(sample) && r->P(sacc) < 81000000u - 44100u * 200u)
+			r->P(mph) == 0 && !r->P(v_done) && !t->audio_tick && !r->P(sample) && r->P(sacc) < (81000000u - 44100u * 200u) / 900u)
 			break;   // (mph: a pass done, its output not out yet)   // 200 clocks to the next sample at least
+			         // (aica_top's sample clock counts in units of 900 since 2026-12-17: 49 a clock in 90,000)
 		tick();
 	}
 	busyPct = b; latMin = l0; latMax = l1;

@@ -69,6 +69,18 @@ module aica_vdp (
     logic signed [19:0] y;
     logic [7:0]         il, ir, id;         // attenuation table indices
     logic [15:0]        lut;
+    // (2026-12-17, room) the outputs kept at their width, sign-extended: y (20 bits) times at most 2^15, >> 19 for the
+    // left and right (16 bits), >> 15 for the DSP's (20)
+    logic signed [15:0] ol_q, or_q;
+    logic signed [19:0] od_q;
+    assign o_l = 32'(ol_q);
+    assign o_r = 32'(or_q);
+    assign o_d = 32'(od_q);
+    // (2026-12-17, room) the filter's sum in one adder, not one in each of V_F4, V_F5, V_F5B: acc starts in V_F3 as
+    // ~fsave (-fsave - 1; the 1 comes in with the first product), then + pr + 1, + pr, + ~pr + 1 (- pr), modulo 2^56
+    // as before
+    wire                acc_sub = st == V_F5B;
+    wire  signed [55:0] acc_n = acc + (56'(pr) ^ {56{acc_sub}}) + 56'(st != V_F5);
 
     // the attack's divider: val << 16 / rate, radix 4, quotient below 2^26 since every attack rate is >= 2^16
     logic [33:0]        dr;                 // partial remainder
@@ -154,22 +166,23 @@ module aica_vdp (
                 // the three products, each registered before it is added (for the clock rate)
                 V_F3: begin
                     pr <= mp;                                   // -a0 * x
+                    acc <= ~((e == 4'd0) ? 56'sd0 : 56'(fsave));
                     ma <= b1; mb <= {prev1[19], prev1};
                     st <= V_F4;
                 end
                 V_F4: begin
-                    acc <= 56'(pr) - ((e == 4'd0) ? 56'sd0 : 56'(fsave));
+                    acc <= acc_n;                               // -a0 * x - fsave
                     pr <= mp;                                   // b1 * prev1
                     ma <= {b2[32], b2}; mb <= {prev2[19], prev2};
                     st <= V_F5;
                 end
                 V_F5: begin
-                    acc <= acc + 56'(pr);
+                    acc <= acc_n;                               // + b1 * prev1
                     pr <= mp;                                   // b2 * prev2
                     st <= V_F5B;
                 end
                 V_F5B: begin
-                    acc <= acc - 56'(pr);
+                    acc <= acc_n;                               // - b2 * prev2
                     st <= V_F6;
                 end
                 V_F6: begin
@@ -194,29 +207,31 @@ module aica_vdp (
                 // one attenuation table for the three levels: il, ir, id move up through il (one copy of the 256 x 16
                 // table in logic, not three)
                 V_O1: begin ma <= {{14{y[19]}}, y}; mb <= {5'd0, tl_lut(il)}; il <= ir; ir <= id; st <= V_O2; end
-                V_O2: begin o_l <= 32'(mp >>> 19); mb <= {5'd0, tl_lut(il)}; il <= ir; st <= V_O3; end
-                V_O3: begin o_r <= 32'(mp >>> 19); mb <= {5'd0, tl_lut(il)}; st <= V_ENV; end
+                V_O2: begin ol_q <= 16'(mp >>> 19); mb <= {5'd0, tl_lut(il)}; il <= ir; st <= V_O3; end
+                V_O3: begin or_q <= 16'(mp >>> 19); mb <= {5'd0, tl_lut(il)}; st <= V_ENV; end
                 V_ENV: if (!div_busy) begin
-                    logic signed [31:0] v;
+                    logic signed [31:0] v, av;
                     logic [1:0]         s;
                     logic               rel, dis;
-                    o_d <= 32'(mp >>> 15);
+                    od_q <= 20'(mp >>> 15);
+                    // (2026-12-17, room) one adder for every state: the attack's val - dq - 1 is val + ~dq
+                    av = aeg_val + ((aeg_state == ATTACK) ? ~{6'd0, dq} : aeg_rate);
                     v = aeg_val; s = aeg_state; rel = 1'b0; dis = 1'b0;
                     case (aeg_state)
                         ATTACK: if (aeg_rate != 32'd0) begin
-                            v = aeg_val - $signed({6'd0, dq}) - 32'sd1;
+                            v = av;
                             if ((v >>> 16) <= 32'sd0) begin if (!lpslnk) s = DECAY1; v = 32'sd0; end
                         end
                         DECAY1: begin
-                            v = aeg_val + $signed(aeg_rate);
+                            v = av;
                             if ((v >>> 16) >= $signed({22'd0, decay2})) s = DECAY2;
                         end
                         DECAY2: begin
-                            v = aeg_val + $signed(aeg_rate);
+                            v = av;
                             if ((v >>> 16) >= 32'sd1023) begin v = 32'sd1023 <<< 16; s = RELEASE; rel = 1'b1; end
                         end
                         default: begin
-                            v = aeg_val + $signed(aeg_rate);
+                            v = av;
                             if ((v >>> 16) >= 32'sd1023) begin v = 32'sd1023 <<< 16; dis = 1'b1; end
                         end
                     endcase
@@ -224,11 +239,20 @@ module aica_vdp (
                     // the filter envelope, while the voice goes on
                     n_feg_val <= feg_val; n_feg_state <= feg_state;
                     if (feg_on && !dis) begin
-                        logic [28:0] t;
+                        // toward the target by the rate, or onto it if the rate is not below the distance (2026-12-17,
+                        // room: one difference's sign gives the direction, its size is compared with the rate, one add
+                        // or subtract steps; four carry chains instead of eight, the same results; at the target the
+                        // distance is 0 and the value stays)
+                        logic [28:0] t, dm, fst;
+                        logic [29:0] dt;
+                        logic        down;
                         t = {feg_tgt, 16'd0};
-                        if (feg_val < t) n_feg_val <= feg_val + ((feg_rate < {3'd0, t - feg_val}) ? feg_rate[28:0] : t - feg_val);
-                        else if (feg_val > t) n_feg_val <= feg_val - ((feg_rate < {3'd0, feg_val - t}) ? feg_rate[28:0] : feg_val - t);
-                        else if (feg_state < DECAY2) n_feg_state <= feg_state + 2'd1;
+                        dt = {1'b0, t} - {1'b0, feg_val};      // bit 29: above the target, going down
+                        down = dt[29];
+                        dm = down ? feg_val - t : dt[28:0];
+                        fst = feg_val + (feg_rate[28:0] ^ {29{down}}) + 29'(down);
+                        n_feg_val <= (feg_rate < {3'd0, dm}) ? fst : t;
+                        if (feg_val == t && feg_state < DECAY2) n_feg_state <= feg_state + 2'd1;
                     end
                     if (!feg_on) begin n_prev1 <= prev1; n_prev2 <= prev2; n_fsave <= fsave; end
                     st <= V_DONE;

@@ -86,13 +86,17 @@ module aica_top
 	output logic [63:0] dbg
 );
 	// ---------------------------------------------------------------- the sample clock
-	logic [31:0] sacc;
+	// 44,100 ticks in CLK_HZ clocks, counted in units of a common divisor of the two (2026-12-17, room: at 81 MHz 900,
+	// a step of 49 in 90,000, 17 bits instead of 32 for the same ticks)
+	localparam int SG = (CLK_HZ % 900 == 0) ? 900 : 1;
+	localparam int SSTEP = 44100 / SG, SMOD = CLK_HZ / SG, SW = $clog2(SMOD + SSTEP);
+	logic [SW-1:0] sacc;
 	logic        sample;
 	always_ff @(posedge clk)
 	begin
 		sample <= 1'b0;
-		if (sacc + 32'd44100 >= 32'(CLK_HZ)) begin sacc <= sacc + 32'd44100 - 32'(CLK_HZ); sample <= 1'b1; end
-		else sacc <= sacc + 32'd44100;
+		if (sacc + SW'(SSTEP) >= SW'(SMOD)) begin sacc <= sacc + SW'(SSTEP) - SW'(SMOD); sample <= 1'b1; end
+		else sacc <= sacc + SW'(SSTEP);
 		if (rst) begin sacc <= '0; sample <= 1'b0; end
 	end
 
@@ -234,13 +238,15 @@ module aica_top
 	end
 
 	// ---------------------------------------------------------------- the RTC
-	logic [31:0] rtc, rsec;
+	localparam int RW = $clog2(CLK_HZ);    // (2026-12-17, room: the clocks of a second in 27 bits at 81 MHz, not 32)
+	logic [31:0] rtc;
+	logic [RW-1:0] rsec;
 	logic        rtc_en;
 	always_ff @(posedge clk)
 	begin
 		t_ack <= 1'b0;
-		if (rsec + 32'd1 == 32'(CLK_HZ)) begin rsec <= '0; rtc <= rtc + 32'd1; end
-		else rsec <= rsec + 32'd1;
+		if (rsec == RW'(CLK_HZ - 1)) begin rsec <= '0; rtc <= rtc + 32'd1; end
+		else rsec <= rsec + 1'b1;
 		if (t_req)
 		begin
 			t_ack <= 1'b1;
@@ -544,8 +550,10 @@ module aica_top
 	// largest of eight games' traces reach 0.88 (Demolish Fist), and the owner chose it by ear over -12 dB with a
 	// limiter (2026-12-04). The games' music goes mostly through the DSP (sends 11 to 21 dB above the direct mix in
 	// Demolish Fist's and The Rumble Fish's intro songs), which is missing here: with it the output gets louder again
-	logic signed [31:0] ml, mr;
-	logic signed [47:0] pl, pr;
+	// (2026-12-17, room: the mix in 22 bits, as aica_voices sums it: 64 voices of -32768 .. 32767; the products in 38,
+	// 22 x 18 bits, one DSP block each instead of two and an adder in logic for 32 x 18)
+	logic signed [21:0] ml, mr;
+	logic signed [37:0] pl, pr;
 	logic [2:0] mph;
 	always_ff @(posedge clk)
 	begin
@@ -553,15 +561,19 @@ module aica_top
 		mph <= {mph[1:0], v_done};
 		if (v_done)
 		begin
-			if (common0[15]) begin ml <= (mixl + mixr) >>> 1; mr <= (mixl + mixr) >>> 1; end
-			else begin ml <= mixl; mr <= mixr; end
+			logic signed [21:0] xl, xr;
+			logic signed [22:0] xm;
+			xl = mixl[21:0]; xr = mixr[21:0];
+			xm = 23'(xl) + 23'(xr);
+			if (common0[15]) begin ml <= 22'(xm >>> 1); mr <= 22'(xm >>> 1); end
+			else begin ml <= xl; mr <= xr; end
 		end
 		if (mph[0])
 		begin
 			logic signed [17:0] mv;
 			mv = (common0[3:0] == 4'd15) ? 18'sd32768 : 18'(vol(common0[3:0]));
-			pl <= 48'(ml) * 48'(mv);
-			pr <= 48'(mr) * 48'(mv);
+			pl <= 38'(ml) * 38'(mv);
+			pr <= 38'(mr) * 38'(mv);
 		end
 		if (mph[1])
 		begin
