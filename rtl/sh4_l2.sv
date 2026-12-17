@@ -271,11 +271,26 @@ module sh4_l2 #(
 	wire         we_e = d_pair || !d_wa[0];
 	wire         we_o = d_pair || d_wa[0];
 	wire  [31:0] d_wdo = d_pair ? d_wd2 : d_wd;
-	bram_be #(.W(32), .D(8192), .LANE(32)) u_d0e (.clk, .we(d_we[0] && we_e), .wa(d_wa[13:1]), .be(d_be), .wd(d_wd), .ra(d_ra[13:1]), .rq(d0e_q));
-	bram_be #(.W(32), .D(8192), .LANE(32)) u_d0o (.clk, .we(d_we[0] && we_o), .wa(d_wa[13:1]), .be(d_be), .wd(d_wdo), .ra(d_ra[13:1]), .rq(d0o_q));
-	bram_be #(.W(32), .D(8192), .LANE(32)) u_d1e (.clk, .we(d_we[1] && we_e), .wa(d_wa[13:1]), .be(d_be), .wd(d_wd), .ra(d_ra[13:1]), .rq(d1e_q));
-	bram_be #(.W(32), .D(8192), .LANE(32)) u_d1o (.clk, .we(d_we[1] && we_o), .wa(d_wa[13:1]), .be(d_be), .wd(d_wdo), .ra(d_ra[13:1]), .rq(d1o_q));
+	bram_be #(.W(32), .D(8192), .LANE(32), .WDLY(1)) u_d0e (.clk, .we(d_we[0] && we_e), .wa(d_wa[13:1]), .be(d_be), .wd(d_wd), .ra(d_ra[13:1]), .rq(d0e_q));
+	bram_be #(.W(32), .D(8192), .LANE(32), .WDLY(1)) u_d0o (.clk, .we(d_we[0] && we_o), .wa(d_wa[13:1]), .be(d_be), .wd(d_wdo), .ra(d_ra[13:1]), .rq(d0o_q));
+	bram_be #(.W(32), .D(8192), .LANE(32), .WDLY(1)) u_d1e (.clk, .we(d_we[1] && we_e), .wa(d_wa[13:1]), .be(d_be), .wd(d_wd), .ra(d_ra[13:1]), .rq(d1e_q));
+	bram_be #(.W(32), .D(8192), .LANE(32), .WDLY(1)) u_d1o (.clk, .we(d_we[1] && we_o), .wa(d_wa[13:1]), .be(d_be), .wd(d_wdo), .ra(d_ra[13:1]), .rq(d1o_q));
 	always_ff @(posedge clk) d_sel <= d_ra[0];
+	// synthesis translate_off
+	// the data RAMs with the write a clock late (WDLY) against copies written at once: every read the same
+	logic [31:0] r0e_q, r0o_q, r1e_q, r1o_q;
+	bram_be #(.W(32), .D(8192), .LANE(32)) u_r0e (.clk, .we(d_we[0] && we_e), .wa(d_wa[13:1]), .be(d_be), .wd(d_wd), .ra(d_ra[13:1]), .rq(r0e_q));
+	bram_be #(.W(32), .D(8192), .LANE(32)) u_r0o (.clk, .we(d_we[0] && we_o), .wa(d_wa[13:1]), .be(d_be), .wd(d_wdo), .ra(d_ra[13:1]), .rq(r0o_q));
+	bram_be #(.W(32), .D(8192), .LANE(32)) u_r1e (.clk, .we(d_we[1] && we_e), .wa(d_wa[13:1]), .be(d_be), .wd(d_wd), .ra(d_ra[13:1]), .rq(r1e_q));
+	bram_be #(.W(32), .D(8192), .LANE(32)) u_r1o (.clk, .we(d_we[1] && we_o), .wa(d_wa[13:1]), .be(d_be), .wd(d_wdo), .ra(d_ra[13:1]), .rq(r1o_q));
+	logic chk_on = 1'b0;
+	always_ff @(posedge clk)
+	begin
+		chk_on <= 1'b1;
+		if (chk_on && {d0e_q, d0o_q, d1e_q, d1o_q} !== {r0e_q, r0o_q, r1e_q, r1o_q})
+			$fatal(1, "sh4_l2: a data RAM read with the late write differs from the one written at once");
+	end
+	// synthesis translate_on
 	wire  [31:0] d0_q = d_sel ? d0o_q : d0e_q;
 	wire  [31:0] d1_q = d_sel ? d1o_q : d1e_q;
 	assign h_data = ((st == S_LOOK) ? hway : hw) ? d1_q : d0_q;
