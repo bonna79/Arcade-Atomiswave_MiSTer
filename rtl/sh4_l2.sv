@@ -197,7 +197,11 @@ module sh4_l2 #(
 	// a request looked up while lines arrive: answered if found outside the arriving line's set, else it waits
 	wire         look_wait = tconf || (bk_act && (!hit || r_set == f_line[10:0]));
 	wire         rd_front = (st == S_IDLE) && (c_take || !(rx && ahead));
-	assign lk_hit = (st == S_LOOK) && hit && !look_wait && !u_pend;
+	// 2026-12-17 (115.7 MHz): a hit is no longer answered in S_LOOK itself (the tags' read, their compare and the way's
+	// choice into the CPU's cache RAMs were 1,300 failing paths): S_LOOK keeps the way (hw) and S_HIT answers from the
+	// clock after, one clock more for a hit in L2. LK_EARLY 1: the old answer in S_LOOK.
+	localparam bit LK_EARLY = 1'b0;
+	assign lk_hit = LK_EARLY && (st == S_LOOK) && hit && !look_wait && !u_pend;
 	always_comb
 	begin
 		// tags: the sweep, the transaction, a token
@@ -293,9 +297,9 @@ module sh4_l2 #(
 	// synthesis translate_on
 	wire  [31:0] d0_q = d_sel ? d0o_q : d0e_q;
 	wire  [31:0] d1_q = d_sel ? d1o_q : d1e_q;
-	assign h_data = ((st == S_LOOK) ? hway : hw) ? d1_q : d0_q;
-	assign h_de = ((st == S_LOOK) ? hway : hw) ? d1e_q : d0e_q;
-	assign h_do = ((st == S_LOOK) ? hway : hw) ? d1o_q : d0o_q;
+	assign h_data = ((LK_EARLY && st == S_LOOK) ? hway : hw) ? d1_q : d0_q;
+	assign h_de = ((LK_EARLY && st == S_LOOK) ? hway : hw) ? d1e_q : d0e_q;
+	assign h_do = ((LK_EARLY && st == S_LOOK) ? hway : hw) ? d1o_q : d0o_q;
 
 	// ---------------------------------------------------------------- the transaction
 	// the set of the line in hand: a fill's current line, else the request's
