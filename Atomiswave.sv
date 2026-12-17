@@ -113,6 +113,7 @@ localparam CONF_STR = {
 	"P1-,is raised (no voltage) so it;",
 	"P1-,should not harm the MiSTer.;",
 	"P1-,Use it at your own risk.;",
+	"H4O[20:19],Elastic vblank,Auto,On,Off;",
 	"-;",
 	"O[10],Autosave NVRAM,On,Off;",
 	"T[11],Save NVRAM;",
@@ -182,9 +183,9 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 
 	.buttons(buttons),
 	.status(status),
-	.status_menumask({12'd0, ~(gun_game | pdl_game), ~gun_game, status[2], direct_video}),
+	.status_menumask({11'd0, gun_game, ~(gun_game | pdl_game), ~gun_game, status[2], direct_video}),
 	// 1: 240p chosen, the 480i lines greyed out; 2: not a gun game, the crosshair's line hidden; 3: neither a gun nor
-	// a paddle game, the aim's lines hidden
+	// a paddle game, the aim's lines hidden; 4: a gun game, the elastic vblank's line hidden (always off there)
 	.forced_scandoubler(forced_scandoubler),
 	.direct_video(direct_video),
 	.gamma_bus(gamma_bus),
@@ -231,6 +232,9 @@ assign gun_game = loaded && hdr_flags[0];
 assign pdl_game = loaded && hdr_flags[2:1] == 2'd1;
 assign whl_game = loaded && hdr_flags[2:1] == 2'd2;
 assign no_elastic = loaded && hdr_flags[4];
+// the OSD's Elastic vblank (status 20:19, 2026-12-17, asked for by a player): Auto as the game's header says (off in Metal
+// Slug 6 and Dirty Pigskin Football), On, Off; never in the gun games (their guns' timing follows the vblank)
+wire         elastic = ~gun_game & ((status[20:19] == 2'd0) ? ~no_elastic : (status[20:19] == 2'd1));
 
 // The backup SRAM to and from the SD card (as the owner's PGM2 and Atari GX2 cores): a game's load clears it first (the
 // last game's must not stay), Main_MiSTer then sends the saved file if there is one (index 4); the core asks it to
@@ -358,7 +362,7 @@ aw_sys #(.PCLK_NUM(55), .PCLK_DEN(81), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
 	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(~pll_locked), .rst(hold), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
 	.pad(pad), .pad_present(4'b0011), .coin(coin), .gun_aim(gun_aim), .gun_trig(gun_trig), .pad_axis(pad_axis), .hdr_flags(hdr_flags),
-	.p240(status[2]), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(~gun_game & ~no_elastic), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
+	.p240(status[2]), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(elastic), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
 	.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
 	.audio_l, .audio_r,
 	.ld_we(1'b0), .ld_addr(26'd0), .ld_data(64'd0), .ld_be(8'd0), .ld_busy(),

@@ -186,6 +186,10 @@ with Test, so map both in the OSD's input mapping to use it.
   `config/nvram/<game>.nvm`; with Autosave on it is saved when the OSD is opened.
 * **Service menu**, **Reset**.
 * **Flip screen**: the picture turned 180 degrees (the upright games, by how the display is turned).
+* **Elastic vblank** (Auto, On or Off, kept per game; not in the gun games, where it is always off): on, the vertical
+  blank interrupt waits while the game is still sending its scene, so a game whose scene takes a little longer than a
+  field draws more pictures a second. Auto has it on in every game but Metal Slug 6 and Dirty Pigskin Football, which run
+  slower with it (their MRAs say so); On and Off try a game the other way.
 * In the gun games: **Crosshair** (off, P1, P2 or both: a red and a green cross where the guns aim). In the gun games
   and Block Pong-Pong: **P1 stick** and **P2 stick** (Auto, Aim: the stick's position is the place on the screen, or
   D-pad: the stick moves the aim) and **Mouse aims** (P1, P2 or off).

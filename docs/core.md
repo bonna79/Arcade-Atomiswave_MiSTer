@@ -163,7 +163,8 @@ through once, the game plays (the owner, 2026-12-16, on the MiSTercade).
   Status bit 14 (13 was the 125 MHz test clock, taken out). **Elastic vblank** (an OSD option, status bit 15, in the builds of
   2026-12-09 and 12-10; always on and no longer in the OSD from build `20261210n`: the owner tested build `20261210h` with it on in
   the slow games and many full-speed ones on 12-10 and found no harm, Dolphin Blue, Demolish Fist and both Rumble
-  Fishes much faster): the games start a picture's drawing (STARTRENDER) in their vertical
+  Fishes much faster; back in the OSD since 2026-12-17 as **Auto / On / Off**, status bits 20:19, hidden in the gun games,
+  after a player compared games both ways: Auto is the header's choice below, On and Off force it): the games start a picture's drawing (STARTRENDER) in their vertical
   blank interrupt, for the scene whose lists were complete by then, so a scene that takes the CPU 1.1 fields waits
   0.9 fields for the next interrupt and the game runs at half speed. With the option the vblank-in interrupt waits
   while a scene is being sent to the tile accelerator (a list open at its input, a word waiting, or either within the last
