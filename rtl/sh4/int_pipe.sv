@@ -425,7 +425,7 @@ always_comb begin
     o_CTRL_WE  = wb_valid && !i_REDIRECT_VALID && !mawb.fault &&
                  mawb.ctrl_dst != CTRL_NONE;
     o_CTRL_DST = mawb.ctrl_dst;
-    o_CTRL_DATA= mawb.ctrl_data;
+    o_CTRL_DATA= mawb.gpr0_data;    //a control write's word (2026-12-17, room: the packets' ctrl_data was the same word)
 
     o_SR_T_WE  = wb_valid && !i_REDIRECT_VALID && !mawb.fault &&
                  mawb.ctrl_dst == CTRL_NONE && mawb.t_we;
@@ -2419,7 +2419,7 @@ logic   [31:0]  shdyn_s0, shdyn_s1, shdyn_s2, shdyn_s3, shdyn_s4; //barrel stage
 logic   [31:0]  shdyn_shifted;        //barrel output before output reversal
 logic   [31:0]  shdyn_result;         //final SHAD/SHLD result in natural bit order
 //SHAD/SHLD in EX (alu_class follows alu_op: SHIFT): their result is only a GPR's, not PR's or a control register's
-//(alu_result's other two loads, pr_data and ctrl_data, are read only under pr_we / a control write)
+//(alu_result's other load, pr_data, is read only under pr_we; a control write takes gpr0_data, never SHAD's)
 wire            ex_dyn = idex.alu_op == ALU_SHAD || idex.alu_op == ALU_SHLD;
 
 //EX-head operand patch - the registered forward lanes replace the old ID-mux LIVE
@@ -3099,7 +3099,6 @@ always_comb begin
     ex_result.pr_we         = idex.pr_we || idex.pr_link;
     ex_result.pr_data       = idex.pr_link ? idex.pc + 32'd4 : alu_result;
     ex_result.ctrl_dst      = idex.ctrl_dst;
-    ex_result.ctrl_data     = alu_result;
     ex_result.t_we          = alu_t_we;
     ex_result.t_data        = t_ex;
     ex_result.s_we          = idex.s_write_decode;
@@ -3433,7 +3432,7 @@ wire            rte_pre_wb = (ifid.valid  && id_decode.event_rte) ||
                              (exma.valid && exma.event_rte);
 wire            bank1_nx  = (rte_pre_wb || rte_wr_wb || o_RTE_VALID)
                                         ? (i_SSR[30] && i_SSR[29]) :
-                            sr_wr_wb    ? (mawb.ctrl_data[30] && mawb.ctrl_data[29]) :
+                            sr_wr_wb    ? (mawb.gpr0_data[30] && mawb.gpr0_data[29]) :
                                           gpr_active_bank1;
 
 //r_bank1 declared at the GPR section; SR resets to MD=1/RB=1 (ctrl_reg 32'h7000_00F0).
@@ -3772,7 +3771,6 @@ always_comb begin
     ma_result.pr_we         = exma.pr_we;
     ma_result.pr_data       = exma.mem_op == MEM_LOAD ? d_rsp_rdata : exma.pr_data;
     ma_result.ctrl_dst      = exma.ctrl_dst;
-    ma_result.ctrl_data     = exma.mem_op == MEM_LOAD ? d_rsp_rdata : exma.ctrl_data;
     ma_result.t_we          = exma.t_we;
     ma_result.t_data        = exma.t_data;
     ma_result.s_we          = exma.s_we;

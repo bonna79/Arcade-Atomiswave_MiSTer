@@ -400,8 +400,7 @@ typedef struct packed {
     logic           mac_saturate;   //captured SR.S for MAC.W/MAC.L saturation
     logic           pr_we;
     logic   [31:0]  pr_data;
-    ctrl_dst_t      ctrl_dst;
-    logic   [31:0]  ctrl_data;
+    ctrl_dst_t      ctrl_dst;       //a control write's word rides gpr0_data (2026-12-17: ctrl_data gone, the same word)
     logic           t_we;
     logic           t_data;
     logic           s_we;
@@ -460,8 +459,7 @@ typedef struct packed {
     logic           mac_saturate;   //captured SR.S for MAC.W/MAC.L saturation
     logic           pr_we;
     logic   [31:0]  pr_data;
-    ctrl_dst_t      ctrl_dst;
-    logic   [31:0]  ctrl_data;
+    ctrl_dst_t      ctrl_dst;       //(its word: gpr0_data)
     logic           t_we;
     logic           t_data;
     logic           s_we;
