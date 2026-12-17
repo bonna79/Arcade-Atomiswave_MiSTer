@@ -607,8 +607,7 @@ module holly_pvr
 	logic [3:0]  ready;                 // its lists are finished
 	logic [1:0]  shown, pend;           // drawn at each vertical blank; to be shown from the next
 	logic        have_shown, have_pend;
-	logic [31:0] bg_argb [0:3];
-	logic [31:0] bg_depth [0:3];
+	// (each buffer's background colour and depth: bg_am, bg_dm, block RAM by the tile core)
 	// A STARTRENDER has drawn the buffer's lists. Another one before new lists are sent draws nothing (render done is
 	// still raised), as Flycast, whose STARTRENDER takes the TA context away: on the chip it would draw the old lists
 	// again into the frame buffer the game is not showing. Dirty Pigskin Football asks for a render every frame while
@@ -874,13 +873,12 @@ module holly_pvr
 			T_BG1W:
 				if (m_rvalid[5])
 				begin
-					bg_argb[rb] <= bg_usea ? bg_word : {8'hFF, bg_word[23:0]};
-					tst <= T_BIAS;
+					tst <= T_BIAS;      // (the colour into bg_am[rb])
 				end
 			T_BIAS:                             // the depth, as FillBGP biases it
 				if (bias_done)
 				begin
-					bg_depth[rb] <= bias_q;
+					// (the depth into bg_dm[rb])
 					if (!rg_type2) begin presort_b[rb] <= feed_presort; tst <= T_FINW; end
 					else begin bg_a <= region_base; rg_k <= 3'd0; rg_e <= 1'b1; tst <= T_RG; end
 				end
@@ -920,7 +918,7 @@ module holly_pvr
 			in_pic <= 1'b0; ahd <= 1'b0; lz <= 1'b0; init2 <= 1'b0; occ <= '0; left <= '0; in_rst <= 1'b0;
 			have_shown <= 1'b0; shown <= 2'd0; sr_pend <= 1'b0; ifin <= 1'b0;
 			bb <= 2'd0;
-			for (int b = 0; b < 4; b++) begin key[b] <= 4'hF; bg_argb[b] <= '0; bg_depth[b] <= '0; presort_b[b] <= 1'b0; end
+			for (int b = 0; b < 4; b++) begin key[b] <= 4'hF; presort_b[b] <= 1'b0; end
 			built_p240 <= p240;
 		end
 	end
@@ -995,9 +993,25 @@ module holly_pvr
 	logic [23:0] rclk, rclk_last;
 	wire  [1:0]  dbuf = rtt_job ? rtt_buf : shown;     // the buffer being drawn
 	wire  [23:0] sb24 = {2'd0, dbuf, 20'd0};
+	// The buffers' background colour and depth in block RAM, not in registers (2026-12-17, room: 256 registers and
+	// their choice by dbuf). Written where T_BG1W and T_BIAS wrote them, read for the buffer being drawn every clock
+	// with the output registered: the core has the words two clocks after dbuf changes. dbuf changes only while nothing
+	// is drawn or with c_start (its swap, a render to texture's rtt_job), and the core uses them two clocks after its
+	// start at the earliest (S_IDLE, S_HDR, then the early depth's clear); a buffer being drawn is taken, so none of its
+	// words is written meanwhile. The reset's zeros are gone: a buffer is drawn only after its background was read.
+	(* ramstyle = "M10K, no_rw_check" *) logic [31:0] bg_am [0:3];
+	(* ramstyle = "M10K, no_rw_check" *) logic [31:0] bg_dm [0:3];
+	logic [31:0] bg_aq, bg_dq, bg_argb, bg_depth;
+	always_ff @(posedge clk)
+	begin
+		if (tst == T_BG1W && m_rvalid[5]) bg_am[rb] <= bg_usea ? bg_word : {8'hFF, bg_word[23:0]};
+		if (tst == T_BIAS && bias_done) bg_dm[rb] <= bias_q;
+		bg_aq <= bg_am[dbuf]; bg_dq <= bg_dm[dbuf];
+		bg_argb <= bg_aq; bg_depth <= bg_dq;
+	end
 	aw2d_core u_core (
-		.clk, .rst, .start(c_start), .field(c_field), .hdr_base(sb24), .bg_argb(bg_argb[dbuf]),
-		.bg_depth(bg_depth[dbuf]), .presort(presort_b[dbuf]), .busy(c_busy),
+		.clk, .rst, .start(c_start), .field(c_field), .hdr_base(sb24), .bg_argb(bg_argb),
+		.bg_depth(bg_depth), .presort(presort_b[dbuf]), .busy(c_busy),
 		.lm_req, .lm_addr, .lm_len, .lm_ack, .lm_valid, .lm_data(m_rdata),
 		.pal_ctrl(pal_ctrl_r), .pal_we, .pal_waddr, .pal_wdata,
 		.tx_req, .tx_addr, .tx_beats, .tx_ack, .tx_valid, .tx_data(m_rdata),
