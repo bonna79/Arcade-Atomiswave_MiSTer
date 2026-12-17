@@ -237,7 +237,10 @@ module aica_voices (
     logic [1:0]  d_aegs, d_fegs;
     logic [28:0] d_fegv;
     wire  [31:0] aeg_rate = (aegs == 2'd0) ? g_att : (aegs == 2'd1) ? g_d1 : (aegs == 2'd2) ? g_d2 : g_rr;
-    wire  [12:0] feg_tgt = g_flv[fegs + 2'd1];
+    // The filter envelope's target: FLV1 .. FLV4 in attack, decay 1, decay 2 and release, as voice.h's fegStep has it.
+    // The index was a 2-bit sum, so in release (3 + 1) it wrapped to FLV0 and FLV4 went unused (2026-12-17, the owner
+    // approved the fix)
+    wire  [12:0] feg_tgt = g_flv[3'(fegs) + 3'd1];
     aica_vdp u_dp (
         .clk(clk), .rst(rst), .start(d_start), .s0(s0), .s1(s1), .fp(frac), .feg_on(g_fegon), .feg_val(fegv), .q(g_q),
         .prev1(p1), .prev2(p2), .fsave(fs), .voff(g_voff), .alfo(g_alfo), .aeg_val(aegv), .att_l(g_attl), .att_r(g_attr),
