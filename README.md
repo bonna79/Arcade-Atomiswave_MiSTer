@@ -101,6 +101,7 @@ The pictures are the core's own frame buffer on a MiSTer (480i): each game's tit
 | The King of Fighters XI | ![The King of Fighters XI title screen](docs/title_kofxi.png) | ![The King of Fighters XI gameplay](docs/play_kofxi.png) |
 | The Rumble Fish | ![The Rumble Fish title screen](docs/title_rumblef.png) | ![The Rumble Fish gameplay](docs/play_rumblef.png) |
 | The Rumble Fish 2 | ![The Rumble Fish 2 title screen](docs/title_rumblef2.png) | ![The Rumble Fish 2 gameplay](docs/play_rumblef2.png) |
+| Victory Furlong | ![Victory Furlong title screen](docs/title_vfurlong.png) | ![Victory Furlong gameplay](docs/play_vfurlong.png) |
 | WaiWai Drive | ![WaiWai Drive title screen](docs/title_waidrive.png) | ![WaiWai Drive gameplay](docs/play_waidrive.png) |
 
 ## Unreleased prototypes not in MAME (you build them)
