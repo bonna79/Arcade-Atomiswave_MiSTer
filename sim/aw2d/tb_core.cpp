@@ -763,8 +763,8 @@ static int lmLat = -1, txLat = -1;      // clocks to the first beat; -1: a few, 
 // where the clocks go: per sequencer state, and what holds the walker or the back of the texture unit
 static uint64_t prof[16], profWalkHeld, profBack, profBook;
 static uint64_t laneClash;      // clocks a pixel spent in B2 with its lines there but a lane needed at two words
-static const char *stName[16] = { "idle", "header", "header wait", "list", "list wait", "sort start", "sort read", "sort out",
-    "entry", "record", "settle", "walk", "drain", "tile end", "last", "swap" };
+static const char *stName[16] = { "idle", "next tile", "entry", "settle", "walk", "drain", "tile end", "last", "swap",
+    "", "", "", "", "", "", "" };
 
 // AW_ROWT=1 with -dump: when the first field's pixels of each tile row left the core, against the beam (480i: a
 // field's line is 5,148 clocks at 81 MHz, the first one shown about 22 lines after the blank's start, 16 lines a tile row)
@@ -803,7 +803,7 @@ static void tick()
         const auto *r = top->rootp;
         const int st = r->aw2d_core__DOT__st;
         prof[st & 15]++;
-        if (st == 11 && !r->aw2d_core__DOT__fen) profWalkHeld++;
+        if (st == 4 && !r->aw2d_core__DOT__fen) profWalkHeld++;      // (S_WALK)
         if (r->aw2d_core__DOT__u_tex__DOT__a_miss) profBack++;
         if (r->aw2d_core__DOT__cb_need && !r->aw2d_core__DOT__cb_ready) profBook++;
         if (r->aw2d_core__DOT__u_tex__DOT__v2 && r->aw2d_core__DOT__u_tex__DOT__t2 && r->aw2d_core__DOT__u_tex__DOT__ben &&
