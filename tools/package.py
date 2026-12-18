@@ -7,15 +7,18 @@
 
   python tools/package.py [YYYYMMDDx]        (default: the newest DV1 RBF in releases/)
 
-Writes dist/Atomiswave_MiSTer_<YYYYMMDDx>.zip (dist/ is not in the repository: attach the zip to the GitHub release) and prints the
-SHA-256 of the zip and the RBFs for the release notes (dist/RELEASE_NOTES_<YYYYMMDDx>.md, written by hand). dist/ keeps only the
-latest release: the zips and notes of other dates are removed. Unzip the zip over the root of the SD card. No ROMs are in it: the
+Writes dist/Atomiswave_MiSTer_<YYYYMMDDx>.zip, copies the prototype converter tools/aw_rom/awproto.py to dist/awproto.py (it
+rebuilds the four unreleased games from their Dreamcast ports and the player's own sets), and prints the SHA-256 of the zip, the
+converter and the RBFs for the release notes (dist/RELEASE_NOTES_<YYYYMMDDx>.md, written by hand). dist/ is not in the
+repository: attach the zip and awproto.py to the GitHub release. dist/ keeps only the latest release: the zips and notes of
+other dates are removed. Unzip the zip over the root of the SD card. No ROMs are in it: the
 MAME 0.289 romsets (awbios.zip and the games' zips) go to /media/fat/games/mame/.
 """
 import glob
 import hashlib
 import os
 import re
+import shutil
 import sys
 import zipfile
 
@@ -72,11 +75,14 @@ def main(argv):
         if re.search(r'_\d{8}[a-z]{0,2}\.(zip|md)$', old) and not re.search(r'_%s\.(zip|md)$' % re.escape(date), old):
             os.remove(old)
             print('removed older %s' % os.path.basename(old))
+    proto = os.path.join(DIST, 'awproto.py')
+    shutil.copyfile(os.path.join(HERE, 'aw_rom', 'awproto.py'), proto)
+    print('  (beside it) awproto.py')
     notes = os.path.join(DIST, 'RELEASE_NOTES_%s.md' % date)
     if not os.path.exists(notes):
         print('(no %s yet: write it)' % os.path.relpath(notes, REPO))
     print('SHA-256:')
-    for p in [out] + rbfs:
+    for p in [out, proto] + rbfs:
         print('%s  %s' % (sha256(p), os.path.basename(p)))
     return 0
 

@@ -1,7 +1,8 @@
 # Sammy Atomiswave for MiSTer
 
 > **Work in progress.** This is an early release of a core that is still being developed: 27 games play, ten of them
-> with known faults (below), and one more is only preliminary. **Only direct video (DV1) and the analogue output
+> with known faults (below), and one more is only preliminary. Four unreleased prototypes play too, built by a converter
+> from their Dreamcast ports and your own sets (below). **Only direct video (DV1) and the analogue output
 > to a 15 kHz CRT are supported at this point**: the core puts out 480i or 240p at 15 kHz and has no HDMI scaler. An
 > HDMI build is planned for later. **An SDRAM module is needed** since release 20261213 (any size).
 
@@ -103,6 +104,56 @@ The pictures are the core's own frame buffer on a MiSTer (480i): each game's tit
 | The Rumble Fish | ![The Rumble Fish title screen](docs/title_rumblef.png) | ![The Rumble Fish gameplay](docs/play_rumblef.png) |
 | The Rumble Fish 2 | ![The Rumble Fish 2 title screen](docs/title_rumblef2.png) | ![The Rumble Fish 2 gameplay](docs/play_rumblef2.png) |
 | WaiWai Drive | ![WaiWai Drive title screen](docs/title_waidrive.png) | ![WaiWai Drive gameplay](docs/play_waidrive.png) |
+
+## Unreleased prototypes (you build them)
+
+Four Atomiswave games were never released. They survive as Dreamcast ports, and MAME has no sets for them. The
+converter `awproto.py` rebuilds each game's Atomiswave cartridge from its Dreamcast port's disc image and your own MAME
+sets, and writes the MRA for it. Nothing of these games is in this repository or in the release: you provide the disc
+images and the sets.
+
+| Game | Maker | Set the converter makes | State |
+|---|---|---|---|
+| Force Five | Anchor | `ffivep` | Works |
+| Kenju | Sammy | `kenjup` | Works |
+| Miracle Stadium | Sammy | `mirstadp` | Works |
+| Premier Eleven | Dimps | `premierp` | Works |
+
+Each port's program is the cartridge's program with the porter's changes for the Dreamcast. The cartridge's data ROM is
+on the disc unchanged. The converter puts every changed place back as it was on the cartridge:
+
+* the original code, from the same library code in your released games: `salmankt.zip` and `demofist.zip`, and
+  for Force Five also one of `fotns.zip`, `ggisuka.zip` or `ggx15.zip` (if one is missing, the converter names the
+  other released games that can stand in);
+* the rest: a few addresses and bit masks, written in the converter as numbers.
+
+The disc's program, every piece it copies and the rebuilt program are checked by CRC. A different disc or set is refused
+rather than made into a broken game.
+
+To build them, on a PC with Python 3.5 or later (under a minute a game):
+
+```text
+python awproto.py <your MAME 0.289 ROM folder> <disc> [<disc> ...] -o Atomiswave_prototypes.zip
+```
+
+* `awproto.py` comes with the release, beside the core's zip, and is in this repository as `tools/aw_rom/awproto.py`.
+* A disc is a GD-ROM image: its `.gdi` file with the track files beside it, or a folder that holds one. A disc in a CHD
+  can be turned into a `.gdi` with MAME's `chdman extractcd`.
+* Unzip `Atomiswave_prototypes.zip` over the root of the SD card. It holds:
+  * `games/mame/<set>.zip`, the cartridge (128 MB, encrypted like a real one);
+  * `_Arcade/_Atomiswave/_DV1/<game> (prototype).mra`, in the main folder with the other games.
+* Each game also needs `awbios.zip` in `games/mame/`, as every Atomiswave game does.
+* Premier Eleven's first start sets up its tournament data (about 100 seconds), then says that no modem was found and
+  plays.
+* Miracle Stadium is made for an upright monitor, for two players face to face: turn the display, and use Flip screen
+  for the direction.
+
+| Game | Title | Gameplay |
+|---|---|---|
+| Force Five | ![Force Five title screen](docs/title_ffivep.png) | ![Force Five gameplay](docs/play_ffivep.png) |
+| Kenju | ![Kenju title screen](docs/title_kenjup.png) | ![Kenju gameplay](docs/play_kenjup.png) |
+| Miracle Stadium | ![Miracle Stadium title screen](docs/title_mirstadp.png) | ![Miracle Stadium gameplay](docs/play_mirstadp.png) |
+| Premier Eleven | ![Premier Eleven title screen](docs/title_premierp.png) | ![Premier Eleven gameplay](docs/play_premierp.png) |
 
 ## Status
 
@@ -237,8 +288,9 @@ core, `architecture.md`, `workload.md` and `other_games.md`.
 
 `python tools/release.py <build dir or RBF> <YYYYMMDDx>` copies a finished build into `releases/` with its fitter and
 timing summaries; `python tools/package.py` writes `dist/Atomiswave_MiSTer_<date>.zip` (the SD card structure:
-`_Arcade/_Atomiswave/_DV1/`, `_Arcade/cores/`; no ROMs) and the checksums for `dist/RELEASE_NOTES_<date>.md`. `dist/` keeps
-only the latest release and is not in the repository: attach the zip to the GitHub release.
+`_Arcade/_Atomiswave/_DV1/`, `_Arcade/cores/`; no ROMs), copies the prototype converter to `dist/awproto.py`, and prints
+the checksums for `dist/RELEASE_NOTES_<date>.md`. `dist/` keeps only the latest release and is not in the repository:
+attach the zip and `awproto.py` to the GitHub release.
 
 ## Credits
 
