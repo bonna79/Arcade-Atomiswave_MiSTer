@@ -3831,6 +3831,20 @@ always_comb begin
                         ((ma_result.fpu_op == FOP_DATA && !ma_result.fpu_dst[5] && ma_result.fpu_dst[0]) ||
                          (ma_result.fpu_op == FOP_INT && ma_result.fw_io));
 end
+//A byte RMW's T (TST.B, TAS.B) as ma_result has it, without its FCMP branch (an RMW is never FPU arithmetic: checked)
+wire            rmw_t_we   = exma.byte_op == BYTE_TST || exma.byte_op == BYTE_TAS || exma.t_we;
+wire            rmw_t_data = exma.byte_op == BYTE_TST ? (ma_first_value[7:0] & exma.mac_b[7:0]) == 8'd0 :
+                             exma.byte_op == BYTE_TAS ? ma_first_value[7:0] == 8'd0 : exma.t_data;
+// synthesis translate_off
+always_ff @(posedge i_CLK) begin
+    if(i_RST_n && exma.valid && exma.mem_op == MEM_RMW &&
+       (rmw_t_we !== ma_result.t_we || (rmw_t_we && rmw_t_data !== ma_result.t_data)))
+        $fatal(1, "an RMW's T differs from ma_result's: inst=%04x", exma.inst);
+    //EX's T writer is neither a delayed branch nor RTE (the T rails leave the delay slot's term out of its advance)
+    if(i_RST_n && idex.valid && alu_t_we && (idex.branch_delayed || idex.event_rte))
+        $fatal(1, "a T writer in EX is a delayed branch or RTE: inst=%04x", idex.inst);
+end
+// synthesis translate_on
 
 ///////////////////////////////////////////////////////////
 //////  FPU arithmetic (SH-4 port)
@@ -4993,13 +5007,18 @@ generate for(g_rl = 0; g_rl < 4; g_rl = g_rl + 1) begin : g_adv_rail
     (* keep *) wire pair_serve_r = pair_ready && !i_REDIRECT_VALID && !wb_fault_kill && !redir_eff_r &&
                                    (!ifid.valid || id_consume_r);
     wire t_rte_r   = ex_advance_r && idex.event_rte;
-    wire t_ex_we_r = !i_REDIRECT_VALID && !t_rte_r && ex_advance_r && alu_t_we && !ar_late;
-    wire t_ma_we_r = MC && exma.valid && !exma.fault && !wb_fault_pending && ma_result.t_we;
-    wire t_base_r  = i_REDIRECT_VALID ? i_SR[0] : t_rte_r ? i_SSR[0] :
-                     (t_ma_we_r && exma.mem_op == MEM_RMW) ? ma_result.t_data :
+    //2026-12-18 (115.7 MHz): EX's T writer is never a delayed branch nor RTE (checked below), so its advance leaves out
+    //the delay slot's term (ex_adv_nd_r): ID's hazard (the FPU background names, fbg_names) no longer reaches T
+    //through it. It reaches only RTE's pick, near the end.
+    wire ex_adv_nd_r = idex.valid && (!(early_d_req_base && exma_allow_r) || ACC) && exma_allow_r && !wb_kill_issue;
+    wire t_ex_we_r = !i_REDIRECT_VALID && ex_adv_nd_r && alu_t_we && !ar_late;
+    wire t_ma_we_r = MC && exma.valid && !exma.fault && !wb_fault_pending && rmw_t_we;
+    //MA's T into the running T here is a byte RMW's only (TST.B, TAS.B; an FCMP's goes late, fcq_*): its own
+    //value (rmw_t_*), not ma_result's, whose FCMP compare (fcmp_t) was a path into T although never picked here.
+    wire t_base_nr = (t_ma_we_r && exma.mem_op == MEM_RMW) ? rmw_t_data :
                      fcq_we ? fcq_t : arq_we ? arq_t :
                      (!exma.valid && !mawb.valid) ? i_SR[0] : r_t;
-    (* keep *) wire t_pre_r    = t_ex_we_r ? t_ex_rest : t_base_r;
+    (* keep *) wire t_pre_r    = t_ex_we_r ? t_ex_rest : i_REDIRECT_VALID ? i_SR[0] : t_rte_r ? i_SSR[0] : t_base_nr;
     (* keep *) wire t_mag_we_r = t_ex_we_r && cmp_mag;
     assign rl_ifid_ld[g_rl]    = ifid_ld_r;
     assign rl_pair_serve[g_rl] = pair_serve_r;
