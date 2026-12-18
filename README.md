@@ -1,7 +1,7 @@
 # Sammy Atomiswave for MiSTer
 
-> **Work in progress.** This is an early release of a core that is still being developed: 26 games play, nine of them
-> with known faults (below), and two more are only preliminary. **Only direct video (DV1) and the analogue output
+> **Work in progress.** This is an early release of a core that is still being developed: 27 games play, ten of them
+> with known faults (below), and one more is only preliminary. **Only direct video (DV1) and the analogue output
 > to a 15 kHz CRT are supported at this point**: the core puts out 480i or 240p at 15 kHz and has no HDMI scaler. An
 > HDMI build is planned for later. **An SDRAM module is needed** since release 20261213 (any size).
 
@@ -33,6 +33,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Dolphin Blue | `dolphin` | Works, slowdowns in heavy 3D scenes |
 | Extreme Hunting | `xtrmhunt` | Works |
 | Extreme Hunting 2 | `xtrmhnt2` | Works, slowdowns in heavy 3D scenes |
+| Faster Than Speed | `ftspeed` | Works, slow gameplay |
 | Fist Of The North Star | `fotns` | Works |
 | Guilty Gear Isuka | `ggisuka` | Works |
 | Guilty Gear X ver. 1.5 | `ggx15` | Works, small slowdowns in matches |
@@ -53,8 +54,8 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Victory Furlong | `vfurlong` | Works, slow gameplay, no touch panel support |
 | WaiWai Drive | `waidrive` | Works |
 
-**Preliminary** (in `_preliminary/`): Faster Than Speed and Sega Bass Fishing Challenge (both versions). They boot and
-run their attract loops but are not ready for play. Release 20261213 brings their
+**Preliminary** (in `_preliminary/`): Sega Bass Fishing Challenge (both versions). It boots and runs its attract loop
+but is not ready for play. Release 20261213 brings their
 controllers for a normal pad, a mouse or a light gun that acts as a stick: two guns for the five gun games, a wheel and
 pedals for the two driving games, paddles for Block Pong-Pong (Controls, below). They were first tried on a MiSTer in
 this release, and most have faults. Six are in the main folder since the owner's tests on 2026-12-16: Block Pong-Pong
@@ -62,14 +63,14 @@ this release, and most have faults. Six are in the main folder since the owner's
 intro fixed; set the wheel up once, Controls below), Extreme Hunting (its aim fixed; it needs its new MRA, which
 tells the core which gun table the game uses), Ranger Mission (its aim fixed), Victory Furlong (it runs; it is
 played on a touch screen, which the core does not have) and Sports Shooting USA (both players' shots land where they
-aim with no calibration; it needs its new MRA, which fills in the game's empty calibration). Two more since the owner's
+aim with no calibration; it needs its new MRA, which fills in the game's empty calibration). Three more since the owner's
 tests on 2026-12-18: Extreme Hunting 2 (past its network-board check by patches in its MRA; slowdowns in heavy 3D
-scenes) and Sega Clay Challenge (its shots land where it aims, with its own default calibration, which its new MRA tells
-the core):
+scenes) Sega Clay Challenge (its shots land where it aims, with its own default calibration, which its new MRA tells
+the core) and Faster Than Speed (its race seen right and its wheel working; it runs at about two-thirds of its speed
+in a race, 20 pictures a second where the arcade board makes 30):
 
 | Game | Tests (2026-12-13, 12-16, 12-18) |
 |---|---|
-| Faster Than Speed | The race is seen right since build 20261217b (12-18). The steering did nothing in the owner's test, with a saved memory from before the wheel was in the core: set the wheel up again (Controls, below) |
 | Sega Bass Fishing Challenge | Not tested for play (the fishing reel is not in the core) |
 
 The pictures are the core's own frame buffer on a MiSTer (480i): each game's title and a moment of its attract demo.
@@ -83,6 +84,7 @@ The pictures are the core's own frame buffer on a MiSTer (480i): each game's tit
 | Dolphin Blue | ![Dolphin Blue title screen](docs/title_dolphin.png) | ![Dolphin Blue gameplay](docs/play_dolphin.png) |
 | Extreme Hunting | ![Extreme Hunting title screen](docs/title_xtrmhunt.png) | ![Extreme Hunting gameplay](docs/play_xtrmhunt.png) |
 | Extreme Hunting 2 | ![Extreme Hunting 2 title screen](docs/title_xtrmhnt2.png) | ![Extreme Hunting 2 gameplay](docs/play_xtrmhnt2.png) |
+| Faster Than Speed | ![Faster Than Speed title screen](docs/title_ftspeed.png) | ![Faster Than Speed gameplay](docs/play_ftspeed.png) |
 | Fist Of The North Star | ![Fist Of The North Star title screen](docs/title_fotns.png) | ![Fist Of The North Star gameplay](docs/play_fotns.png) |
 | Guilty Gear Isuka | ![Guilty Gear Isuka title screen](docs/title_ggisuka.png) | ![Guilty Gear Isuka gameplay](docs/play_ggisuka.png) |
 | Guilty Gear X ver. 1.5 | ![Guilty Gear X ver. 1.5 title screen](docs/title_ggx15.png) | ![Guilty Gear X ver. 1.5 gameplay](docs/play_ggx15.png) |
