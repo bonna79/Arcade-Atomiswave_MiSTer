@@ -1,6 +1,6 @@
 # Sammy Atomiswave for MiSTer
 
-> **Work in progress.** This is an early release of a core that is still being developed: 27 games play, ten of them
+> **Work in progress.** This is an early release of a core that is still being developed: 27 games play, nine of them
 > with known faults (below), and one more is only preliminary. Four unreleased prototypes play too, built by a converter
 > from their Dreamcast ports and your own sets (below). **Only direct video (DV1) and the analogue output
 > to a 15 kHz CRT are supported at this point**: the core puts out 480i or 240p at 15 kHz and has no HDMI scaler. An
@@ -46,7 +46,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Salaryman Kintaro | `salmankt` | Works |
 | Samurai Shodown VI | `samsptk` | Works |
 | Sega Clay Challenge | `claychal` | Works |
-| Sports Shooting USA | `sprtshot` | Works, slow gameplay |
+| Sports Shooting USA | `sprtshot` | Works |
 | Sushi Bar | `sushibar` | Works |
 | The King of Fighters NeoWave | `kofnw`, `kofnwj` (Japan) | Works |
 | The King of Fighters XI | `kofxi` | Works |
@@ -169,7 +169,6 @@ the state names what is wrong:
 | Guilty Gear X ver. 1.5 | Small slowdowns in matches (its demo fight about 55 pictures a second at the 115.7 MHz CPU clock, 27 at its slowest; slower at the default 73.6 MHz) |
 | Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out |
 | Ranger Mission | Gameplay below full speed (its 3D attract about 49 pictures a second, 30 at its slowest) |
-| Sports Shooting USA | Gameplay below full speed (its 3D attract about 42 pictures a second, 30 at its slowest). The test menu's calibration works for player 1; player 2's cursor ran off the bottom of the screen there (not needed: both players aim right without it) |
 | Victory Furlong | Gameplay below full speed (its race about 41 pictures a second, 24 at its slowest); it is played on a touch screen (its title asks you to touch it), and the core has no touch panel |
 
 Known in every game for now:
@@ -214,7 +213,8 @@ The gun, paddle and driving games' controllers (new in 20261213):
 * **Light guns** (Extreme Hunting 1 and 2, Ranger Mission, Sega Clay Challenge, Sports Shooting USA), two players: the
   d-pad moves the aim, the left stick moves it or sets it (a Sinden or GUN4IR gun that acts as a stick), and so can the
   mouse. Button 1 is the trigger, button 2 the pump or reload (the mouse's left and right buttons). The OSD shows a
-  crosshair if asked.
+  crosshair if asked. Sports Shooting USA needs no calibration: both players aim right with its MRA (in its test menu the
+  calibration works for player 1, but player 2's cursor runs off the bottom of the screen).
 * **Paddles** (Block Pong-Pong): the left stick's position, the d-pad or the mouse.
 * **Wheel and pedals** (Faster Than Speed, Maximum Speed): the left stick or the d-pad steers; buttons are the
   accelerator and the brake. On its first start (no saved memory yet) the game opens its controller setting screen,
