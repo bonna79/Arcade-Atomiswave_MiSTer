@@ -34,7 +34,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Dolphin Blue | `dolphin` | Works, slowdowns in heavy 3D scenes |
 | Extreme Hunting | `xtrmhunt` | Works |
 | Extreme Hunting 2 | `xtrmhnt2` | Works, slowdowns in heavy 3D scenes |
-| Faster Than Speed | `ftspeed` | Works, slow gameplay |
+| Faster Than Speed | `ftspeed` | Works, slow gameplay, missing fog and shadows |
 | Fist Of The North Star | `fotns` | Works |
 | Guilty Gear Isuka | `ggisuka` | Works |
 | Guilty Gear X ver. 1.5 | `ggx15` | Works, small slowdowns in matches |
