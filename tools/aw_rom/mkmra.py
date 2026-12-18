@@ -70,8 +70,9 @@ NAMES = {
 # game, and the core has no touch panel: the owner's call), Sports Shooting USA since 2026-12-16 (the owner's
 # two-player game: both players' shots where aimed, with its calibration patch), Extreme Hunting 2 and Sega Clay
 # Challenge since 2026-12-18 (the owner's test of build 20261217b: both work; Extreme Hunting 2 with its cartridge
-# patches, slow in heavy 3D scenes; Clay Challenge with its own gun calibration).
-PRELIM = {'basschal', 'ftspeed'}
+# patches, slow in heavy 3D scenes; Clay Challenge with its own gun calibration), Faster Than Speed since 2026-12-18
+# (the owner's test: its race and wheel right, at about two-thirds of its speed).
+PRELIM = {'basschal'}
 
 
 # each build's set: its folder under <out dir> and its core's name (the rbf's name up to "_<date>")

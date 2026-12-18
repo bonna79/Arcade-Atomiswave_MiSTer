@@ -56,10 +56,12 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | WaiWai Drive | `waidrive` | Works |
 
 **Preliminary** (in `_preliminary/`): Sega Bass Fishing Challenge (both versions). It boots and runs its attract loop
-but is not ready for play. Release 20261213 brings their
-controllers for a normal pad, a mouse or a light gun that acts as a stick: two guns for the five gun games, a wheel and
-pedals for the two driving games, paddles for Block Pong-Pong (Controls, below). They were first tried on a MiSTer in
-this release, and most have faults. Six are in the main folder since the owner's tests on 2026-12-16: Block Pong-Pong
+but is not ready for play: its fishing reel is not in the core.
+
+Release 20261213 brought the controllers of the gun, paddle and driving games, for a normal pad, a mouse or a light gun
+that acts as a stick: two guns for the five gun games, a wheel and pedals for the two driving games, paddles for Block
+Pong-Pong (Controls, below). They were first tried on a MiSTer in that release, and most had faults; all eight are in
+the main folder now, and Victory Furlong too. Six since the owner's tests on 2026-12-16: Block Pong-Pong
 (it played with its paddles but for marks on its logo in 240p, now fixed), Maximum Speed (its buttons and its 240p
 intro fixed; set the wheel up once, Controls below), Extreme Hunting (its aim fixed; it needs its new MRA, which
 tells the core which gun table the game uses), Ranger Mission (its aim fixed), Victory Furlong (it runs; it is
@@ -68,11 +70,7 @@ aim with no calibration; it needs its new MRA, which fills in the game's empty c
 tests on 2026-12-18: Extreme Hunting 2 (past its network-board check by patches in its MRA; slowdowns in heavy 3D
 scenes) Sega Clay Challenge (its shots land where it aims, with its own default calibration, which its new MRA tells
 the core) and Faster Than Speed (its race seen right and its wheel working; it runs at about two-thirds of its speed
-in a race, 20 pictures a second where the arcade board makes 30):
-
-| Game | Tests (2026-12-13, 12-16, 12-18) |
-|---|---|
-| Sega Bass Fishing Challenge | Not tested for play (the fishing reel is not in the core) |
+in a race, 20 pictures a second where the arcade board makes 30).
 
 The pictures are the core's own frame buffer on a MiSTer (480i): each game's title and a moment of its attract demo.
 
@@ -167,6 +165,7 @@ the state names what is wrong:
 | Dirty Pigskin Football | Gameplay below full speed |
 | Dolphin Blue | Slowdowns in heavy 3D scenes |
 | Extreme Hunting 2 | Slowdowns in heavy 3D scenes |
+| Faster Than Speed | Gameplay below full speed (its race about 20 pictures a second where the arcade board makes 30; the race's clock runs at about two-thirds of real time). The distance's fog and the cars' shadows are not drawn |
 | Guilty Gear X ver. 1.5 | Small slowdowns in matches (its demo fight about 55 pictures a second at the 115.7 MHz CPU clock, 27 at its slowest; slower at the default 73.6 MHz) |
 | Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out |
 | Ranger Mission | Gameplay below full speed (its 3D attract about 49 pictures a second, 30 at its slowest) |
@@ -185,7 +184,7 @@ Known in every game for now:
 Every release is first run at 115.7 MHz on the owner's MiSTer in all 27 games that boot (each watched for two and a half
 minutes), and all 28 games' MRAs load byte for byte what MAME's driver loads (`tools/aw_rom/mkmra.py --check`), but for
 the BIOS's one patched branch that keeps the settings and high scores (the BIOS otherwise wipes its backup memory at every
-start).
+start) and the cartridge patches of Extreme Hunting 2 and Sports Shooting USA (their MRAs).
 
 ## Install
 
@@ -210,7 +209,7 @@ mapping if you want the games' test menus (or use the OSD's **Service menu** lin
 Drive keep the core's own A to E (no reliable description of their controls was found). Guilty Gear Isuka's players 3 and
 4 and WaiWai Drive's trackballs are not connected yet.
 
-The gun, paddle and driving games' controllers (new in 20261213; the preliminary games' faults are in the table at the top):
+The gun, paddle and driving games' controllers (new in 20261213):
 
 * **Light guns** (Extreme Hunting 1 and 2, Ranger Mission, Sega Clay Challenge, Sports Shooting USA), two players: the
   d-pad moves the aim, the left stick moves it or sets it (a Sinden or GUN4IR gun that acts as a stick), and so can the
@@ -269,7 +268,7 @@ the game's two). The Atomiswave draws 640 x 480 progressive frames for its own 3
 Quartus Prime Lite 17.0.2 (MiSTer's toolchain): open `Atomiswave.qpf` or `quartus_sh --flow compile Atomiswave`. The
 release is the DV1 build (`MISTER_DEBUG_NOHDMI`, set in `Atomiswave.qsf`) with the sound RAM in the SDRAM module
 (`AW_SND_SDRAM`, set there too; without it the sound RAM is in DDR3, no module is needed and the core is about 1,000
-ALMs larger). The core fills 95% of the FPGA's logic, so the
+ALMs larger). The core fills 93 to 95% of the FPGA's logic (the release 20261218: 94%), so the
 fitter's seed matters: the release's seed is the one in the qsf (`Atomiswave.sdc` tells the fitter the clocks are a
 little tighter than they are), and a new placement is first tried at 115.7 MHz on a MiSTer (`tools/board/`) before it is
 released. The MRAs are written by `python tools/aw_rom/mkmra.py mra` from the set tables of `tools/aw_rom/mkgame.py`
@@ -305,6 +304,8 @@ attach the zip and `awproto.py` to the GitHub release.
   (`sh4_fpu_approx.h`, MIT), which the core's vector unit computes bit for bit.
 * **The MiSTer framework** (Sorgelig and contributors); the DDR3 arbiter and the scan-out's line fetching follow the
   owner's Gaelco 3D core.
+* **bonna79**: the fix to the framework's f2sdram terminator (pull request #3), which finishes a write burst cut short when
+  leaving the core.
 
 ## Licence
 
