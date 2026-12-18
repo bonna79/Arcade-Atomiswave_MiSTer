@@ -71,7 +71,7 @@ its "Load game" line for `.aw` images was taken out on 2026-11-29.
 | A, B, C, D, E | buttons 1 to 5 (BTN0, BTN1, BTN2, BTN3, BTN4) |
 | Start | start |
 | Coin | coin (counts once; held longer than 100 ms it is not counted again until let go) |
-| Test, Service | the board's test and service buttons (the OSD's Service menu line presses Test too; no default place in any game's MRA). The games' system menu (Sammy's "sx_SystemSetting") moves with Service and enters and leaves with Test, so map both in the OSD's input mapping: the MRAs give them no default place (as the owner's other cores do); the Service menu line enters the menu without them |
+| Test, Service | the board's test and service buttons (the OSD's Service menu line presses Test too; no default place in any game's MRA). The games' system menu (Sammy's "sx_SystemSetting") moves with Test and enters with Service ("SELECT WITH TEST SWITCH, PUSH SERVICE SWITCH TO ENTER"; the board, 2026-12-18: KOF XI's also moves with the stick and changes a value with a button, Samurai Shodown VI's takes neither, the owner's report that it could not be moved), so map both in the OSD's input mapping: the MRAs give them no default place (as the owner's other cores do); the Service menu line enters the menu without them |
 
 Players 1 and 2 are on Maple buses 0 and 1. Guilty Gear Isuka's players 3 and 4 and WaiWai Drive's trackballs are not
 connected in this build.

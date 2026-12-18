@@ -1,7 +1,7 @@
 # Sammy Atomiswave for MiSTer
 
-> **Work in progress.** This is an early release of a core that is still being developed: 24 games play, eight of them
-> with known faults (below), and four more are only preliminary. **Only direct video (DV1) and the analogue output
+> **Work in progress.** This is an early release of a core that is still being developed: 26 games play, nine of them
+> with known faults (below), and two more are only preliminary. **Only direct video (DV1) and the analogue output
 > to a 15 kHz CRT are supported at this point**: the core puts out 480i or 240p at 15 kHz and has no HDMI scaler. An
 > HDMI build is planned for later. **An SDRAM module is needed** since release 20261213 (any size).
 
@@ -32,6 +32,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Dirty Pigskin Football | `dirtypig` | Works, slow gameplay |
 | Dolphin Blue | `dolphin` | Works, slowdowns in heavy 3D scenes |
 | Extreme Hunting | `xtrmhunt` | Works |
+| Extreme Hunting 2 | `xtrmhnt2` | Works, slowdowns in heavy 3D scenes |
 | Fist Of The North Star | `fotns` | Works |
 | Guilty Gear Isuka | `ggisuka` | Works |
 | Guilty Gear X ver. 1.5 | `ggx15` | Works, small slowdowns in matches |
@@ -42,6 +43,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Ranger Mission | `rangrmsn` | Works, slow gameplay |
 | Salaryman Kintaro | `salmankt` | Works |
 | Samurai Shodown VI | `samsptk` | Works |
+| Sega Clay Challenge | `claychal` | Works |
 | Sports Shooting USA | `sprtshot` | Works, slow gameplay |
 | Sushi Bar | `sushibar` | Works |
 | The King of Fighters NeoWave | `kofnw`, `kofnwj` (Japan) | Works |
@@ -51,8 +53,8 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Victory Furlong | `vfurlong` | Works, slow gameplay, no touch panel support |
 | WaiWai Drive | `waidrive` | Works |
 
-**Preliminary** (in `_preliminary/`): Extreme Hunting 2, Faster Than Speed,
-Sega Bass Fishing Challenge (both versions) and Sega Clay Challenge. They boot and run their attract loops but are not ready for play. Release 20261213 brings their
+**Preliminary** (in `_preliminary/`): Faster Than Speed and Sega Bass Fishing Challenge (both versions). They boot and
+run their attract loops but are not ready for play. Release 20261213 brings their
 controllers for a normal pad, a mouse or a light gun that acts as a stick: two guns for the five gun games, a wheel and
 pedals for the two driving games, paddles for Block Pong-Pong (Controls, below). They were first tried on a MiSTer in
 this release, and most have faults. Six are in the main folder since the owner's tests on 2026-12-16: Block Pong-Pong
@@ -60,13 +62,14 @@ this release, and most have faults. Six are in the main folder since the owner's
 intro fixed; set the wheel up once, Controls below), Extreme Hunting (its aim fixed; it needs its new MRA, which
 tells the core which gun table the game uses), Ranger Mission (its aim fixed), Victory Furlong (it runs; it is
 played on a touch screen, which the core does not have) and Sports Shooting USA (both players' shots land where they
-aim with no calibration; it needs its new MRA, which fills in the game's empty calibration):
+aim with no calibration; it needs its new MRA, which fills in the game's empty calibration). Two more since the owner's
+tests on 2026-12-18: Extreme Hunting 2 (past its network-board check by patches in its MRA; slowdowns in heavy 3D
+scenes) and Sega Clay Challenge (its shots land where it aims, with its own default calibration, which its new MRA tells
+the core):
 
-| Game | Tests (2026-12-13, 12-16) |
+| Game | Tests (2026-12-13, 12-16, 12-18) |
 |---|---|
-| Sega Clay Challenge | Shooting and the game work, but the shots land up and right of the aim (12-16: the game's own gun calibration, fix coming) |
-| Faster Than Speed | Reaches its race since build 20261215b, but the race is seen from a wrong place: not playable yet |
-| Extreme Hunting 2 | Stops at start-up: ERROR OCCURRED, 100 NETBD NOT RESPOND (it waits for a network board; Flycast patches the check out) |
+| Faster Than Speed | The race is seen right since build 20261217b (12-18). The steering did nothing in the owner's test, with a saved memory from before the wheel was in the core: set the wheel up again (Controls, below) |
 | Sega Bass Fishing Challenge | Not tested for play (the fishing reel is not in the core) |
 
 The pictures are the core's own frame buffer on a MiSTer (480i): each game's title and a moment of its attract demo.
@@ -79,6 +82,7 @@ The pictures are the core's own frame buffer on a MiSTer (480i): each game's tit
 | Dirty Pigskin Football | ![Dirty Pigskin Football title screen](docs/title_dirtypig.png) | ![Dirty Pigskin Football gameplay](docs/play_dirtypig.png) |
 | Dolphin Blue | ![Dolphin Blue title screen](docs/title_dolphin.png) | ![Dolphin Blue gameplay](docs/play_dolphin.png) |
 | Extreme Hunting | ![Extreme Hunting title screen](docs/title_xtrmhunt.png) | ![Extreme Hunting gameplay](docs/play_xtrmhunt.png) |
+| Extreme Hunting 2 | ![Extreme Hunting 2 title screen](docs/title_xtrmhnt2.png) | ![Extreme Hunting 2 gameplay](docs/play_xtrmhnt2.png) |
 | Fist Of The North Star | ![Fist Of The North Star title screen](docs/title_fotns.png) | ![Fist Of The North Star gameplay](docs/play_fotns.png) |
 | Guilty Gear Isuka | ![Guilty Gear Isuka title screen](docs/title_ggisuka.png) | ![Guilty Gear Isuka gameplay](docs/play_ggisuka.png) |
 | Guilty Gear X ver. 1.5 | ![Guilty Gear X ver. 1.5 title screen](docs/title_ggx15.png) | ![Guilty Gear X ver. 1.5 gameplay](docs/play_ggx15.png) |
@@ -89,6 +93,7 @@ The pictures are the core's own frame buffer on a MiSTer (480i): each game's tit
 | Ranger Mission | ![Ranger Mission title screen](docs/title_rangrmsn.png) | ![Ranger Mission gameplay](docs/play_rangrmsn.png) |
 | Salaryman Kintaro | ![Salaryman Kintaro title screen](docs/title_salmankt.png) | ![Salaryman Kintaro gameplay](docs/play_salmankt.png) |
 | Samurai Shodown VI | ![Samurai Shodown VI title screen](docs/title_samsptk.png) | ![Samurai Shodown VI gameplay](docs/play_samsptk.png) |
+| Sega Clay Challenge | ![Sega Clay Challenge title screen](docs/title_claychal.png) | ![Sega Clay Challenge gameplay](docs/play_claychal.png) |
 | Sushi Bar | ![Sushi Bar title screen](docs/title_sushibar.png) | ![Sushi Bar gameplay](docs/play_sushibar.png) |
 | The King of Fighters NeoWave | ![The King of Fighters NeoWave title screen](docs/title_kofnw.png) | ![The King of Fighters NeoWave gameplay](docs/play_kofnw.png) |
 | The King of Fighters XI | ![The King of Fighters XI title screen](docs/title_kofxi.png) | ![The King of Fighters XI gameplay](docs/play_kofxi.png) |
@@ -107,6 +112,7 @@ the state names what is wrong:
 | Demolish Fist | Gameplay below full speed in its heavy scenes |
 | Dirty Pigskin Football | Gameplay below full speed |
 | Dolphin Blue | Slowdowns in heavy 3D scenes |
+| Extreme Hunting 2 | Slowdowns in heavy 3D scenes |
 | Guilty Gear X ver. 1.5 | Small slowdowns in matches (its demo fight about 55 pictures a second at the 115.7 MHz CPU clock, 27 at its slowest; slower at the default 73.6 MHz) |
 | Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out |
 | Ranger Mission | Gameplay below full speed (its 3D attract about 49 pictures a second, 30 at its slowest) |
@@ -162,15 +168,17 @@ The gun, paddle and driving games' controllers (new in 20261213; the preliminary
   which records how far the wheel and the pedals go: hold the stick or the d-pad all the way left, then all the way
   right, press the accelerator, then the brake, and press Start. Open the MiSTer menu once afterwards so the setting is
   saved. A saved memory from an earlier release may hold no ranges at all, and then the wheel and the pedals do nothing:
-  delete the game's file in `config/nvram/` (`Maximum Speed.nvm`) and set them up again.
+  delete the game's file in `config/nvram/` (`Faster Than Speed.nvm`, `Maximum Speed.nvm`) and set them up again.
 
 These games need the MRAs of this release: the MRA tells the core which controller its game has.
 
 ## Service menu (game settings)
 
 The **Service menu** line in the OSD holds the board's Test button for a quarter of a second: the BIOS opens its test
-menu (game settings, coin settings, input and screen tests, bookkeeping). The menu moves with Service and enters and leaves
-with Test, so map both in the OSD's input mapping to use it.
+menu (game settings, coin settings, input and screen tests, bookkeeping). The menu moves with Test and enters with Service
+(as its screen says), so map both in the OSD's input mapping to use it: the MRAs give them no default place. Some games
+(The King of Fighters XI) also take the stick and the buttons there; others (Samurai Shodown VI) take only Test and
+Service.
 
 ## OSD
 
@@ -188,8 +196,8 @@ with Test, so map both in the OSD's input mapping to use it.
 * **Flip screen**: the picture turned 180 degrees (the upright games, by how the display is turned).
 * **Elastic vblank** (Auto, On or Off, kept per game; not in the gun games, where it is always off): on, the vertical
   blank interrupt waits while the game is still sending its scene, so a game whose scene takes a little longer than a
-  field draws more pictures a second. Auto has it on in every game but Metal Slug 6 and Dirty Pigskin Football, which run
-  slower with it (their MRAs say so); On and Off try a game the other way.
+  field draws more pictures a second. Auto has it on in every game but Metal Slug 6, Dirty Pigskin Football and NeoGeo
+  Battle Coliseum, which run slower or stutter with it (their MRAs say so); On and Off try a game the other way.
 * In the gun games: **Crosshair** (off, P1, P2 or both: a red and a green cross where the guns aim). In the gun games
   and Block Pong-Pong: **P1 stick** and **P2 stick** (Auto, Aim: the stick's position is the place on the screen, or
   D-pad: the stick moves the aim) and **Mouse aims** (P1, P2 or off).
