@@ -105,7 +105,7 @@ The pictures are the core's own frame buffer on a MiSTer (480i): each game's tit
 | The Rumble Fish 2 | ![The Rumble Fish 2 title screen](docs/title_rumblef2.png) | ![The Rumble Fish 2 gameplay](docs/play_rumblef2.png) |
 | WaiWai Drive | ![WaiWai Drive title screen](docs/title_waidrive.png) | ![WaiWai Drive gameplay](docs/play_waidrive.png) |
 
-## Unreleased prototypes (you build them)
+## Unreleased prototypes not in MAME (you build them)
 
 Four Atomiswave games were never released. They survive as Dreamcast ports, and MAME has no sets for them. The
 converter `awproto.py` rebuilds each game's Atomiswave cartridge from its Dreamcast port's disc image and your own MAME
