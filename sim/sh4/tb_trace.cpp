@@ -695,6 +695,12 @@ int main(int argc, char **argv)
 		else { FPRC(ev, 0); FPRC(ev, 1); FPRC(ev, 2); FPRC(ev, 3); FPRC(ev, 4); FPRC(ev, 5); FPRC(ev, 6); FPRC(ev, 7);
 		       FPRC(ev, 8); FPRC(ev, 9); FPRC(ev, 10); FPRC(ev, 11); FPRC(ev, 12); }
 #undef FPRC
+		// (sh4_fpr's late write, WDLY: a pending write of the entry would bring the old value back, and its checker's
+		// file written at once takes the value too)
+#define FQ(x) q->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__u_fpr__DOT__##x
+		if (r & 1) { if (FQ(po) && FQ(wa_o) == e) FQ(wd_o) = v; FQ(sh_o)[e] = v; }
+		else       { if (FQ(pe) && FQ(wa_e) == e) FQ(wd_e) = v; FQ(sh_e)[e] = v; }
+#undef FQ
 		q->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__fpu_pre = 0;
 		q->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__div_pre = 0;
 	};
