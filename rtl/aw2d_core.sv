@@ -85,20 +85,33 @@ module aw2d_core #(
 
     // ------------------------------------------------------------------------------------------------ control
     typedef enum logic [3:0] {
-        S_IDLE, S_HDR, S_HDRW, S_LIST, S_LISTW, S_MS, S_MRD, S_MO, S_ENT, S_REC, S_SETTLE, S_WALK, S_DRAIN, S_TEND,
-        S_LAST, S_SWAP
+        S_IDLE, S_NEXT, S_ENT, S_SETTLE, S_WALK, S_DRAIN, S_TEND, S_LAST, S_SWAP
     } state_t;
     state_t      st;
+    // 2026-12-18: the next tile's header and entries are read, and its translucent entries sorted, while this tile is
+    // drawn (Dolphin Blue's and Demolish Fist's heaviest frames spent 7-10% of their clocks on them between tiles): the
+    // front (fs) runs a tile ahead of the drawing (st), in its own part of the entry memories (fbase, below), and hands
+    // the tile over (S_NEXT) when the drawing is done with the last one.
+    typedef enum logic [3:0] {
+        F_IDLE, F_HDR, F_HDRW, F_PLACE, F_LIST, F_LISTW, F_MS, F_MRD, F_MO, F_RDY
+    } fstate_t;
+    fstate_t     fs;
     reg   [4:0]  tx;                        // tile column 0..19
     reg   [3:0]  ty;                        // tile row 0..14
-    wire  [8:0]  tile = {ty, 4'd0} + {3'd0, ty, 2'd0} + {4'd0, tx};  // ty * 20 + tx
+    reg   [4:0]  ftx;                       // the front's tile
+    reg   [3:0]  fty;
+    wire  [8:0]  ftile = {fty, 4'd0} + {3'd0, fty, 2'd0} + {4'd0, ftx};  // fty * 20 + ftx
     reg          fld;
-    reg  [10:0]  n_op, n_all;               // entries: opaque, all
-    wire [10:0]  n_tr = n_all - n_op;
-    reg  [10:0]  e;                         // entry being loaded or drawn
+    // the entry memories' places are absolute: a tile's entries are [base, base + count) of them, opaque first
+    reg  [10:0]  n_op, n_all;               // the drawn tile's entries: its translucent ones' first place, its end
+    reg  [10:0]  dbase;                     // its first place
+    reg  [10:0]  e;                         // entry being drawn
+    reg  [10:0]  f_op, f_all, fbase, fe;    // the front's tile: the same; fe: the entry being loaded
+    reg  [10:0]  f_opc, f_cnt;              // its opaque entries and all, from its header
+    reg          f_sres;                    // the memory its translucent entries are in once sorted
     reg  [23:0]  la, tr_ptr;                // the next entry's address; the translucent entries' first
     reg   [7:0]  ck;                        // beats of the entries' burst still to come
-    wire [10:0]  seg_left = (e < n_op) ? n_op - e : n_all - e;      // entries to read before the next jump
+    wire [10:0]  seg_left = (fe < f_op) ? f_op - fe : f_all - fe;   // entries to read before the next jump
 
     // entries of the tile: [31:0] depth, [55:32] record address, [60:56] beats
     reg  [60:0]  ent [0:2047];
@@ -107,10 +120,13 @@ module aw2d_core #(
     reg  [10:0]  ent_wa;
     reg          ent_we;
     reg  [60:0]  ent_wd;
+    reg  [60:0]  entp_q;                    // port B: the drawing's record fetch (pf_e)
+    wire [10:0]  ent_a = ent_we ? ent_wa : ent_ra;      // port A: the front's write, or its sort's read
     always_ff @(posedge clk) begin
-        if (ent_we) ent[ent_wa] <= ent_wd;
-        ent_q <= ent[ent_ra];
+        if (ent_we) ent[ent_a] <= ent_wd;
+        ent_q <= ent[ent_a];
     end
+    always_ff @(posedge clk) entp_q <= ent[pf_e];
     // a second entry memory for the sort
     reg  [60:0]  ent2 [0:2047];
     reg  [60:0]  ent2_q;
@@ -118,36 +134,39 @@ module aw2d_core #(
     reg  [10:0]  ent2_wa;
     reg          ent2_we;
     reg  [60:0]  ent2_wd;
+    reg  [60:0]  ent2p_q;
+    wire [10:0]  ent2_a = ent2_we ? ent2_wa : ent2_ra;
     always_ff @(posedge clk) begin
-        if (ent2_we) ent2[ent2_wa] <= ent2_wd;
-        ent2_q <= ent2[ent2_ra];
+        if (ent2_we) ent2[ent2_a] <= ent2_wd;
+        ent2_q <= ent2[ent2_a];
     end
+    always_ff @(posedge clk) ent2p_q <= ent2[pf_e];
 
     // The translucent entries [n_op, n_all) sorted far to near by their depth, stably: a merge sort, runs of 1, 2, 4
     // ... merged from one entry memory into the other (msrc: the one read) until one run holds them all (sres: the
     // memory that has them). A merge keeps the head of each run (ha, hb) and takes run 1's unless run 2's is farther;
     // two clocks an entry (S_MO writes one and asks for the next of its run, S_MRD takes it).
     reg  [10:0]  mw, mi, ma_, mae, mb_, mbe, mo;
-    reg          msrc, sres;
+    reg          msrc, sres;                // (sres: the drawn tile's)
     reg          tr_uns;                    // a translucent entry arrived farther than the one before it: not in order
     reg  [31:0]  lastk;                     // (they arrive last first, so in order means each no farther than the last)
-    wire         tr_last_uns = e > n_op && lm_data[31:0] > lastk;
+    wire         tr_last_uns = fe > f_op && lm_data[31:0] > lastk;
     reg   [1:0]  md;                        // S_MRD: 0 run 1's head, then run 2's; 1 run 2's; 2 run 1's next; 3 run 2's next
     reg  [60:0]  ha, hb;
     wire [60:0]  mq    = msrc ? ent2_q : ent_q;
     wire         takeA = (ma_ < mae) && (mb_ >= mbe || !(hb[31:0] < ha[31:0]));
-    wire [10:0]  m_cnt = n_all - n_op;
+    wire [10:0]  m_cnt = f_all - f_op;
     wire [11:0]  mi_w  = {1'b0, mi} + {1'b0, mw};
     wire [11:0]  mi_2w = {1'b0, mi} + {mw, 1'b0};
-    wire [10:0]  m_e1  = (mi_w  > {1'b0, n_all}) ? n_all : mi_w[10:0];
-    wire [10:0]  m_e2  = (mi_2w > {1'b0, n_all}) ? n_all : mi_2w[10:0];
+    wire [10:0]  m_e1  = (mi_w  > {1'b0, f_all}) ? f_all : mi_w[10:0];
+    wire [10:0]  m_e2  = (mi_2w > {1'b0, f_all}) ? f_all : mi_2w[10:0];
     reg  [10:0]  m_ra;                      // the address the sort reads
     always_comb begin
         m_ra = mi;
-        if (st == S_MRD) m_ra = mb_;
-        else if (st == S_MO) m_ra = takeA ? ma_ + 11'd1 : mb_ + 11'd1;
+        if (fs == F_MRD) m_ra = mb_;
+        else if (fs == F_MO) m_ra = takeA ? ma_ + 11'd1 : mb_ + 11'd1;
     end
-    wire         m_rd  = st == S_MS || (st == S_MRD && md == 2'd0) || st == S_MO;
+    wire         m_rd  = fs == F_MS || (fs == F_MRD && md == 2'd0) || fs == F_MO;
 
     // ------------------------------------------------------------------------------------------------ record
     // Primitives are set up ahead of the walker (2026-12-04: Dolphin Blue's small triangles spent 42% of the time on
@@ -683,7 +702,7 @@ module aw2d_core #(
         ez_v <= st == S_WALK && (!fen || !line_end || (last_y && fastsw && ez_zn <= ez_zm &&
                 s_ys[ROWB + LINE_STEP - 2 : LINE_STEP - 1] == wy[ROWB + LINE_STEP - 2 : LINE_STEP - 1])) && !ezc_busy && !ezc_d;
         ezc_d <= ezc_busy;
-        if (st == S_HDR) begin ezc_busy <= 1'b1; ezc_i <= '0; end
+        if (take) begin ezc_busy <= 1'b1; ezc_i <= '0; end
         else if (ezc_busy) begin ezc_i <= ezc_i + 1'b1; if (&ezc_i) ezc_busy <= 1'b0; end
         if (rst) ezc_busy <= 1'b0;
     end
@@ -790,10 +809,26 @@ module aw2d_core #(
     reg          cb_need_q;
     assign       cb_need = cb_need_q;
     always_comb begin
-        ent_ra  = (m_rd && !msrc) ? m_ra : pf_e;
-        ent2_ra = (m_rd && msrc)  ? m_ra : pf_e;
+        ent_ra  = m_ra;
+        ent2_ra = m_ra;
     end
     wire         pf_sel = sres && pf_e >= n_op;      // the entry being fetched is in the second memory
+    // the front's tile taken over by the drawing
+    wire         take   = st == S_NEXT && fs == F_RDY;
+    // The list memory's port: the record fetch (pf) and the front take turns, whole requests each (their words come
+    // back in order, to whoever asked: rv_on, the front's F_HDRW and F_LISTW). The records first: the front asks only
+    // when no record request is on its way or about to be made; the record fetch waits while the front's is.
+    wire         pf_want = pf_run && n_buf != 4'd8;
+    wire         f_lmbusy = fs == F_HDRW || fs == F_LISTW;
+    wire         f_lmok  = pf == P_IDLE && n_rq == 4'd0 && !pf_want && !lm_req;
+    wire         d_has   = st != S_IDLE && st != S_NEXT;    // the drawing has a tile
+    // the front tile's place (11'h7FF: none yet): after the drawn tile's entries, or before them, or from 0 when the
+    // drawing reads no more entries (pf_run low: all its records asked for)
+    wire [10:0]  fb_new  = (!d_has || !pf_run) ? 11'd0 :
+                           ({1'b0, n_all} + {1'b0, f_cnt} <= 12'd2047) ? n_all :
+                           (f_cnt <= dbase) ? 11'd0 : 11'h7FF;
+    // its bursts: 32 beats while the drawing fetches records (they wait for a burst), else 128
+    wire [10:0]  f_burst = (d_has && pf_run) ? 11'd32 : 11'd128;
     // the next primitive takes over: the walker is done with the last one and its pixels are through
     // The next primitive whose settings for the stages after the walker are the current one's (most triangles of a
     // model: same texture, blend and depth modes) needs no wait for them to empty. Its depth exponent and perspective
@@ -861,12 +896,12 @@ module aw2d_core #(
         // the fetch of the records, in order, into the four buffers in turn: a request as soon as a buffer is free and
         // the last request was taken (P_RECV: its words may still be on their way)
         case (pf)
-            P_IDLE: if (pf_run && n_buf != 4'd8) pf <= P_ENT;
-            P_ENT:  if (!ent_we && !ent2_we) pf <= P_REQ;      // the entry is read at this edge
+            P_IDLE: if (pf_want && !f_lmbusy) pf <= P_ENT;
+            P_ENT:  pf <= P_REQ;                                // the entry is read at this edge (port B)
             P_REQ: begin
-                lm_req <= 1'b1; lm_addr <= pf_sel ? ent2_q[55:32] : ent_q[55:32];
-                lm_len <= {3'd0, pf_sel ? ent2_q[60:56] : ent_q[60:56]};
-                rq_len[pf_b] <= pf_sel ? ent2_q[60:56] : ent_q[60:56];
+                lm_req <= 1'b1; lm_addr <= pf_sel ? ent2p_q[55:32] : entp_q[55:32];
+                lm_len <= {3'd0, pf_sel ? ent2p_q[60:56] : entp_q[60:56]};
+                rq_len[pf_b] <= pf_sel ? ent2p_q[60:56] : entp_q[60:56];
                 pf <= P_RECV;
             end
             P_RECV: if (lm_ack) begin
@@ -940,79 +975,14 @@ module aw2d_core #(
         end
         case (st)
             S_IDLE: if (start) begin
-                busy <= 1'b1; tx <= 5'd0; ty <= 4'd0; fld <= field; st <= S_HDR; ctl_ok <= 1'b0;
+                busy <= 1'b1; fld <= field; st <= S_NEXT; ctl_ok <= 1'b0;
             end
-            // the tile's header
-            S_HDR: begin
-                lm_req <= 1'b1; lm_addr <= hdr_base + {15'd0, tile}; lm_len <= 8'd1; st <= S_HDRW;
-            end
-            S_HDRW: begin
-                if (lm_ack) lm_req <= 1'b0;
-                if (lm_valid) begin
-                    n_op     <= lm_data[10:0];
-                    tr_uns   <= 1'b0;
-                    n_all    <= (n_sum > 12'd1535) ? 11'd1535 : n_sum[10:0];
-                    tr_ptr   <= lm_data[55:32] + 24'd1536 - {13'd0, lm_data[26:16]};
-                    la       <= (lm_data[10:0] == 11'd0) ? lm_data[55:32] + 24'd1536 - {13'd0, lm_data[26:16]} : lm_data[55:32];
-                    e        <= 11'd0;
-                    st       <= (n_sum == 11'd0) ? S_TEND : S_LIST;
-                end
-            end
-            // its entries, into the entry memory: the opaque ones, then the translucent ones, which arrive last
-            // submitted first
-            S_LIST: begin
-                lm_req <= 1'b1; lm_addr <= la;
-                lm_len <= (seg_left > 11'd128) ? 8'd128 : seg_left[7:0];
-                ck     <= (seg_left > 11'd128) ? 8'd128 : seg_left[7:0];
-                st <= S_LISTW;
-            end
-            S_LISTW: begin
-                if (lm_ack) lm_req <= 1'b0;
-                if (lm_valid) begin
-                    ent_we <= 1'b1; ent_wd <= lm_data[60:0];
-                    if (e >= n_op) begin lastk <= lm_data[31:0]; if (tr_last_uns) tr_uns <= 1'b1; end
-                    ent_wa <= (e < n_op) ? e : n_all + n_op - 11'd1 - e;
-                    e  <= e + 11'd1;
-                    la <= (e + 11'd1 == n_op) ? tr_ptr : la + 24'd1;
-                    ck <= ck - 8'd1;
-                    if (ck == 8'd1) st <= S_LIST;
-                    if (e + 11'd1 == n_all) begin
-                        e    <= 11'd0;
-                        mw   <= 11'd1; mi <= n_op; msrc <= 1'b0; sres <= 1'b0;
-                        st <= (n_op + 11'd1 < n_all && (tr_uns || tr_last_uns) && !presort) ? S_MS : S_ENT;
-                        if (!(n_op + 11'd1 < n_all && (tr_uns || tr_last_uns) && !presort)) begin pf_e <= 11'd0; pf_run <= 1'b1; end
-                    end
-                end
-            end
-            // sort: a pair of runs from mi (run 1 up to mae, run 2 up to mbe), their heads asked for
-            S_MS: if (!ent_we && !ent2_we) begin     // (a write still on its way may be to the first read)
-                ma_ <= mi; mae <= m_e1; mb_ <= m_e1; mbe <= m_e2; mo <= mi; md <= 2'd0; st <= S_MRD;
-            end
-            S_MRD: begin
-                case (md)
-                    2'd0: begin ha <= mq; md <= 2'd1; end
-                    2'd1: begin hb <= mq; st <= S_MO; end
-                    2'd2: begin ha <= mq; st <= S_MO; end
-                    default: begin hb <= mq; st <= S_MO; end
-                endcase
-            end
-            // the next entry of the merged run; then the next pair, the next pass, or the drawing
-            S_MO: begin
-                if (msrc) begin ent_we <= 1'b1; ent_wa <= mo; ent_wd <= takeA ? ha : hb; end
-                else begin ent2_we <= 1'b1; ent2_wa <= mo; ent2_wd <= takeA ? ha : hb; end
-                mo <= mo + 11'd1;
-                if (takeA) begin ma_ <= ma_ + 11'd1; md <= 2'd2; end
-                else begin mb_ <= mb_ + 11'd1; md <= 2'd3; end
-                st <= S_MRD;
-                if (mo + 11'd1 == mbe) begin
-                    if (mi_2w < {1'b0, n_all}) begin mi <= mi_2w[10:0]; st <= S_MS; end
-                    else begin
-                        msrc <= !msrc; mw <= {mw[9:0], 1'b0}; mi <= n_op;
-                        if ({mw, 1'b0} >= {1'b0, m_cnt}) begin
-                            sres <= !msrc; st <= S_ENT; pf_e <= 11'd0; pf_run <= 1'b1;
-                        end else st <= S_MS;
-                    end
-                end
+            // the front's tile taken over (take): its entries [f's base, f_all), drawn from the first
+            S_NEXT: if (fs == F_RDY) begin
+                tx <= ftx; ty <= fty; n_op <= f_op; n_all <= f_all; dbase <= fbase; sres <= f_sres;
+                e <= fbase; pf_e <= fbase;
+                if (f_all == fbase) st <= S_TEND;
+                else begin st <= S_ENT; pf_run <= 1'b1; end
             end
             // draw entry e: wait until it is unpacked (S_REC is no longer used). One with no pixels in this tile's
             // lines is passed over at once.
@@ -1054,17 +1024,97 @@ module aw2d_core #(
             // the tile is done: its buffer goes to the sender once the sender is free
             S_TEND: if (hand) begin
                 rbuf <= !rbuf;
-                if (tx == 5'd19) begin
-                    tx <= 5'd0; ty <= ty + 4'd1;
-                    st <= (ty == 4'd14) ? S_LAST : S_HDR;
-                end else begin
-                    tx <= tx + 5'd1; st <= S_HDR;
-                end
+                st <= (tx == 5'd19 && ty == 4'd14) ? S_LAST : S_NEXT;
             end
             S_LAST: if (!fl_busy && !fl_q && !tex_fetching) begin
                 busy <= 1'b0; st <= S_IDLE;
             end
             default: st <= S_IDLE;
+        endcase
+        // ---- the front: the next tile's header, its entries into the entry memories at fbase, its sort
+        case (fs)
+            F_IDLE: if (st == S_IDLE && start) begin ftx <= 5'd0; fty <= 4'd0; fs <= F_HDR; end
+            F_HDR: if (f_lmok) begin
+                lm_req <= 1'b1; lm_addr <= hdr_base + {15'd0, ftile}; lm_len <= 8'd1; fs <= F_HDRW;
+            end
+            F_HDRW: begin
+                if (lm_ack) lm_req <= 1'b0;
+                if (lm_valid) begin
+                    f_opc    <= lm_data[10:0];
+                    f_cnt    <= (n_sum > 12'd1535) ? 11'd1535 : n_sum[10:0];
+                    tr_uns   <= 1'b0;
+                    f_sres   <= 1'b0;
+                    tr_ptr   <= lm_data[55:32] + 24'd1536 - {13'd0, lm_data[26:16]};
+                    la       <= (lm_data[10:0] == 11'd0) ? lm_data[55:32] + 24'd1536 - {13'd0, lm_data[26:16]} : lm_data[55:32];
+                    if (n_sum == 12'd0) begin f_op <= fbase; f_all <= fbase; fs <= F_RDY; end
+                    else fs <= F_PLACE;
+                end
+            end
+            // its place (fb_new)
+            F_PLACE: if (fb_new != 11'h7FF) begin
+                fbase <= fb_new; fe <= fb_new; f_op <= fb_new + f_opc; f_all <= fb_new + f_cnt; fs <= F_LIST;
+            end
+            F_LIST: if (f_lmok) begin
+                lm_req <= 1'b1; lm_addr <= la;
+                lm_len <= (seg_left > f_burst) ? f_burst[7:0] : seg_left[7:0];
+                ck     <= (seg_left > f_burst) ? f_burst[7:0] : seg_left[7:0];
+                fs <= F_LISTW;
+            end
+            F_LISTW: begin
+                if (lm_ack) lm_req <= 1'b0;
+                if (lm_valid) begin
+                    ent_we <= 1'b1; ent_wd <= lm_data[60:0];
+                    if (fe >= f_op) begin lastk <= lm_data[31:0]; if (tr_last_uns) tr_uns <= 1'b1; end
+                    ent_wa <= (fe < f_op) ? fe : f_all + f_op - 11'd1 - fe;
+                    fe <= fe + 11'd1;
+                    la <= (fe + 11'd1 == f_op) ? tr_ptr : la + 24'd1;
+                    ck <= ck - 8'd1;
+                    if (ck == 8'd1) fs <= F_LIST;
+                    if (fe + 11'd1 == f_all) begin
+                        mw   <= 11'd1; mi <= f_op; msrc <= 1'b0; f_sres <= 1'b0;
+                        fs <= (f_op + 11'd1 < f_all && (tr_uns || tr_last_uns) && !presort) ? F_MS : F_RDY;
+                    end
+                end
+            end
+            // sort: a pair of runs from mi (run 1 up to mae, run 2 up to mbe), their heads asked for
+            F_MS: if (!ent_we && !ent2_we) begin     // (a write still on its way may be to the first read)
+                ma_ <= mi; mae <= m_e1; mb_ <= m_e1; mbe <= m_e2; mo <= mi; md <= 2'd0; fs <= F_MRD;
+            end
+            F_MRD: begin
+                case (md)
+                    2'd0: begin ha <= mq; md <= 2'd1; end
+                    2'd1: begin hb <= mq; fs <= F_MO; end
+                    2'd2: begin ha <= mq; fs <= F_MO; end
+                    default: begin hb <= mq; fs <= F_MO; end
+                endcase
+            end
+            // the next entry of the merged run; then the next pair, the next pass, or done
+            F_MO: begin
+                if (msrc) begin ent_we <= 1'b1; ent_wa <= mo; ent_wd <= takeA ? ha : hb; end
+                else begin ent2_we <= 1'b1; ent2_wa <= mo; ent2_wd <= takeA ? ha : hb; end
+                mo <= mo + 11'd1;
+                if (takeA) begin ma_ <= ma_ + 11'd1; md <= 2'd2; end
+                else begin mb_ <= mb_ + 11'd1; md <= 2'd3; end
+                fs <= F_MRD;
+                if (mo + 11'd1 == mbe) begin
+                    if (mi_2w < {1'b0, f_all}) begin mi <= mi_2w[10:0]; fs <= F_MS; end
+                    else begin
+                        msrc <= !msrc; mw <= {mw[9:0], 1'b0}; mi <= f_op;
+                        if ({mw, 1'b0} >= {1'b0, m_cnt}) begin f_sres <= !msrc; fs <= F_RDY; end
+                        else fs <= F_MS;
+                    end
+                end
+            end
+            // ready: the drawing takes it (take, in S_NEXT); then the next tile
+            F_RDY: if (st == S_NEXT) begin
+                if (ftx == 5'd19) begin
+                    ftx <= 5'd0; fty <= fty + 4'd1;
+                    fs <= (fty == 4'd14) ? F_IDLE : F_HDR;
+                end else begin
+                    ftx <= ftx + 5'd1; fs <= F_HDR;
+                end
+            end
+            default: fs <= F_IDLE;
         endcase
         // the next primitive's settings take over (the walker's in the attribute registers below)
         if (cp) begin
