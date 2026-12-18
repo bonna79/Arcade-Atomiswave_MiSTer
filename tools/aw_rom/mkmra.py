@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """mkmra.py <out dir>: a set of .mra files for each build of the core (SETS: the DV1 build's in <out dir>/_DV1/,
 its <rbf> AtomiswaveDV1), each with an .mra for the 28 games (and the six clones in
-_alternatives/_<the parent's name>/; the four preliminary games in _preliminary/, a clone of one in
+_alternatives/_<the parent's name>/; the two preliminary games in _preliminary/, a clone of one in
 _preliminary/_alternatives/), so that Main_MiSTer loads them from your MAME 0.289 zips
 (games/mame/<game>.zip and awbios.zip, merged or split) with no converted image.
 
@@ -68,8 +68,10 @@ NAMES = {
 # since 2026-12-16 (the owner's test: its aim right with the gun tables of 2026-12-14), Ranger Mission since 2026-12-16
 # (the owner's test: its aim and play right, slowly), Victory Furlong since 2026-12-16 (it runs, slowly; a touch-screen
 # game, and the core has no touch panel: the owner's call), Sports Shooting USA since 2026-12-16 (the owner's
-# two-player game: both players' shots where aimed, with its calibration patch).
-PRELIM = {'basschal', 'xtrmhnt2', 'claychal', 'ftspeed'}
+# two-player game: both players' shots where aimed, with its calibration patch), Extreme Hunting 2 and Sega Clay
+# Challenge since 2026-12-18 (the owner's test of build 20261217b: both work; Extreme Hunting 2 with its cartridge
+# patches, slow in heavy 3D scenes; Clay Challenge with its own gun calibration).
+PRELIM = {'basschal', 'ftspeed'}
 
 
 # each build's set: its folder under <out dir> and its core's name (the rbf's name up to "_<date>")
@@ -127,13 +129,14 @@ BUTTONS = {
 # 15 kHz table, 2026-12-16); bit 4 the games that run slower with the elastic vblank
 # (holly_pvr.sv), so the core keeps the vblank interrupt on time for them: they draw a picture every two interrupts,
 # and an interrupt held for the scene stretches both (board, attract, 2026-12-16: Metal Slug 6's frame counter 40.5 a
-# second without it, 21 to 27 with it; Dirty Pigskin 34.4 and 28.0). A clone has its parent's.
+# second without it, 21 to 27 with it; Dirty Pigskin 34.4 and 28.0; NeoGeo Battle Coliseum's intro stutters with it,
+# the owner's test of 2026-12-18, smooth with the OSD's Off). A clone has its parent's.
 GUNS = {'xtrmhunt', 'xtrmhnt2', 'rangrmsn', 'claychal', 'sprtshot'}
 GUNS_15K = {'xtrmhunt', 'xtrmhnt2'}
 GUNS_OWN = {'claychal'}
 PADDLES = {'blokpong'}
 WHEELS = {'ftspeed', 'maxspeed'}
-NO_ELASTIC = {'mslug6', 'dirtypig'}
+NO_ELASTIC = {'mslug6', 'dirtypig', 'ngbc'}
 
 
 def flags(game):
