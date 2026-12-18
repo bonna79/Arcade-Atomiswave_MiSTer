@@ -74,6 +74,28 @@ proc chain {out title pat cpu} {
 		puts $out "  to   [short [get_node_info -name [get_path_info $p -to]]]"
 	}
 }
+# the worst path out of a group of registers, the same way
+proc chainf {out title pat cpu} {
+	set k [get_keepers -nowarn $pat]
+	if {[get_collection_size $k] == 0} { puts $out "== $title: no keepers"; return }
+	foreach_in_collection p [get_timing_paths -setup -from_clock $cpu -to_clock $cpu -from $k -npaths 1 -nworst 1] {
+		puts $out [format "== %s: slack %.3f, data delay %.3f" $title [get_path_info $p -slack] [get_path_info $p -data_delay]]
+		puts $out "  to   [short [get_node_info -name [get_path_info $p -to]]]"
+		set last ""
+		foreach_in_collection pt [get_path_info $p -arrival_points] {
+			set node [get_point_info $pt -node]
+			if {$node eq ""} continue
+			set s [sig [get_node_info -name $node]]
+			if {$s eq $last} continue
+			if {[regexp {\|(cin|cout)$} $s]} continue
+			set last $s
+			puts $out [format "  %6.3f %+6.3f %s" [get_point_info $pt -total] [get_point_info $pt -incremental_delay] $s]
+		}
+	}
+}
+chain $out "T flag (r_t)" {*int_pipe:u_int_pipe|r_t} $cpu
+chainf $out "from FPSCR" {*int_pipe:u_int_pipe|fpscr_r[*]} $cpu
+chainf $out "from oc_tag" {*u_cache|*u_oc_tag*} $cpu
 chain $out "FPR (FP registers)" {*u_int_pipe|sh4_fpr:u_fpr*} $cpu
 chain $out "int_pipe" {*cpu_core:u_core|int_pipe:u_int_pipe|*} $cpu
 chain $out "periph" {*sh4_cpu:u_cpu|sh4_periph:u_periph*} $cpu
