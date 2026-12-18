@@ -112,8 +112,8 @@ images and the sets.
 
 | Game | Maker | Set the converter makes | State |
 |---|---|---|---|
-| Force Five | Anchor | `ffivep` | Works |
-| Kenju | Sammy | `kenjup` | Works |
+| Force Five | Anchor | `ffivep` | Works, slow gameplay |
+| Kenju | Sammy | `kenjup` | Works, slow gameplay |
 | Miracle Stadium | Sammy | `mirstadp` | Works |
 | Premier Eleven | Dimps | `premierp` | Works |
 
