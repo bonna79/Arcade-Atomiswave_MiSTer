@@ -112,6 +112,10 @@ static void drawPixel(const Prim& p, int x, int y, Px& px)
         const int32_t v = at[1] >> 8, lo = p.vlo * 256, hi = (p.vlo + p.vspan) * 256;
         at[1] = (int32_t)((uint32_t)(v < lo ? lo : v > hi ? hi : v) << 8);
     }
+    if (p.ucl) {        // and u within its columns (u_lim)
+        const int32_t u = at[0] >> 8, lo = p.ulo * 256, hi = (p.ulo + p.uspan) * 256;
+        at[0] = (int32_t)((uint32_t)(u < lo ? lo : u > hi ? hi : u) << 8);
+    }
     const bool prb = x == probeX && y == probeY;
     if (prb) printf("  draw: %s edges %d %d %d, texel (%d,%d)%s, depth %08x, ", p.tri ? "tri" : "rect", at[6], at[7], at[8],
                     at[0] >> 16, at[1] >> 16, p.persp ? " persp" : "", p.zg ? zfloat(p.zexp, at[9]) : p.depth);
@@ -231,6 +235,7 @@ static Prim makePrim(int n)
     p.fill = rndi(0, 3) == 0;
     // a third with v kept within a range of texel rows (240p), mostly narrow, around where v runs
     p.vcl = rndi(0, 2) == 0; p.vlo = rndi(-150, 520); p.vspan = rndi(0, 3) == 0 ? rndi(0, 2047) : rndi(0, 40);
+    p.ucl = rndi(0, 2) == 0; p.ulo = rndi(-150, 520); p.uspan = rndi(0, 3) == 0 ? rndi(0, 2047) : rndi(0, 40);
     // depths from a small set, so that equal depths test the sort's stability
     float z = 0.001f + 0.0005f * rndi(0, 40);
     memcpy(&p.depth, &z, 4);
@@ -294,7 +299,7 @@ static std::pair<uint32_t, int> writeRecord(const Prim& p)
        | (uint64_t)p.sv << 40 | (uint64_t)p.clampu << 43 | (uint64_t)p.clampv << 44 | (uint64_t)p.flipu << 45
        | (uint64_t)p.flipv << 46 | (uint64_t)p.palsel << 47 | (uint64_t)p.bil << 53
        | (uint64_t)p.bilv << 54 | (uint64_t)p.fill << 55 | (uint64_t)p.vqmip << 56 | (uint64_t)p.zg << 57
-       | (uint64_t)p.persp << 58 | (uint64_t)p.vcl << 59 | (uint64_t)p.translucent << 60;
+       | (uint64_t)p.persp << 58 | (uint64_t)p.vcl << 59 | (uint64_t)p.translucent << 60 | (uint64_t)p.ucl << 61;
     lm.push_back(c);
     // the v range's bits are noise when it is not used (the core must not care)
     lm.push_back((uint64_t)p.texaddr | (uint64_t)(p.vcl ? p.vspan : rnd() & 2047) << 21 | (uint64_t)(p.zg ? p.zmax : p.depth) << 32);
@@ -302,7 +307,11 @@ static std::pair<uint32_t, int> writeRecord(const Prim& p)
     lm.push_back(p.flat | (uint64_t)p.zexp << 32 | (uint64_t)p.shu << 40 | (uint64_t)p.shv << 46 | (uint64_t)((p.vcl ? p.vlo : (int)rnd()) & 0xfff) << 52);
     auto attr = [&](int k) {
         lm.push_back((uint32_t)p.ref[k] | ((uint64_t)(p.ddx[k] & 0x3ffffff) << 32) | (k == 9 ? (uint64_t)p.zsat << 58 | (uint64_t)(rnd() & 31) << 59 : (uint64_t)(rnd() & 63) << 58));
-        lm.push_back((uint64_t)(p.ddy[k] & 0x3ffffff) | ((uint64_t)rnd() << 26));
+        // (u's: the column range at [48:37] [36:26] with ucl, the rest noise)
+        if (k == 0 && p.ucl)
+            lm.push_back((uint64_t)(p.ddy[k] & 0x3ffffff) | (uint64_t)(p.ulo & 0xfff) << 37 | (uint64_t)p.uspan << 26
+                         | (uint64_t)(rnd() & 0x7fff) << 49);
+        else lm.push_back((uint64_t)(p.ddy[k] & 0x3ffffff) | ((uint64_t)rnd() << 26));
     };
     if (p.tex) { attr(0); attr(1); }
     if (p.grad) for (int k = 2; k < 6; k++) attr(k);
@@ -701,9 +710,9 @@ static bool buildFromStream()
     listsReady = true;
     printf("stream: %d parameters, %d vertices; left out: %d degenerate, %d outside the screen, %d within 2 x 2 pixels "
            "covering none, %d with a coordinate out of range, %d large triangles, %d vertices of formats not read, %d with "
-           "no room for their records%s\n",
+           "no room for their records; %d tile entries user clipped%s\n",
            lbm.nParams, lbm.nVerts, lbm.nDegenerate, lbm.nEmpty, lbm.nSubpix, lbm.nBad, lbm.nBig, lbm.nUnsup, lbm.nRecFull,
-           bgPlaneOdd ? "; the background plane is not one colour" : "");
+           lbm.nUclip, bgPlaneOdd ? "; the background plane is not one colour" : "");
     printf("textures the core lacks: YUV %d, bump %d, format 7 %d, mipmapped VQ %d, mipmapped 4-bit palette %d, stride %d; "
            "polygons not read: two volumes %d; vertices with float colours (read) %d\n", lbm.nTexWhy[0], lbm.nTexWhy[1],
            lbm.nTexWhy[2], lbm.nTexWhy[3], lbm.nTexWhy[4], lbm.nTexWhy[5], lbm.nPolyWhy[1], lbm.cFloat);

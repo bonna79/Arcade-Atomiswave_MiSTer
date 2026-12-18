@@ -1,7 +1,8 @@
 # Sammy Atomiswave for MiSTer
 
-> **Work in progress.** This is an early release of a core that is still being developed: 18 games play, four of them
-> with known faults (below), and ten more are only preliminary. **Only direct video (DV1) and the analogue output
+> **Work in progress.** This is an early release of a core that is still being developed: 27 games play, nine of them
+> with known faults (below), and one more is only preliminary. Four unreleased prototypes play too, built by a converter
+> from their Dreamcast ports and your own sets (below). **Only direct video (DV1) and the analogue output
 > to a 15 kHz CRT are supported at this point**: the core puts out 480i or 240p at 15 kHz and has no HDMI scaler. An
 > HDMI build is planned for later. **An SDRAM module is needed** since release 20261213 (any size).
 
@@ -27,64 +28,131 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Game | Sets | State |
 |---|---|---|
 | Animal Basket | `anmlbskt`, `anmlbskta` (19 Jan 2005) | Works |
+| Block Pong-Pong | `blokpong` | Works |
 | Demolish Fist | `demofist` | Works, slow gameplay |
 | Dirty Pigskin Football | `dirtypig` | Works, slow gameplay |
 | Dolphin Blue | `dolphin` | Works, slowdowns in heavy 3D scenes |
+| Extreme Hunting | `xtrmhunt` | Works |
+| Extreme Hunting 2 | `xtrmhnt2` | Works, slowdowns in heavy 3D scenes |
+| Faster Than Speed | `ftspeed` | Works, slow gameplay |
 | Fist Of The North Star | `fotns` | Works |
 | Guilty Gear Isuka | `ggisuka` | Works |
-| Guilty Gear X ver. 1.5 | `ggx15` | Works |
+| Guilty Gear X ver. 1.5 | `ggx15` | Works, small slowdowns in matches |
 | Knights of Valour - The Seven Spirits | `kov7sprt` | Works, small audio issues |
+| Maximum Speed | `maxspeed` | Works |
 | Metal Slug 6 | `mslug6` | Works |
 | NeoGeo Battle Coliseum | `ngbc`, `ngbcj` (Japan) | Works |
+| Ranger Mission | `rangrmsn` | Works, slow gameplay |
 | Salaryman Kintaro | `salmankt` | Works |
 | Samurai Shodown VI | `samsptk` | Works |
+| Sega Clay Challenge | `claychal` | Works |
+| Sports Shooting USA | `sprtshot` | Works |
 | Sushi Bar | `sushibar` | Works |
 | The King of Fighters NeoWave | `kofnw`, `kofnwj` (Japan) | Works |
 | The King of Fighters XI | `kofxi` | Works |
 | The Rumble Fish | `rumblef`, `rumblefp` (prototype) | Works |
 | The Rumble Fish 2 | `rumblef2`, `rumblf2p` (prototype) | Works |
+| Victory Furlong | `vfurlong` | Works, slow gameplay, no touch panel support |
 | WaiWai Drive | `waidrive` | Works |
 
-**Preliminary** (in `_preliminary/`): Block Pong-Pong, Extreme Hunting 1 and 2, Faster Than Speed,
-Maximum Speed, Ranger Mission, Sega Bass Fishing Challenge (both versions), Sega Clay Challenge, Sports Shooting USA and
-Victory Furlong. They boot and run their attract loops but are not ready for play. Release 20261213 brings their
-controllers for a normal pad, a mouse or a light gun that acts as a stick: two guns for the five gun games, a wheel and
-pedals for the two driving games, paddles for Block Pong-Pong (Controls, below). They were first tried on a MiSTer in
-this release, and most have faults:
+**Preliminary** (in `_preliminary/`): Sega Bass Fishing Challenge (both versions). It boots and runs its attract loop
+but is not ready for play: its fishing reel is not in the core.
 
-| Game | First test (2026-12-13) |
-|---|---|
-| Block Pong-Pong | Plays, with its paddles. In 240p the Atomiswave logo has stray marks |
-| Sega Clay Challenge | Shooting and the game work. In 240p the leaderboard is scrambled |
-| Extreme Hunting | The shot lands well below the aim |
-| Ranger Mission | The shots land up and left of the aim |
-| Sports Shooting USA | Every shot goes to the middle of the screen |
-| Faster Than Speed | Hangs when a race should start |
-| Maximum Speed | The buttons do not work. In 240p the intro is scrambled |
-| Extreme Hunting 2, Sega Bass Fishing Challenge, Victory Furlong | Not tested for play (the fishing reel is not in the core) |
+Release 20261213 brought the controllers of the gun, paddle and driving games, for a normal pad, a mouse or a light gun
+that acts as a stick: two guns for the five gun games, a wheel and pedals for the two driving games, paddles for Block
+Pong-Pong (Controls, below). They were first tried on a MiSTer in that release, and most had faults; all eight are in
+the main folder now, and Victory Furlong too. Six since the owner's tests on 2026-12-16: Block Pong-Pong
+(it played with its paddles but for marks on its logo in 240p, now fixed), Maximum Speed (its buttons and its 240p
+intro fixed; set the wheel up once, Controls below), Extreme Hunting (its aim fixed; it needs its new MRA, which
+tells the core which gun table the game uses), Ranger Mission (its aim fixed), Victory Furlong (it runs; it is
+played on a touch screen, which the core does not have) and Sports Shooting USA (both players' shots land where they
+aim with no calibration; it needs its new MRA, which fills in the game's empty calibration). Three more since the owner's
+tests on 2026-12-18: Extreme Hunting 2 (past its network-board check by patches in its MRA; slowdowns in heavy 3D
+scenes) Sega Clay Challenge (its shots land where it aims, with its own default calibration, which its new MRA tells
+the core) and Faster Than Speed (its race seen right and its wheel working; it runs at about two-thirds of its speed
+in a race, 20 pictures a second where the arcade board makes 30).
 
 The pictures are the core's own frame buffer on a MiSTer (480i): each game's title and a moment of its attract demo.
 
 | Game | Title | Gameplay |
 |---|---|---|
 | Animal Basket | ![Animal Basket title screen](docs/title_anmlbskt.png) | ![Animal Basket gameplay](docs/play_anmlbskt.png) |
+| Block Pong-Pong | ![Block Pong-Pong title screen](docs/title_blokpong.png) | ![Block Pong-Pong gameplay](docs/play_blokpong.png) |
 | Demolish Fist | ![Demolish Fist title screen](docs/title_demofist.png) | ![Demolish Fist gameplay](docs/play_demofist.png) |
 | Dirty Pigskin Football | ![Dirty Pigskin Football title screen](docs/title_dirtypig.png) | ![Dirty Pigskin Football gameplay](docs/play_dirtypig.png) |
 | Dolphin Blue | ![Dolphin Blue title screen](docs/title_dolphin.png) | ![Dolphin Blue gameplay](docs/play_dolphin.png) |
+| Extreme Hunting | ![Extreme Hunting title screen](docs/title_xtrmhunt.png) | ![Extreme Hunting gameplay](docs/play_xtrmhunt.png) |
+| Extreme Hunting 2 | ![Extreme Hunting 2 title screen](docs/title_xtrmhnt2.png) | ![Extreme Hunting 2 gameplay](docs/play_xtrmhnt2.png) |
+| Faster Than Speed | ![Faster Than Speed title screen](docs/title_ftspeed.png) | ![Faster Than Speed gameplay](docs/play_ftspeed.png) |
 | Fist Of The North Star | ![Fist Of The North Star title screen](docs/title_fotns.png) | ![Fist Of The North Star gameplay](docs/play_fotns.png) |
 | Guilty Gear Isuka | ![Guilty Gear Isuka title screen](docs/title_ggisuka.png) | ![Guilty Gear Isuka gameplay](docs/play_ggisuka.png) |
 | Guilty Gear X ver. 1.5 | ![Guilty Gear X ver. 1.5 title screen](docs/title_ggx15.png) | ![Guilty Gear X ver. 1.5 gameplay](docs/play_ggx15.png) |
 | Knights of Valour - The Seven Spirits | ![Knights of Valour - The Seven Spirits title screen](docs/title_kov7sprt.png) | ![Knights of Valour - The Seven Spirits gameplay](docs/play_kov7sprt.png) |
+| Maximum Speed | ![Maximum Speed title screen](docs/title_maxspeed.png) | ![Maximum Speed gameplay](docs/play_maxspeed.png) |
 | Metal Slug 6 | ![Metal Slug 6 title screen](docs/title_mslug6.png) | ![Metal Slug 6 gameplay](docs/play_mslug6.png) |
 | NeoGeo Battle Coliseum | ![NeoGeo Battle Coliseum title screen](docs/title_ngbc.png) | ![NeoGeo Battle Coliseum gameplay](docs/play_ngbc.png) |
+| Ranger Mission | ![Ranger Mission title screen](docs/title_rangrmsn.png) | ![Ranger Mission gameplay](docs/play_rangrmsn.png) |
 | Salaryman Kintaro | ![Salaryman Kintaro title screen](docs/title_salmankt.png) | ![Salaryman Kintaro gameplay](docs/play_salmankt.png) |
 | Samurai Shodown VI | ![Samurai Shodown VI title screen](docs/title_samsptk.png) | ![Samurai Shodown VI gameplay](docs/play_samsptk.png) |
+| Sega Clay Challenge | ![Sega Clay Challenge title screen](docs/title_claychal.png) | ![Sega Clay Challenge gameplay](docs/play_claychal.png) |
+| Sports Shooting USA | ![Sports Shooting USA title screen](docs/title_sprtshot.png) | ![Sports Shooting USA gameplay](docs/play_sprtshot.png) |
 | Sushi Bar | ![Sushi Bar title screen](docs/title_sushibar.png) | ![Sushi Bar gameplay](docs/play_sushibar.png) |
 | The King of Fighters NeoWave | ![The King of Fighters NeoWave title screen](docs/title_kofnw.png) | ![The King of Fighters NeoWave gameplay](docs/play_kofnw.png) |
 | The King of Fighters XI | ![The King of Fighters XI title screen](docs/title_kofxi.png) | ![The King of Fighters XI gameplay](docs/play_kofxi.png) |
 | The Rumble Fish | ![The Rumble Fish title screen](docs/title_rumblef.png) | ![The Rumble Fish gameplay](docs/play_rumblef.png) |
 | The Rumble Fish 2 | ![The Rumble Fish 2 title screen](docs/title_rumblef2.png) | ![The Rumble Fish 2 gameplay](docs/play_rumblef2.png) |
+| Victory Furlong | ![Victory Furlong title screen](docs/title_vfurlong.png) | ![Victory Furlong gameplay](docs/play_vfurlong.png) |
 | WaiWai Drive | ![WaiWai Drive title screen](docs/title_waidrive.png) | ![WaiWai Drive gameplay](docs/play_waidrive.png) |
+
+## Unreleased prototypes not in MAME (you build them)
+
+Four Atomiswave games were never released. They survive as Dreamcast ports, and MAME has no sets for them. The
+converter `awproto.py` rebuilds each game's Atomiswave cartridge from its Dreamcast port's disc image and your own MAME
+sets, and writes the MRA for it. Nothing of these games is in this repository or in the release: you provide the disc
+images and the sets.
+
+| Game | Maker | Set the converter makes | State |
+|---|---|---|---|
+| Force Five | Anchor | `ffivep` | Works, slow gameplay |
+| Kenju | Sammy | `kenjup` | Works, slow gameplay |
+| Miracle Stadium | Sammy | `mirstadp` | Works |
+| Premier Eleven | Dimps | `premierp` | Works |
+
+Each port's program is the cartridge's program with the porter's changes for the Dreamcast. The cartridge's data ROM is
+on the disc unchanged. The converter puts every changed place back as it was on the cartridge:
+
+* the original code, from the same library code in your released games: `salmankt.zip` and `demofist.zip`, and
+  for Force Five also one of `fotns.zip`, `ggisuka.zip` or `ggx15.zip` (if one is missing, the converter names the
+  other released games that can stand in);
+* the rest: a few addresses and bit masks, written in the converter as numbers.
+
+The disc's program, every piece it copies and the rebuilt program are checked by CRC. A different disc or set is refused
+rather than made into a broken game.
+
+To build them, on a PC with Python 3.5 or later (under a minute a game):
+
+```text
+python awproto.py <your MAME 0.289 ROM folder> <disc> [<disc> ...] -o Atomiswave_prototypes.zip
+```
+
+* `awproto.py` comes with the release, beside the core's zip, and is in this repository as `tools/aw_rom/awproto.py`.
+* A disc is a GD-ROM image: its `.gdi` file with the track files beside it, or a folder that holds one. A disc in a CHD
+  can be turned into a `.gdi` with MAME's `chdman extractcd`.
+* Unzip `Atomiswave_prototypes.zip` over the root of the SD card. It holds:
+  * `games/mame/<set>.zip`, the cartridge (128 MB, encrypted like a real one);
+  * `_Arcade/_Atomiswave/_DV1/<game> (prototype).mra`, in the main folder with the other games.
+* Each game also needs `awbios.zip` in `games/mame/`, as every Atomiswave game does.
+* Premier Eleven's first start sets up its tournament data (about 100 seconds), then says that no modem was found and
+  plays.
+* Miracle Stadium is made for an upright monitor, for two players face to face: turn the display, and use Flip screen
+  for the direction.
+
+| Game | Title | Gameplay |
+|---|---|---|
+| Force Five | ![Force Five title screen](docs/title_ffivep.png) | ![Force Five gameplay](docs/play_ffivep.png) |
+| Kenju | ![Kenju title screen](docs/title_kenjup.png) | ![Kenju gameplay](docs/play_kenjup.png) |
+| Miracle Stadium | ![Miracle Stadium title screen](docs/title_mirstadp.png) | ![Miracle Stadium gameplay](docs/play_mirstadp.png) |
+| Premier Eleven | ![Premier Eleven title screen](docs/title_premierp.png) | ![Premier Eleven gameplay](docs/play_premierp.png) |
 
 ## Status
 
@@ -96,14 +164,21 @@ the state names what is wrong:
 |---|---|
 | Demolish Fist | Gameplay below full speed in its heavy scenes |
 | Dirty Pigskin Football | Gameplay below full speed |
-| Dolphin Blue | Slowdowns in heavy 3D scenes. In 240p the continue screen is scrambled |
+| Dolphin Blue | Slowdowns in heavy 3D scenes |
+| Extreme Hunting 2 | Slowdowns in heavy 3D scenes |
+| Faster Than Speed | Gameplay below full speed (its race about 20 pictures a second where the arcade board makes 30; the race's clock runs at about two-thirds of real time) |
+| Guilty Gear X ver. 1.5 | Small slowdowns in matches (its demo fight about 55 pictures a second at the 115.7 MHz CPU clock, 27 at its slowest; slower at the default 73.6 MHz) |
 | Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out |
+| Ranger Mission | Gameplay below full speed (its 3D attract about 49 pictures a second, 30 at its slowest) |
+| Victory Furlong | Gameplay below full speed (its race about 41 pictures a second, 24 at its slowest); it is played on a touch screen (its title asks you to touch it), and the core has no touch panel |
 
 Known in every game for now:
 
-* **In 240p a picture the game first draws into a texture is scrambled** (Dolphin Blue's continue screen, Maximum
-  Speed's intro): 480i shows them right. Fixed in the sources, in the next release.
-
+* The renderer does not draw the PowerVR2's fog or its shadows (modifier volumes) yet. Faster Than Speed shows it most:
+  its distance lacks the haze and its cars have no shadows. Shadows are also used by Dolphin Blue, Extreme Hunting 1 and
+  2, Maximum Speed and Sports Shooting USA; fog by Dolphin Blue, Sushi Bar, Dirty Pigskin Football, Ranger Mission, Sega
+  Bass Fishing Challenge, Extreme Hunting, Knights of Valour (its distant hills' haze), Maximum Speed and Sports Shooting
+  USA, and a little by a few others. How much of it shows in those games is not measured yet.
 * The sound lacks the AICA's DSP effects (reverb, echo).
 * MiSTer's audio filter setting does nothing in this core: the filter is left out to make room on the FPGA. The core's
   sound is 18 dB below Flycast's level, so the games' loudest scenes (the fighting games' hits) do not clip.
@@ -114,7 +189,7 @@ Known in every game for now:
 Every release is first run at 115.7 MHz on the owner's MiSTer in all 27 games that boot (each watched for two and a half
 minutes), and all 28 games' MRAs load byte for byte what MAME's driver loads (`tools/aw_rom/mkmra.py --check`), but for
 the BIOS's one patched branch that keeps the settings and high scores (the BIOS otherwise wipes its backup memory at every
-start).
+start) and the cartridge patches of Extreme Hunting 2 and Sports Shooting USA (their MRAs).
 
 ## Install
 
@@ -139,23 +214,30 @@ mapping if you want the games' test menus (or use the OSD's **Service menu** lin
 Drive keep the core's own A to E (no reliable description of their controls was found). Guilty Gear Isuka's players 3 and
 4 and WaiWai Drive's trackballs are not connected yet.
 
-The preliminary games' controllers (new in 20261213; their faults are in the table at the top):
+The gun, paddle and driving games' controllers (new in 20261213):
 
 * **Light guns** (Extreme Hunting 1 and 2, Ranger Mission, Sega Clay Challenge, Sports Shooting USA), two players: the
   d-pad moves the aim, the left stick moves it or sets it (a Sinden or GUN4IR gun that acts as a stick), and so can the
   mouse. Button 1 is the trigger, button 2 the pump or reload (the mouse's left and right buttons). The OSD shows a
-  crosshair if asked.
+  crosshair if asked. Sports Shooting USA needs no calibration: both players aim right with its MRA (in its test menu the
+  calibration works for player 1, but player 2's cursor runs off the bottom of the screen).
 * **Paddles** (Block Pong-Pong): the left stick's position, the d-pad or the mouse.
 * **Wheel and pedals** (Faster Than Speed, Maximum Speed): the left stick or the d-pad steers; buttons are the
-  accelerator and the brake.
+  accelerator and the brake. On its first start (no saved memory yet) the game opens its controller setting screen,
+  which records how far the wheel and the pedals go: hold the stick or the d-pad all the way left, then all the way
+  right, press the accelerator, then the brake, and press Start. Open the MiSTer menu once afterwards so the setting is
+  saved. A saved memory from an earlier release may hold no ranges at all, and then the wheel and the pedals do nothing:
+  delete the game's file in `config/nvram/` (`Faster Than Speed.nvm`, `Maximum Speed.nvm`) and set them up again.
 
 These games need the MRAs of this release: the MRA tells the core which controller its game has.
 
 ## Service menu (game settings)
 
 The **Service menu** line in the OSD holds the board's Test button for a quarter of a second: the BIOS opens its test
-menu (game settings, coin settings, input and screen tests, bookkeeping). The menu moves with Service and enters and leaves
-with Test, so map both in the OSD's input mapping to use it.
+menu (game settings, coin settings, input and screen tests, bookkeeping). The menu moves with Test and enters with Service
+(as its screen says), so map both in the OSD's input mapping to use it: the MRAs give them no default place. Some games
+(The King of Fighters XI) also take the stick and the buttons there; others (Samurai Shodown VI) take only Test and
+Service.
 
 ## OSD
 
@@ -171,6 +253,10 @@ with Test, so map both in the OSD's input mapping to use it.
   `config/nvram/<game>.nvm`; with Autosave on it is saved when the OSD is opened.
 * **Service menu**, **Reset**.
 * **Flip screen**: the picture turned 180 degrees (the upright games, by how the display is turned).
+* **Elastic vblank** (Auto, On or Off, kept per game; not in the gun games, where it is always off): on, the vertical
+  blank interrupt waits while the game is still sending its scene, so a game whose scene takes a little longer than a
+  field draws more pictures a second. Auto has it on in every game but Metal Slug 6, Dirty Pigskin Football and NeoGeo
+  Battle Coliseum, which run slower or stutter with it (their MRAs say so); On and Off try a game the other way.
 * In the gun games: **Crosshair** (off, P1, P2 or both: a red and a green cross where the guns aim). In the gun games
   and Block Pong-Pong: **P1 stick** and **P2 stick** (Auto, Aim: the stick's position is the place on the screen, or
   D-pad: the stick moves the aim) and **Mouse aims** (P1, P2 or off).
@@ -188,7 +274,7 @@ the game's two). The Atomiswave draws 640 x 480 progressive frames for its own 3
 Quartus Prime Lite 17.0.2 (MiSTer's toolchain): open `Atomiswave.qpf` or `quartus_sh --flow compile Atomiswave`. The
 release is the DV1 build (`MISTER_DEBUG_NOHDMI`, set in `Atomiswave.qsf`) with the sound RAM in the SDRAM module
 (`AW_SND_SDRAM`, set there too; without it the sound RAM is in DDR3, no module is needed and the core is about 1,000
-ALMs larger). The core fills 95% of the FPGA's logic, so the
+ALMs larger). The core fills 93 to 95% of the FPGA's logic (the release 20261218: 94%), so the
 fitter's seed matters: the release's seed is the one in the qsf (`Atomiswave.sdc` tells the fitter the clocks are a
 little tighter than they are), and a new placement is first tried at 115.7 MHz on a MiSTer (`tools/board/`) before it is
 released. The MRAs are written by `python tools/aw_rom/mkmra.py mra` from the set tables of `tools/aw_rom/mkgame.py`
@@ -207,8 +293,9 @@ core, `architecture.md`, `workload.md` and `other_games.md`.
 
 `python tools/release.py <build dir or RBF> <YYYYMMDDx>` copies a finished build into `releases/` with its fitter and
 timing summaries; `python tools/package.py` writes `dist/Atomiswave_MiSTer_<date>.zip` (the SD card structure:
-`_Arcade/_Atomiswave/_DV1/`, `_Arcade/cores/`; no ROMs) and the checksums for `dist/RELEASE_NOTES_<date>.md`. `dist/` keeps
-only the latest release and is not in the repository: attach the zip to the GitHub release.
+`_Arcade/_Atomiswave/_DV1/`, `_Arcade/cores/`; no ROMs), copies the prototype converter to `dist/awproto.py`, and prints
+the checksums for `dist/RELEASE_NOTES_<date>.md`. `dist/` keeps only the latest release and is not in the repository:
+attach the zip and `awproto.py` to the GitHub release.
 
 ## Credits
 
@@ -223,6 +310,8 @@ only the latest release and is not in the repository: attach the zip to the GitH
   (`sh4_fpu_approx.h`, MIT), which the core's vector unit computes bit for bit.
 * **The MiSTer framework** (Sorgelig and contributors); the DDR3 arbiter and the scan-out's line fetching follow the
   owner's Gaelco 3D core.
+* **bonna79**: the fix to the framework's f2sdram terminator (pull request #3), which finishes a write burst cut short when
+  leaving the core.
 
 ## Licence
 

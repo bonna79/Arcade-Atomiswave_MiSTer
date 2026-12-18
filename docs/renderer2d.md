@@ -117,7 +117,15 @@ what the tile core reads: a record per primitive, an entry per primitive and til
   captured frames is 113 (Maximum Speed), in the 3D ones 1,116 (Dolphin Blue's intro and first stage; Demolish
   Fist's intro 836, after leaving out the triangles within 2 x 2 pixels that cover none of their centres: 1,349 with
   them).
-- **Not in it:** the cull modes' small-area test and user clipping (culling by orientation is done since 2026-12-02:
+- **User clipping** (2026-12-16), by tiles: a user tile clip parameter (words 4 to 7: the first tile's x and y, the
+  last tile's x and y, inclusive; the whole screen at a picture's start) sets the rectangle, and a polygon or sprite
+  takes the one in force at its global parameter, whose PCW bits 17-16 say how: 2 entries only in the tiles inside
+  it, 3 only in the tiles outside it (Group_En not needed, as Flycast has it). Of 1,041 captured frames of all the
+  games only Faster Than Speed's use it: its race draws the rear-view mirror in the same picture, the scene behind
+  the car inside the mirror's tiles (x 7-12, y 1-2) and the race outside them. Without the clipping the scene behind
+  the car, nearer, covered the race: the owner's "view from back window behind the car", on the board and in the
+  bench alike. The race frame's entries went from 16,814 to 13,796 (1.53 to 1.14 million clocks a field).
+- **Not in it:** the cull modes' small-area test (culling by orientation is done since 2026-12-02:
   the last section), the punch-through list's
   alpha test (the list is drawn as opaque; the games leave it empty), the background plane (the bench gives the
   core its colour). A triangle with a corner beyond 1,024 pixels from the origin is left out, because its edge
@@ -148,7 +156,8 @@ The profiler's frame dumps now also hold the polygon stream as the game sent it 
 - **Lists:** every vertex is in the opaque or the translucent list. Some games open the punch-through and
   modifier volume lists and send nothing in them.
 - **Strips:** 98% have four vertices; KOF XI and Samurai Shodown VI also send strips of eight and more.
-- **Culling and clipping:** no polygon asks for culling by orientation or for user clipping.
+- **Culling and clipping:** no polygon asks for culling by orientation or for user clipping (of the 3D games, only
+  Faster Than Speed clips: above).
 - **Coordinates:** more than half of Samurai Shodown VI's vertices fall between sixteenths of a pixel (it scales
   its sprites); the other games mostly use whole pixels.
 
@@ -436,6 +445,15 @@ the edge row alone. At such an edge the line shows the lower picture's first row
 not visible. 480i is unchanged (it samples rows at their centres, as the chip). Checked: the list builder's RTL equals
 lbmodel.h in 240p and 480i (random streams), the tile core equals its model with random clamped primitives, and
 `sim/aw2d/p240check.py` finds no stray lines in the captured frames of KOF XI, Metal Slug 6 and Guilty Gear Isuka.
+
+**The same for u (fixed 2026-12-14).** A sprite turned on its side runs u down the screen: the "ATOMISWAVE" text of
+Block Pong-Pong's logo is one. Its top edge on a sampled line filtered half a texel from the far side of its texture,
+a white dot under the logo in 240p (the owner's report, 2026-12-13; the bench showed it at (396, 346) of the logo's
+frames, 50% of a white texel at u = -1). The list builder now writes the texel columns the corners' u spans as well
+(beat 0 [61]; the first column and how many follow in u's step-down word, [48:37] and [36:26], zero without), and the
+tile core keeps u within them as it does v. Checked: `sim/aw2d/regress.sh` (random scenes and streams with random
+column ranges, every captured frame, 240p and 480i: RTL equal to the models), `sim/sys/pvr_all.sh` (58 frames) and the
+logo's frames through the glue bench in 240p (no stray pixels left; 4 before).
 
 Pixels that differ by more than 16 from the ideal (the 480i picture averaged in pairs), six frames a game:
 

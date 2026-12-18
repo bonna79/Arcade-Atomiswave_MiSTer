@@ -1,36 +1,38 @@
 <misterromdescription>
-  <name>Extreme Hunting</name>
-  <setname>xtrmhunt</setname>
+  <name>Maximum Speed</name>
+  <setname>maxspeed</setname>
   <rbf>AtomiswaveDV1</rbf>
   <mameversion>0289</mameversion>
-  <buttons names="Trigger,Pump,-,-,-,Start,Coin,Test,Service" default="A,B,Start,Select,-,-" count="2"/>
+  <buttons names="-,Gas,Brake,-,-,Start,Coin,Test,Service" default="A,B,Start,Select,-,-" count="3"/>
   <!-- made by tools/aw_rom/mkmra.py: the BIOS and the cartridge into DDR3, then the header, which starts the
-       machine; your own ROM sets in games/mame (xtrmhunt.zip and awbios.zip) -->
-  <rom index="2" zip="awbios.zip|xtrmhunt.zip" md5="none" address="0x24020000">
+       machine; your own ROM sets in games/mame (maxspeed.zip and awbios.zip) -->
+  <rom index="2" zip="awbios.zip|maxspeed.zip" md5="none" address="0x24020000">
     <part name="bios0.ic23" crc="719b2b0b" length="0x7B0"/>
     <part>09 00</part>
     <part name="bios0.ic23" crc="719b2b0b" offset="0x7B2"/>
   </rom>
-  <rom index="2" zip="xtrmhunt.zip" md5="none" address="0x24040000">
-    <part name="ax2401p01.ic18" crc="8e2a11f5"/>
+  <rom index="2" zip="maxspeed.zip" md5="none" address="0x24040000">
+    <part name="ax0501p01.ic18" crc="e1651867"/>
     <part repeat="0x8000">00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
-    <part name="ax2401m01.ic11" crc="76dbc286"/>
+    <part name="ax0501m01.ic11" crc="4a847a59"/>
   </rom>
-  <rom index="2" zip="xtrmhunt.zip" md5="none" address="0x26040000">
-    <part name="ax2402m01.ic12" crc="cd590ea2"/>
-    <part name="ax2403m01.ic13" crc="06f62eb5"/>
+  <rom index="2" zip="maxspeed.zip" md5="none" address="0x26040000">
+    <part name="ax0502m01.ic12" crc="2580237f"/>
+    <part name="ax0503m01.ic13" crc="e5a3766b"/>
   </rom>
-  <rom index="2" zip="xtrmhunt.zip" md5="none" address="0x28040000">
-    <part name="ax2404m01.ic14" crc="759ef5cb"/>
-    <part name="ax2405m01.ic15" crc="940d77f1"/>
+  <rom index="2" zip="maxspeed.zip" md5="none" address="0x28040000">
+    <part name="ax0504m01.ic14" crc="7955b55a"/>
+    <part name="ax0505m01.ic15" crc="e8ccc660"/>
   </rom>
-  <rom index="2" zip="xtrmhunt.zip" md5="none" address="0x2A040000">
-    <part name="ax2406m01.ic16" crc="cbcf2c5d"/>
+  <rom index="2" zip="maxspeed.zip" md5="none" address="0x2A040000">
+    <part repeat="0x20000">00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
+  </rom>
+  <rom index="2" zip="maxspeed.zip" md5="none" address="0x2C040000">
     <part repeat="0x10000">00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
   </rom>
   <!-- the backup SRAM (settings, scores) from and to config/nvram/<this file name>.nvm, before the header -->
   <nvram index="4" size="131072"/>
   <rom index="1" md5="none" address="0x24000000">
-    <part>41 57 47 31 E4 00 00 00 00 00 00 08 01 00 00 00 78 74 72 6D 68 75 6E 74 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
+    <part>41 57 47 31 55 00 00 00 00 00 00 09 04 00 00 00 6D 61 78 73 70 65 65 64 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
   </rom>
 </misterromdescription>

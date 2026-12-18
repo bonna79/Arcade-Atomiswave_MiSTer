@@ -53,6 +53,8 @@ module holly_pvr
 	input  logic        lg_off,
 	input  logic [9:0]  lg_x,
 	input  logic [8:0]  lg_y,
+	input  logic        lg_t15,         // the game's gun library takes the 15 kHz table in every mode (below)
+	input  logic        lg_tc,          // the game's own default calibration instead (Sega Clay Challenge, below)
 	output logic        lg_mdclr,       // SB_MDST cleared: at the aimed line, or at vblank-in
 	output logic        lg_vbo,         // vblank-out raised
 
@@ -269,7 +271,7 @@ module holly_pvr
 		: {1'b0, spg_load[9:0]} + 11'd1;
 	logic [9:0]  nxt, dvb;
 	// The elastic vblank (an OSD option from 2026-12-09, always on since 12-10: the owner played with it on in the
-	// slow games and the full-speed ones and found only the gain; `elastic` is tied high at the top level). The games write STARTRENDER in their vblank-in interrupt, for
+	// slow games and the full-speed ones and found only the gain; `elastic` is low at the top level only for the gun games and the games whose header has bit 4: Metal Slug 6 and Dirty Pigskin). The games write STARTRENDER in their vblank-in interrupt, for
 	// the scene whose lists were complete by then (Dolphin Blue's register log): a scene that takes the CPU 1.4 fields
 	// is complete 0.4 fields after a vblank, and the game idles 0.6 fields to the next one, so 1.01 fields of work
 	// cost 2. With the option the vblank-in interrupt (and a vblank-out due behind it) waits while a scene is being
@@ -286,14 +288,36 @@ module holly_pvr
 	wire  ev_quiet = (ev_q == '0);
 	wire  ev_open;
 	always_comb nxt = (scanline == spg_load[25:16]) ? 10'd0 : scanline + 10'd1;
-	// The light gun: an aim sets the line the gun sees its spot on, vblank-out's line plus y (halved when interlaced),
-	// and the dot, x + 286; on reaching that line SPG_TRIGGER_POS takes both and SB_MDST is cleared. Off the screen, or
-	// the line not reached, vblank-in clears SB_MDST and SPG_TRIGGER_POS stays. The same place twice reads as off the
-	// screen in the games, so the line's and the dot's lowest bits change from one aim to the next (Flycast: Sega Clay
-	// Challenge needs both).
+	// The light gun: an aim sets the line the gun sees its spot on and the dot; on reaching that line SPG_TRIGGER_POS
+	// takes both and SB_MDST is cleared. Off the screen, or the line not reached, vblank-in clears SB_MDST and
+	// SPG_TRIGGER_POS stays. The same place twice reads as off the screen in the games, so the line's and the dot's
+	// lowest bits change from one aim to the next (Flycast: Sega Clay Challenge needs both).
+	// Line and dot are what the games' own gun library takes for the aimed place: all five games carry its factory
+	// tables, three points a coordinate (left/top edge, centre, right/bottom edge of the picture) turning the register
+	// into a place by straight lines between them. The 31 kHz table (dot 409, 695, 1013 for x 0, 320, 640; line 82, 300,
+	// 519 for y 0, 240, 480) serves the library's 31 kHz mode, the 15 kHz table (dot 295, 620, 891 for x 8, 320, 632;
+	// line 45, 152, 254 for y 32, 240, 448) its 15 kHz modes. The core's games run in 31 kHz mode (PDTRA: a VGA cable),
+	// where Ranger Mission and Sports Shooting USA take the 31 kHz table; Extreme Hunting 1 and 2 and Sega Clay Challenge
+	// have an older library that takes the 15 kHz table in every mode (lg_t15: the header's bit 3). Flycast's place
+	// (y, halved when interlaced, plus vblank-out's line; x + 286) missed both: up and left on the first, far down on the
+	// second. Sega Clay Challenge sets the library's tables to its own calibration (its GUN ADJUST menu; read on the
+	// owner's MiSTercade, 2026-12-16): until adjusted the default, for the 31 kHz mode one dot and one line a pixel from
+	// the centre's dot 531 and line 295 (the 15 kHz default's centre 502, 141), so dot 211, 531, 851 for x 0, 320, 640
+	// and line 55, 295, 535 for y 0, 240, 480 (lg_tc: the header's bit 5; the bottom ten lines are past the counter's
+	// 525 and read as off the screen). With the 15 kHz table its shots landed up and right of the aim.
+	// Two clocks after the aim: the distance from the centre, times the slope on that side (/ 1024).
 	logic [9:0]  lg_line, lg_hpos, lg_tline, lg_tpos, lg_sl;
 	logic        lg_on, lg_pend;
 	logic [1:0]  lg_flip;
+	logic [1:0]  lg_calc;               // the aim's place being worked out: 2, then 1
+	logic        lg_xl, lg_yl;          // left of / above the centre
+	logic [1:0]  lg_t;                  // the table: 0 the 31 kHz, 1 the 15 kHz, 2 Sega Clay Challenge's own
+	wire  [9:0]  lg_cx = lg_t[1] ? 10'd531 : lg_t[0] ? 10'd620 : 10'd695;
+	wire  [9:0]  lg_cy = lg_t[1] ? 10'd295 : lg_t[0] ? 10'd152 : 10'd300;
+	logic [8:0]  lg_dx;
+	logic [7:0]  lg_dy;
+	logic [19:0] lg_px;
+	logic [17:0] lg_py;
 	assign lg_vbo = ev_spg[1];
 	always_ff @(posedge clk)
 	begin
@@ -305,18 +329,32 @@ module holly_pvr
 			lg_on <= 1'b0; lg_pend <= 1'b0; lg_mdclr <= 1'b1;
 		end
 		if (ev_spg[0] && lg_pend) begin lg_pend <= 1'b0; lg_mdclr <= 1'b1; end
+		if (lg_calc == 2'd2)
+		begin
+			lg_px <= 20'(lg_dx) * (lg_t[1] ? 20'd1024 : lg_t[0] ? (lg_xl ? 20'd1067 : 20'd889) : (lg_xl ? 20'd915 : 20'd1018));
+			lg_py <= 18'(lg_dy) * (lg_t[1] ? 18'd1024 : lg_t[0] ? (lg_yl ? 18'd527 : 18'd502) : (lg_yl ? 18'd930 : 18'd934));
+			lg_calc <= 2'd1;
+		end
+		if (lg_calc == 2'd1)
+		begin
+			lg_line <= (lg_yl ? lg_cy - {2'd0, lg_py[17:10]} : lg_cy + {2'd0, lg_py[17:10]})
+				^ {9'd0, lg_flip[1]};
+			lg_hpos <= (lg_xl ? lg_cx - lg_px[19:10] : lg_cx + lg_px[19:10])
+				^ {9'd0, lg_flip[0]};
+			lg_flip <= lg_flip + 2'd1;
+			lg_on <= 1'b1;
+			lg_calc <= 2'd0;
+		end
 		if (lg_set)
 		begin
 			lg_pend <= 1'b1;
-			lg_on <= !lg_off;
-			if (!lg_off)
-			begin
-				lg_line <= ((spg_control[4] ? {2'd0, lg_y[8:1]} : {1'b0, lg_y}) + spg_vblank_int[25:16]) ^ {9'd0, lg_flip[1]};
-				lg_hpos <= (lg_x + 10'd286) ^ {9'd0, lg_flip[0]};
-				lg_flip <= lg_flip + 2'd1;
-			end
+			lg_on <= 1'b0;
+			lg_calc <= lg_off ? 2'd0 : 2'd2;
+			lg_xl <= lg_x < 10'd320; lg_dx <= 9'(lg_x < 10'd320 ? 10'd320 - lg_x : lg_x - 10'd320);
+			lg_yl <= lg_y < 9'd240;  lg_dy <= 8'(lg_y < 9'd240 ? 9'd240 - lg_y : lg_y - 9'd240);
+			lg_t <= lg_tc ? 2'd2 : {1'b0, spg_control[4] | lg_t15};
 		end
-		if (rst) begin lg_on <= 1'b0; lg_pend <= 1'b0; lg_tline <= '0; lg_tpos <= '0; lg_flip <= '0; end
+		if (rst) begin lg_on <= 1'b0; lg_pend <= 1'b0; lg_calc <= '0; lg_tline <= '0; lg_tpos <= '0; lg_flip <= '0; end
 	end
 	// how far the counter is past SPG_VBLANK.vstart (modulo the lines)
 	always_comb dvb = (scanline >= spg_vblank[9:0]) ? scanline - spg_vblank[9:0] : scanline + spg_load[25:16] + 10'd1 - spg_vblank[9:0];
@@ -569,8 +607,7 @@ module holly_pvr
 	logic [3:0]  ready;                 // its lists are finished
 	logic [1:0]  shown, pend;           // drawn at each vertical blank; to be shown from the next
 	logic        have_shown, have_pend;
-	logic [31:0] bg_argb [0:3];
-	logic [31:0] bg_depth [0:3];
+	// (each buffer's background colour and depth: bg_am, bg_dm, block RAM by the tile core)
 	// A STARTRENDER has drawn the buffer's lists. Another one before new lists are sent draws nothing (render done is
 	// still raised), as Flycast, whose STARTRENDER takes the TA context away: on the chip it would draw the old lists
 	// again into the frame buffer the game is not showing. Dirty Pigskin Football asks for a render every frame while
@@ -836,13 +873,12 @@ module holly_pvr
 			T_BG1W:
 				if (m_rvalid[5])
 				begin
-					bg_argb[rb] <= bg_usea ? bg_word : {8'hFF, bg_word[23:0]};
-					tst <= T_BIAS;
+					tst <= T_BIAS;      // (the colour into bg_am[rb])
 				end
 			T_BIAS:                             // the depth, as FillBGP biases it
 				if (bias_done)
 				begin
-					bg_depth[rb] <= bias_q;
+					// (the depth into bg_dm[rb])
 					if (!rg_type2) begin presort_b[rb] <= feed_presort; tst <= T_FINW; end
 					else begin bg_a <= region_base; rg_k <= 3'd0; rg_e <= 1'b1; tst <= T_RG; end
 				end
@@ -882,7 +918,7 @@ module holly_pvr
 			in_pic <= 1'b0; ahd <= 1'b0; lz <= 1'b0; init2 <= 1'b0; occ <= '0; left <= '0; in_rst <= 1'b0;
 			have_shown <= 1'b0; shown <= 2'd0; sr_pend <= 1'b0; ifin <= 1'b0;
 			bb <= 2'd0;
-			for (int b = 0; b < 4; b++) begin key[b] <= 4'hF; bg_argb[b] <= '0; bg_depth[b] <= '0; presort_b[b] <= 1'b0; end
+			for (int b = 0; b < 4; b++) begin key[b] <= 4'hF; presort_b[b] <= 1'b0; end
 			built_p240 <= p240;
 		end
 	end
@@ -957,9 +993,25 @@ module holly_pvr
 	logic [23:0] rclk, rclk_last;
 	wire  [1:0]  dbuf = rtt_job ? rtt_buf : shown;     // the buffer being drawn
 	wire  [23:0] sb24 = {2'd0, dbuf, 20'd0};
+	// The buffers' background colour and depth in block RAM, not in registers (2026-12-17, room: 256 registers and
+	// their choice by dbuf). Written where T_BG1W and T_BIAS wrote them, read for the buffer being drawn every clock
+	// with the output registered: the core has the words two clocks after dbuf changes. dbuf changes only while nothing
+	// is drawn or with c_start (its swap, a render to texture's rtt_job), and the core uses them two clocks after its
+	// start at the earliest (S_IDLE, S_HDR, then the early depth's clear); a buffer being drawn is taken, so none of its
+	// words is written meanwhile. The reset's zeros are gone: a buffer is drawn only after its background was read.
+	(* ramstyle = "M10K, no_rw_check" *) logic [31:0] bg_am [0:3];
+	(* ramstyle = "M10K, no_rw_check" *) logic [31:0] bg_dm [0:3];
+	logic [31:0] bg_aq, bg_dq, bg_argb, bg_depth;
+	always_ff @(posedge clk)
+	begin
+		if (tst == T_BG1W && m_rvalid[5]) bg_am[rb] <= bg_usea ? bg_word : {8'hFF, bg_word[23:0]};
+		if (tst == T_BIAS && bias_done) bg_dm[rb] <= bias_q;
+		bg_aq <= bg_am[dbuf]; bg_dq <= bg_dm[dbuf];
+		bg_argb <= bg_aq; bg_depth <= bg_dq;
+	end
 	aw2d_core u_core (
-		.clk, .rst, .start(c_start), .field(c_field), .hdr_base(sb24), .bg_argb(bg_argb[dbuf]),
-		.bg_depth(bg_depth[dbuf]), .presort(presort_b[dbuf]), .busy(c_busy),
+		.clk, .rst, .start(c_start), .field(c_field), .hdr_base(sb24), .bg_argb(bg_argb),
+		.bg_depth(bg_depth), .presort(presort_b[dbuf]), .busy(c_busy),
 		.lm_req, .lm_addr, .lm_len, .lm_ack, .lm_valid, .lm_data(m_rdata),
 		.pal_ctrl(pal_ctrl_r), .pal_we, .pal_waddr, .pal_wdata,
 		.tx_req, .tx_addr, .tx_beats, .tx_ack, .tx_valid, .tx_data(m_rdata),

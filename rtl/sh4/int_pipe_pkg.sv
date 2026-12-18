@@ -400,8 +400,7 @@ typedef struct packed {
     logic           mac_saturate;   //captured SR.S for MAC.W/MAC.L saturation
     logic           pr_we;
     logic   [31:0]  pr_data;
-    ctrl_dst_t      ctrl_dst;
-    logic   [31:0]  ctrl_data;
+    ctrl_dst_t      ctrl_dst;       //a control write's word rides gpr0_data (2026-12-17: ctrl_data gone, the same word)
     logic           t_we;
     logic           t_data;
     logic           s_we;
@@ -460,8 +459,7 @@ typedef struct packed {
     logic           mac_saturate;   //captured SR.S for MAC.W/MAC.L saturation
     logic           pr_we;
     logic   [31:0]  pr_data;
-    ctrl_dst_t      ctrl_dst;
-    logic   [31:0]  ctrl_data;
+    ctrl_dst_t      ctrl_dst;       //(its word: gpr0_data)
     logic           t_we;
     logic           t_data;
     logic           s_we;
@@ -476,6 +474,8 @@ typedef struct packed {
     logic           fw_ie, fw_io;   //a FOP_INT move's even / odd half
     logic           fw_he, fw_ho;   //the halves WB writes: FOP_DATA's register or a FOP_INT move's (not faulted)
     logic   [3:0]   fw_mva;         //the move port's entry WB reads (FPSCR.FR as WB will have it)
+    logic           fw_dbl;         //a double's result (sh4_dpu.sv) WB writes, a pair from dpu_res (2026-12-14)
+    logic           fw_mvw;         //WB's word is the move port's (FMOV FRm,FRn, FNEG, FABS), not a register's
 
     //Retirement events for external state control
     logic           event_trapa;

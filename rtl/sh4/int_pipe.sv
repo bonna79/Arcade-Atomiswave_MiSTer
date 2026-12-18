@@ -436,11 +436,12 @@ always_comb begin
     o_CTRL_WE  = wb_valid && !i_REDIRECT_VALID && !mawb.fault &&
                  mawb.ctrl_dst != CTRL_NONE;
     o_CTRL_DST = mawb.ctrl_dst;
-    o_CTRL_DATA= mawb.ctrl_data;
+    o_CTRL_DATA= mawb.gpr0_data;    //a control write's word (2026-12-17, room: the packets' ctrl_data was the same word)
 
     o_SR_T_WE  = wb_valid && !i_REDIRECT_VALID && !mawb.fault &&
                  mawb.ctrl_dst == CTRL_NONE && mawb.t_we;
-    o_SR_T     = mawb.t_data;
+    //a double FCMP's T is u_dpu's (dpu_t, held until the clock after its next start), not the packet's (2026-12-14)
+    o_SR_T     = mawb.inst[15:12] == 4'hF && mawb.inst[3:1] == 3'b010 && wb_pr ? dpu_t : mawb.t_data;
     o_SR_S_WE  = wb_valid && !i_REDIRECT_VALID && !mawb.fault &&
                  mawb.ctrl_dst == CTRL_NONE && mawb.s_we;
     o_SR_S     = mawb.s_data;
@@ -778,6 +779,8 @@ wire            wb_pr = fpscr_r[19];
 //selects (a path that missed 115.7 MHz when it reached every FPU register's write multiplexer).
 wire            wb_int  = mawb.fpu_op == FOP_INT;
 wire            wb_fmov = mawb.inst[3:0] == 4'hC;           //FOP_INT: FMOV FRm,FRn; else the F.D group by wb_fm
+//FOP_INT from a double's FADD, FSUB, FMUL or FLOAT (2026-12-14, sh4_dpu.sv): the pair DRn from dpu_res
+wire            wb_dbl  = mawb.fw_dbl;      //decoded in MA (fw_dbl_of): WB's word selects head the FCMP's T path
 wire            fw_hold = wb_valid && !mawb.fault && mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5];
 wire            fw_wb   = fpu_commit && mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5];
 //A FOP_INT move's halves (odd: the odd half), from its opcode and FPSCR's SZ and PR
@@ -785,8 +788,21 @@ function automatic logic fwi_half(input logic [15:0] inst, input logic sz, input
     logic [3:0] fn, fm;
     fn = inst[11:8]; fm = inst[7:4];
     if(inst[3:0] == 4'hC) fwi_half = sz || (fn[0] == odd);                     //FMOV FRm,FRn: a pair with SZ = 1
+    else if(inst[3:0] != 4'hD || fm == 4'h2) fwi_half = 1'b1;                  //a double's result (wb_dbl): DRn
     else if(fm == 4'h5)   fwi_half = odd ? (!pr && fn[0]) : (pr || !fn[0]);    //FABS: DRn's first with PR = 1
+    else if(fm == 4'hA)   fwi_half = 1'b1;                                     //FCNVSD: the pair DRn
     else fwi_half = (fm == 4'h0 || fm == 4'h4 || ((fm == 4'h8 || fm == 4'h9) && !pr)) && fn[0] == odd;
+endfunction
+//FCNVSD FPUL,DRn (2026-12-14): the single in FPUL as a double, DRn's first (high) word and its second. Exact: the exponent
+//re-biased (+896), the fraction extended. A denormal is zero (FPSCR.DN = 1 in the one game that converts), an infinity or
+//NaN stays one (a NaN made quiet, as Flycast's host converts it).
+function automatic logic [31:0] cnv_sd_hi(input logic [31:0] f);
+    if(f[30:23] == 8'h00)      cnv_sd_hi = {f[31], 31'd0};
+    else if(f[30:23] == 8'hFF) cnv_sd_hi = {f[31], 11'h7FF, f[22] || f[21:0] != 22'd0, f[21:3]};
+    else                       cnv_sd_hi = {f[31], f[30], {3{!f[30]}}, f[29:23], f[22:3]};
+endfunction
+function automatic logic [31:0] cnv_sd_lo(input logic [31:0] f);
+    cnv_sd_lo = f[30:23] == 8'h00 ? 32'd0 : {f[2:0], 29'd0};
 endfunction
 //WB's writes into the halves come decoded with the packet (2026-12-05: mawb.fw_*, set as it leaves MA): the decode of
 //WB's opcode and FPU fields sat between mawb and the background write (op_bgwr, bgf_wr), and so before the operands of
@@ -799,6 +815,10 @@ wire            wb_fschg    = wb_valid && !mawb.fault && wb_int && !wb_fmov && w
 wire            wb_frchg    = wb_valid && !mawb.fault && wb_int && !wb_fmov && wb_fm == 4'hF && wb_fn != 4'h3;
 wire            fw_sz   = wb_fpscr_ld ? mawb.gpr0_data[20] : wb_fschg ? !wb_sz : wb_sz;
 wire            fw_pr   = wb_fpscr_ld ? mawb.gpr0_data[19] : wb_pr;
+//ID's PR (2026-12-14): an FPU arithmetic reader waits in ID while an FPSCR writer is in EX or MA, and leaves in the clock
+//that writer is in WB, before FPSCR has it: its PR is the one WB's commit leaves (it decoded the old one, and so a single
+//operation right after a switch from PR = 1 to 0 was illegal)
+wire            id_pr   = fw_pr;
 wire            fw_fr   = wb_fpscr_ld ? mawb.gpr0_data[21] : wb_frchg ? !wb_fr : wb_fr;
 //WB's moves read their source through the file's move port, an entry of each half (a pair's two, or one register).
 //The entry comes with the packet too (mawb.fw_mva, FR as WB will have it: fw_fr): from FPSCR.FR and WB's opcode it was
@@ -819,7 +839,8 @@ always_ff @(posedge i_CLK) begin
        ((wb_int && (mawb.fw_ie !== fwi_half(mawb.inst, wb_sz, wb_pr, 1'b0) ||
                     mawb.fw_io !== fwi_half(mawb.inst, wb_sz, wb_pr, 1'b1) ||
                     mawb.fw_pair !== (wb_fmov && wb_sz) ||
-                    mawb.fw_mva !== mv_entry(mawb.inst, wb_fr, wb_sz))) ||
+                    mawb.fw_mva !== mv_entry(mawb.inst, wb_fr, wb_sz) ||
+                    mawb.fw_dbl !== fw_dbl_of(mawb.inst) || mawb.fw_mvw !== fw_mvw_of(mawb.inst))) ||
         mawb.fw_he !== ((mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5] && !mawb.fpu_dst[0]) ||
                         (wb_int && fwi_half(mawb.inst, wb_sz, wb_pr, 1'b0))) ||
         mawb.fw_ho !== ((mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5] && mawb.fpu_dst[0]) ||
@@ -837,21 +858,47 @@ wire            bgd_rdy = bgd_ready || (div_done && bgd_busy && !bgd_armed);
 assign          bgd_wr  = bgd_rdy && (bgd_dst[0] ? !wb_ho : !wb_he) && !bg_rdy;
 wire    [3:0]   mv_en   = mawb.fw_mva;      //WB's move port entry (mv_entry, above)
 wire    [31:0]  mv_src  = (wb_fmov ? wb_fm[0] : wb_fn[0] && !(wb_fm == 4'h5 && wb_pr)) ? fr_mv_o : fr_mv_e;
+//WB's one-register word (FMOV FRm,FRn, the F.D group as Flycast's interpreter does them; FCNVSD FPUL,DRn and a double's
+//result DRn, 2026-12-14, a pair: wb_v_e for DRn's first, wb_v_o for its second): the words from registers first (FPUL,
+//FLDI1's, FCNVSD's halves, dpu_res), the move port's word last (mv_src, the file's read: it is forwarded to an FCMP in
+//MA, the 73.6 MHz worst paths, and 20261214c seed 13 had the double's muxes after it)
+//WB's word selects come with the packet (mawb.fw_dbl, fw_mvw, 2026-12-14): decoded from mawb.inst in WB they headed
+//20261214d seed 22's worst path (mawb.inst into WB's word, forwarded to an FCMP in MA, its T, the running T)
+function automatic logic fw_dbl_of(input logic [15:0] inst);
+    fw_dbl_of = inst[3:0] <= 4'h2 || (inst[3:0] == 4'hD && inst[7:4] == 4'h2);
+endfunction
+function automatic logic fw_mvw_of(input logic [15:0] inst);
+    fw_mvw_of = !fw_dbl_of(inst) && (inst[3:0] == 4'hC || inst[7:4] == 4'h4 || inst[7:4] == 4'h5);
+endfunction
+wire            wb_mvw  = mawb.fw_mvw;      //FMOV, FNEG, FABS: mv_src's
+logic   [31:0]  wb_r_e, wb_r_o, wb_v_e, wb_v_o;
+always_comb begin
+    if(wb_dbl) wb_r_e = dpu_res[63:32];                         //a double's result (sh4_dpu.sv)
+    else case(wb_fm)
+        4'h0:    wb_r_e = fpul_r;                               //FSTS FPUL,FRn
+        4'h9:    wb_r_e = 32'h3F80_0000;                        //FLDI1 (FLDI0: 0)
+        4'hA:    wb_r_e = cnv_sd_hi(fpul_r);                    //FCNVSD FPUL,DRn
+        default: wb_r_e = 32'd0;
+    endcase
+    wb_r_o = wb_dbl ? dpu_res[31:0] : wb_fm == 4'hA ? cnv_sd_lo(fpul_r) : wb_r_e;
+    //FMOV keeps the sign, FNEG turns it, FABS clears it
+    wb_v_e = wb_mvw ? {wb_fmov ? mv_src[31] : wb_fm == 4'h4 && !mv_src[31], mv_src[30:0]} : wb_r_e;
+    wb_v_o = wb_mvw ? {wb_fmov ? mv_src[31] : wb_fm == 4'h4 && !mv_src[31], mv_src[30:0]} : wb_r_o;
+end
+//WB's one-register word as its readers take it (wb_f), the file's write word without what only PR = 1 writes (2026-12-15):
+//its readers (wbf_ed, wbf_od: the single unit's, the divider's and a single FCMP's operands) run with PR = 0 only, and
+//FPSCR.PR now is the PR of WB's instruction (only an FPSCR writer changes it, and an FPU reader waits in ID until that
+//writer is in WB): so while WB writes FCNVSD's pair, a double's (dpu_res) or FABS's DRn with PR = 1, no reader is in MA
+//(checked in simulation below). Neither FPUL's conversion nor the double's result nor PR is on the forwarded word's way
+//to an FCMP's T (20261215a seed 13 missed the CPU clock from fpul_r, seed 6 from fpscr_r[19], into r_t).
+wire    [31:0]  mv_srf  = (wb_fmov ? wb_fm[0] : wb_fn[0]) ? fr_mv_o : fr_mv_e;
+wire    [31:0]  wb_f    = wb_mvw ? {wb_fmov ? mv_srf[31] : wb_fm == 4'h4 && !mv_srf[31], mv_srf[30:0]} :
+                          wb_fm == 4'h0 ? fpul_r : wb_fm == 4'h9 ? 32'h3F80_0000 : 32'd0;
 //WB's words into the halves this clock, as the write below takes them, from the packet's registered fields (wb_he,
 //wb_ho say whether; no commit in it: a WB the redirect drops takes its readers with it): for the units' operands
 logic   [3:0]   wbf_ea, wbf_oa;
 logic   [31:0]  wbf_ed, wbf_od;
 always_comb begin
-    logic [31:0] v1;
-    v1 = 32'd0;
-    if(wb_fmov) v1 = mv_src;
-    else case(wb_fm)
-        4'h0:    v1 = fpul_r;
-        4'h4:    v1 = mv_src ^ 32'h8000_0000;
-        4'h5:    v1 = mv_src & 32'h7FFF_FFFF;
-        4'h9:    v1 = 32'h3F80_0000;
-        default: v1 = 32'd0;
-    endcase
     if(mawb.fpu_op == FOP_DATA) begin
         wbf_ea = {wb_fr ^ mawb.fpu_dst[4], mawb.fpu_dst[3:1]}; wbf_ed = mawb.gpr0_data; wbf_od = mawb.gpr0_data;
     end
@@ -859,7 +906,7 @@ always_comb begin
         wbf_ea = {wb_fr ^ wb_fn[0], wb_fn[3:1]}; wbf_ed = fr_mv_e; wbf_od = fr_mv_o;
     end
     else begin
-        wbf_ea = {wb_fr, wb_fn[3:1]}; wbf_ed = v1; wbf_od = v1;
+        wbf_ea = {wb_fr, wb_fn[3:1]}; wbf_ed = wb_f; wbf_od = wb_f;     //(wb_f: as wb_v_e, wb_v_o have it with PR = 0)
     end
     wbf_oa = wbf_ea;
 end
@@ -868,6 +915,11 @@ end
 //terms (the interrupt redirect, cen) reach only the two write enables, not every MLAB copy's 36 address and data inputs
 //(the 115.7 MHz FPR paths: o_EXC_VALID -> redirect -> fpu_commit -> fr_*_wd). A WB holding a half but not committing
 //writes nothing there: the background stayed off that half all the same (bg_free, bgd_wr).
+//The write's words: as wbf_ed, wbf_od, but a one-register FOP_INT write takes the whole word (wb_v_e, wb_v_o: FCNVSD's
+//pair, a double's result, FABS with PR = 1), not the PR = 0 word its readers are forwarded (wb_f)
+wire            wbw_one = mawb.fpu_op != FOP_DATA && !wb_pair;
+wire    [31:0]  wbw_ed  = wbw_one ? wb_v_e : wbf_ed;
+wire    [31:0]  wbw_od  = wbw_one ? wb_v_o : wbf_od;
 wire            fwb_e   = fpu_commit && mawb.fw_he;     //= fw_wb on an even FPU word, or a FOP_INT move's even half
 wire            fwb_o   = fpu_commit && mawb.fw_ho;
 always_comb begin
@@ -890,10 +942,10 @@ always_comb begin
     end
     fr_e_we = wb_he ? fwb_e : bge_we;
     fr_e_wa = wb_he ? wbf_ea : bge_wa;
-    fr_e_wd = wb_he ? wbf_ed : bge_wd;
+    fr_e_wd = wb_he ? wbw_ed : bge_wd;
     fr_o_we = wb_ho ? fwb_o : bgo_we;
     fr_o_wa = wb_ho ? wbf_oa : bgo_wa;
-    fr_o_wd = wb_ho ? wbf_od : bgo_wd;
+    fr_o_wd = wb_ho ? wbw_od : bgo_wd;
 end
 // synthesis translate_off
 //the old form (commit-ordered), checked against the new every clock
@@ -922,17 +974,9 @@ always_ff @(posedge i_CLK) begin
             co = 1'b1; ao = {wb_fr ^ wb_fn[0], wb_fn[3:1]}; dO = fr_mv_o;
         end
         else begin
-            wv = 32'd0;
-            if(wb_fmov) wv = mv_src;
-            else case(wb_fm)
-                4'h0:    wv = fpul_r;
-                4'h4:    wv = mv_src ^ 32'h8000_0000;
-                4'h5:    wv = mv_src & 32'h7FFF_FFFF;
-                4'h9:    wv = 32'h3F80_0000;
-                default: wv = 32'd0;
-            endcase
-            if(wi_e) begin ce = 1'b1; ae = {wb_fr, wb_fn[3:1]}; de = wv; end
-            if(wi_o) begin co = 1'b1; ao = {wb_fr, wb_fn[3:1]}; dO = wv; end
+            //one register: FRn, or DRn's first for FABS with PR = 1; FCNVSD's and a double's pair (wb_v_e, wb_v_o)
+            if(wi_e) begin ce = 1'b1; ae = {wb_fr, wb_fn[3:1]}; de = wb_v_e; end
+            if(wi_o) begin co = 1'b1; ao = {wb_fr, wb_fn[3:1]}; dO = wb_v_o; end
         end
     end
     if(i_RST_n && (ce !== fr_e_we || co !== fr_o_we || (ce && (ae !== fr_e_wa || de !== fr_e_wd)) ||
@@ -957,7 +1001,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 else                fpul_r  <= mawb.gpr0_data;
             end
         end
-        else if(wb_int && !wb_fmov) begin
+        else if(wb_int && !wb_fmov && !wb_dbl) begin
             case(wb_fm)
                 4'h1: fpul_r <= mv_src;                                         //FLDS FRm,FPUL
                 4'hF: if(wb_fn == 4'h3) fpscr_r[20] <= !wb_sz;                  //FSCHG
@@ -1663,8 +1707,8 @@ always_comb begin
             //FPU field is set) as two 32-bit micro-ops from one IF/ID packet (split_q, below): the
             //lower address holds FR(2n), as Flycast moves it. @Rm and @Rn: @Rm, then @(4,Rm); @Rm+:
             //two post-increments; @-Rn: two pre-decrements, FR(2n+1) first; @(R0,Rm): R0 + Rm, then
-            //bit 2 set (id_pair4: The Rumble Fish 2's FMOV.S @(R0,R9),DR10). Double-precision
-            //arithmetic is not done.
+            //bit 2 set (id_pair4: The Rumble Fish 2's FMOV.S @(R0,R9),DR10). Double precision: only
+            //what Faster Than Speed runs (2026-12-14, sh4.md): FCNVSD, FCMP, FADD, FSUB, FMUL, FLOAT, FTRC.
             case(ifid.inst[3:0])
                 //(the routing is set either way, so predecode and decode agree; an illegal packet
                 //faults in EX, which clears its side effects)
@@ -1709,29 +1753,39 @@ always_comb begin
                     id_decode.fpu_dst = {2'b00, ifid.inst[11:8]};   //(for the value interlock: WB moves by the opcode)
                 end
                 //Arithmetic, single precision only (FPSCR.PR = 0; the games never set PR for it):
-                //FADD FSUB FMUL FDIV FCMP/EQ FCMP/GT FMAC, in MA through sh4_fpu.sv.
-                4'h0, 4'h1, 4'h2, 4'h3, 4'h4, 4'h5, 4'hE: begin
-                    id_decode.illegal = fpscr_r[19];
+                //FADD FSUB FMUL FDIV FCMP/EQ FCMP/GT FMAC, in MA through sh4_fpu.sv. FCMP compares doubles
+                //too (PR = 1, 2026-12-14: Faster Than Speed's number formatter; in MA, ma_pr), so it is never
+                //illegal. PR as it will be once an LDS ...,FPSCR in WB commits (id_pr): an arithmetic
+                //reader leaves ID behind an FPSCR writer in the clock that writer is in WB.
+                //FADD, FSUB and FMUL on doubles too (sh4_dpu.sv, ma_dbl), the same day and for the same game.
+                4'h0, 4'h1, 4'h2, 4'h4, 4'h5: begin
+                    id_decode.illegal = 1'b0;
+                    id_decode.fpu_op  = FOP_ARITH;
+                    id_decode.fpu_dst = {2'b00, ifid.inst[11:8]};
+                end
+                4'h3, 4'hE: begin
+                    id_decode.illegal = id_pr;
                     id_decode.fpu_op  = FOP_ARITH;
                     id_decode.fpu_dst = {2'b00, ifid.inst[11:8]};
                 end
                 4'hD: begin
                     if(ifid.inst[7:4] == 4'h2 || ifid.inst[7:4] == 4'h3 || ifid.inst[7:4] == 4'h6 ||
                        ifid.inst[7:4] == 4'h7) begin
-                        //FLOAT FPUL,FRn / FTRC FRm,FPUL / FSQRT FRn / SH-4 port: FSRRA FRn (single precision)
-                        id_decode.illegal = fpscr_r[19];
+                        //FLOAT FPUL,FRn / FTRC FRm,FPUL / FSQRT FRn / SH-4 port: FSRRA FRn (single precision;
+                        //FLOAT and FTRC on doubles too: ma_dbl)
+                        id_decode.illegal = id_pr && ifid.inst[6];
                         id_decode.fpu_op  = FOP_ARITH;
                         id_decode.fpu_dst = ifid.inst[7:4] == 4'h3 ? FPU_DST_FPUL : {2'b00, ifid.inst[11:8]};
                     end
                     if(ifid.inst[7:4] == 4'hE) begin
                         //SH-4 port: FIPR FVm,FVn: the dot product to FR(n+3) (sh4_fpu.sv, as Flycast rounds it)
-                        id_decode.illegal = fpscr_r[19];
+                        id_decode.illegal = id_pr;
                         id_decode.fpu_op  = FOP_ARITH;
                         id_decode.fpu_dst = {2'b00, ifid.inst[11:10], 2'b11};
                     end
                     if(ifid.inst[7:4] == 4'hF && ifid.inst[9:8] == 2'b01) begin
                         //SH-4 port: FTRV XMTRX,FVn: four results, FR(n)..FR(n+3) at WB (fpu_dst 11_00nn)
-                        id_decode.illegal = fpscr_r[19];
+                        id_decode.illegal = id_pr;
                         id_decode.fpu_op  = FOP_ARITH;
                         id_decode.fpu_dst = {4'b1100, ifid.inst[11:10]};
                     end
@@ -1741,6 +1795,14 @@ always_comb begin
                             id_decode.illegal = 1'b0;
                             id_decode.fpu_op  = FOP_INT;
                             id_decode.fpu_dst = ifid.inst[7:4] == 4'h1 ? FPU_DST_FPUL : {2'b00, ifid.inst[11:8]};
+                        end
+                        //FCNVSD FPUL,DRn (2026-12-14, Faster Than Speed): a WB move, FPUL's single to the pair
+                        //(cnv_sd), whatever PR is (with PR = 0 the opcode is undefined, and a WB move's PR is
+                        //not yet known here)
+                        4'hA: begin
+                            id_decode.illegal = 1'b0;
+                            id_decode.fpu_op  = FOP_INT;
+                            id_decode.fpu_dst = {2'b00, ifid.inst[11:8]};
                         end
                         4'hF: if(ifid.inst[11:8] == 4'h3 || ifid.inst[11:8] == 4'hB) begin //FSCHG / FRCHG
                             id_decode.illegal = 1'b0;
@@ -1903,10 +1965,10 @@ always_comb begin
                      (exma.mem_op == MEM_NONE || exma.mem_op == MEM_STORE)) ||
                     //SH-4 port: FPU arithmetic, done, or one for the background starting
                     (exma.fpu_op == FOP_ARITH && ((fpu_started && fpu_done) || fv_last ||
-                                                  (fpu_bg_op && !ftrv_ma &&
+                                                  (fpu_bg_op && !ftrv_ma && !ma_dbl &&
                                                    (ma_div ? !bgf_busy && !bgd_busy
                                                            : (!bgf_busy || (main_wr_now && !ma_vec)) && !div_cf)) ||
-                                                  (ma_fcmp && fcmp_ok)));
+                                                  (ma_fcmp && fcmp_ok) || dpu_cpl));
     ma_cpl_on_rsp = (exma.mem_op == MEM_RMW && exma.byte_op != BYTE_TST && ma_second_access) ||
                     (exma.mem_op == MEM_MAC && ma_second_access) ||
                     (exma.mem_op != MEM_RMW && !mac_dsp_operation &&
@@ -1937,7 +1999,8 @@ wire            fbg_any   = ifid.pd.fbg_n || ifid.pd.fbg_m;
 //two clocks nearer to it. Every older arithmetic has left MA by the time they are there.
 function automatic logic fpu_wbmv(input logic [15:0] inst);
     fpu_wbmv = inst[15:12] == 4'hF && (inst[3:0] == 4'hC ||
-                                       (inst[3:0] == 4'hD && (inst[7:5] == 3'b000 || inst[7:5] == 3'b010 || inst[7:5] == 3'b100)));
+                                       (inst[3:0] == 4'hD && (inst[7:5] == 3'b000 || inst[7:5] == 3'b010 || inst[7:5] == 3'b100 ||
+                                                              inst[7:4] == 4'hA)));   //(FCNVSD)
 endfunction
 wire            id_wbmv   = fpu_wbmv(ifid.inst);
 //a WB move in MA against a result in the background, by register (either bank): FMOV FRm,FRn names two, the F.D moves
@@ -1949,7 +2012,8 @@ function automatic logic mv_names(input logic [15:0] inst, input logic [3:0] r, 
     mv_names = (inst[11:10] == r[3:2] && (grp || (inst[9] == r[1] && (whole || inst[8] == r[0])))) ||
                (inst[3:0] == 4'hC && inst[7:6] == r[3:2] && (grp || (inst[5] == r[1] && (whole || inst[4] == r[0]))));
 endfunction
-wire            mv_pairs = exma.inst[3:0] == 4'hC ? (wb_sz || fw_sz) : (exma.inst[7:5] == 3'b010 && (wb_pr || fw_pr));
+wire            mv_pairs = exma.inst[3:0] == 4'hC ? (wb_sz || fw_sz) : ((exma.inst[7:5] == 3'b010 && (wb_pr || fw_pr)) ||
+                                                                        exma.inst[7:4] == 4'hA);   //(FCNVSD: DRn)
 assign          ma_mv_hold = exma.valid && exma.fpu_op == FOP_INT && fpu_wbmv(exma.inst) &&
                              ((bgf_busy && mv_names(exma.inst, bgf_dst[3:0], bgf_dst[5], mv_pairs)) ||
                               (bgd_busy && mv_names(exma.inst, bgd_dst[3:0], 1'b0, mv_pairs)));
@@ -2035,9 +2099,9 @@ always_comb begin
     //(ports_ready) died when the two-line read-port count guard proved constant.
     id_hazard_early = |{
         state_hazard,
-        //SH-4 port: an FCMP's T comes out of MA, into the running T as it leaves (r_t): a T reader waits while it
-        //is in EX or MA (2026-12-05; it held every younger instruction until past WB). STC SR's committed view
-        //waits for it in WB too (mawb.t_we, below).
+        //SH-4 port: an FCMP's T comes out of MA, into the running T as it leaves (r_t; a single one's a clock after,
+        //fc_pend, as the reader reaches EX): a T reader waits while it is in EX or MA (2026-12-05; it held every
+        //younger instruction until past WB). STC SR's committed view waits for it in WB too (mawb.t_we, below).
         ifid.pd.reads_t && ((idex.valid && idex.fpu_op == FOP_ARITH && fpu_is_fcmp(idex.inst)) ||
                             (exma.valid && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst))),
         ifid.pd.reads_t && idex.valid && ar_late,       //the adder's T, deposited a clock after EX (arq_*)
@@ -2412,7 +2476,7 @@ logic   [31:0]  shdyn_s0, shdyn_s1, shdyn_s2, shdyn_s3, shdyn_s4; //barrel stage
 logic   [31:0]  shdyn_shifted;        //barrel output before output reversal
 logic   [31:0]  shdyn_result;         //final SHAD/SHLD result in natural bit order
 //SHAD/SHLD in EX (alu_class follows alu_op: SHIFT): their result is only a GPR's, not PR's or a control register's
-//(alu_result's other two loads, pr_data and ctrl_data, are read only under pr_we / a control write)
+//(alu_result's other load, pr_data, is read only under pr_we; a control write takes gpr0_data, never SHAD's)
 wire            ex_dyn = idex.alu_op == ALU_SHAD || idex.alu_op == ALU_SHLD;
 
 //EX-head operand patch - the registered forward lanes replace the old ID-mux LIVE
@@ -3092,7 +3156,6 @@ always_comb begin
     ex_result.pr_we         = idex.pr_we || idex.pr_link;
     ex_result.pr_data       = idex.pr_link ? idex.pc + 32'd4 : alu_result;
     ex_result.ctrl_dst      = idex.ctrl_dst;
-    ex_result.ctrl_data     = alu_result;
     ex_result.t_we          = alu_t_we;
     ex_result.t_data        = ar_late ? arith_t_value : t_ex;
     ex_result.s_we          = idex.s_write_decode;
@@ -3425,7 +3488,7 @@ wire            rte_pre_wb = (ifid.valid  && id_decode.event_rte) ||
                              (exma.valid && exma.event_rte);
 wire            bank1_nx  = (rte_pre_wb || rte_wr_wb || o_RTE_VALID)
                                         ? (i_SSR[30] && i_SSR[29]) :
-                            sr_wr_wb    ? (mawb.ctrl_data[30] && mawb.ctrl_data[29]) :
+                            sr_wr_wb    ? (mawb.gpr0_data[30] && mawb.gpr0_data[29]) :
                                           gpr_active_bank1;
 
 //r_bank1 declared at the GPR section; SR resets to MD=1/RB=1 (ctrl_reg 32'h7000_00F0).
@@ -3764,7 +3827,6 @@ always_comb begin
     ma_result.pr_we         = exma.pr_we;
     ma_result.pr_data       = exma.mem_op == MEM_LOAD ? d_rsp_rdata : exma.pr_data;
     ma_result.ctrl_dst      = exma.ctrl_dst;
-    ma_result.ctrl_data     = exma.mem_op == MEM_LOAD ? d_rsp_rdata : exma.ctrl_data;
     ma_result.t_we          = exma.t_we;
     ma_result.t_data        = exma.t_data;
     ma_result.s_we          = exma.s_we;
@@ -3781,6 +3843,10 @@ always_comb begin
             ma_result.fpu_op = FOP_NONE;
             ma_result.t_we   = 1'b1;
             ma_result.t_data = fcmp_t;
+        end
+        else if(ma_dbl) begin                                //double precision: FTRC's FPUL, the others' pair
+            ma_result.gpr0_data = dpu_res[31:0];
+            ma_result.fpu_op    = ma_dtrc ? FOP_DATA : FOP_INT;
         end
         else if(fpu_bg_op) ma_result.fpu_op = FOP_NONE;     //the result comes from the background
         else ma_result.fpu_op = FOP_DATA;
@@ -3824,6 +3890,8 @@ always_comb begin
     ma_result.fw_pair = exma.inst[3:0] == 4'hC && fw_sz;
     ma_result.fw_ie   = fwi_half(exma.inst, fw_sz, fw_pr, 1'b0);
     ma_result.fw_io   = fwi_half(exma.inst, fw_sz, fw_pr, 1'b1);
+    ma_result.fw_dbl  = fw_dbl_of(exma.inst);
+    ma_result.fw_mvw  = fw_mvw_of(exma.inst);
     ma_result.fw_he   = !ma_result.fault &&
                         ((ma_result.fpu_op == FOP_DATA && !ma_result.fpu_dst[5] && !ma_result.fpu_dst[0]) ||
                          (ma_result.fpu_op == FOP_INT && ma_result.fw_ie));
@@ -3871,13 +3939,12 @@ wire            div_cf       = bgd_busy && (ma_vec || exma.inst[11:8] == bgd_dst
 //read the registers themselves, and not a division (the divider has no such bypass).
 wire            main_wr_now  = bgf_wr && !bgf_dst[5];
 wire            fpu_go       = fpu_arith_ma && !fpu_started && (!bgf_busy || (main_wr_now && !ma_vec)) && !ma_div &&
-                               !div_cf && !ma_fcmp;
+                               !div_cf && !ma_fcmp && !ma_dbl;
 //FCMP/EQ and FCMP/GT (2026-12-05) compare in MA, from the register file's reads, without the unit (it took two clocks
 //there): once no result is in the main unit's background and no division writes one of their registers, all their
 //operands are in the file (fcmp_ok). Their T leaves MA with the packet into the running T (r_t).
 wire            ma_fcmp      = fpu_is_fcmp(exma.inst);
 logic           fc_wbhit_q;     //WB writes one of this FCMP's registers in its first MA clock (below, at fc_a)
-wire            fcmp_ok      = (!bgf_busy || main_wr_now) && !div_cf && !fc_wbhit_q;   //(the written result forwarded: fpu_opnd)
 wire    [2:0]   id_fc_m      = idex.inst[7:5], id_fc_n = idex.inst[11:9];
 wire            ex_fc_wr     = exma.valid &&
                                ((exma.fpu_op == FOP_DATA && !exma.fpu_dst[5] &&
@@ -3887,6 +3954,33 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) fc_wbhit_q <= 1'b0;
     else         fc_wbhit_q <= ex_advance && idex.fpu_op == FOP_ARITH && fpu_is_fcmp(idex.inst) && ex_fc_wr;
 end
+wire            fcmp_sok     = (!bgf_busy || main_wr_now) && !div_cf && !fc_wbhit_q;   //(the written result forwarded: fpu_opnd)
+//FADD, FSUB, FMUL DRm,DRn, FLOAT FPUL,DRn, FCMP/EQ and FCMP/GT DRm,DRn and FTRC DRn,FPUL with PR = 1 (2026-12-14,
+//Faster Than Speed) go to sh4_dpu.sv (u_dpu, below), never to the single units: they hold MA from a clock the file is
+//quiet (ma_quiet: no unit has a result to write, WB writes no FPU register; the unit takes the pairs the ports had
+//then, nothing forwarded) until the unit's fin; the result leaves with the packet: FTRC's into FPUL as FOP_DATA, an
+//FCMP's T (dpu_t) by a way of its own into the running T (t_dfc_we) and SR.T (o_SR_T), the others' pair as a WB move
+//(FOP_INT, written from dpu_res: wb_dbl). Nothing of it is on the single FCMP's T, WB's move word or the ports' paths,
+//the 73.6 MHz worst paths (20261214c seed 13 missed the CPU clock by 0.444 ns with a double compare's mux after
+//fcmp_res). PR is the instruction's own: an FPSCR writer holds it in ID until the writer is in WB, so FPSCR has the new
+//PR by the time it is in MA.
+wire            ma_pr        = fpscr_r[19];
+wire            ma_quiet     = !bgf_busy && !bgd_busy && !wb_he && !wb_ho;
+wire            ma_dbl       = ma_pr && (exma.inst[3:0] <= 4'h2 || exma.inst[3:1] == 3'b010 ||
+                                         (exma.inst[3:0] == 4'hD && exma.inst[7:5] == 3'b001));
+wire            ma_dtrc      = exma.inst[3:0] == 4'hD && exma.inst[4];
+logic           dpu_busy, dpu_fin, dpu_t;
+logic   [63:0]  dpu_res;
+wire            dpu_go       = fpu_arith_ma && ma_dbl && ma_quiet && !dpu_busy && !dpu_fin && !fpu_kill;
+wire            dpu_cpl      = fpu_arith_ma && ma_dbl && dpu_fin;
+//(wb_f's premise, above: no single-precision FPU reader in MA while PR = 1; FSCA reads FPUL only)
+// synthesis translate_off
+always_ff @(posedge i_CLK)
+    if(i_RST_n && exma.valid && !exma.fault && exma.fpu_op == FOP_ARITH && fpscr_r[19] && !ma_dbl &&
+       exma.inst[7:0] != 8'hFD)
+        $fatal(1, "int_pipe: a single-precision FPU reader in MA with FPSCR.PR = 1: inst=%04x", exma.inst);
+// synthesis translate_on
+wire            fcmp_ok      = fcmp_sok && !ma_pr;                     //a double FCMP completes by dpu_cpl
 wire            div_go       = fpu_arith_ma && ma_div && !bgf_busy && !bgd_busy;
 wire            div_bg_go    = !fpu_kill && div_go;
 wire            bgd_kill     = bgd_armed && i_REDIRECT_VALID;
@@ -3985,8 +4079,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         //(the packet in MA stays there unless a unit takes it or it is an FCMP comparing; a division's result
         //written this clock is not in the operands the units latch: they read again)
         //(the main unit latches in every clock, busy or not)
-        fpu_pre <= (op_ma ? !fpu_go && !div_go && !(ma_fcmp && fcmp_ok) : ex_advance && !ex_stale) && !bgd_wr;
-        div_pre <= !div_busy && (op_ma ? !fpu_go && !div_go && !(ma_fcmp && fcmp_ok) : ex_advance && !ex_stale) && !bgd_wr;
+        fpu_pre <= (op_ma ? !fpu_go && !div_go && !(ma_fcmp && fcmp_ok) && !dpu_cpl : ex_advance && !ex_stale) && !bgd_wr;
+        div_pre <= !div_busy && (op_ma ? !fpu_go && !div_go && !(ma_fcmp && fcmp_ok) && !dpu_cpl : ex_advance && !ex_stale) && !bgd_wr;
     end
 end
 logic   [3:0]   fpu_opc;
@@ -4025,10 +4119,18 @@ wire    [4:0]   fc_rb = {ma_fb, ma_fn};
 //first MA clock nothing new is in WB behind it.
 wire    [31:0]  fc_a  = fpu_opnd(fc_ra, fpu_fvm[32 * ma_fm[1:0] +: 32], op_bgwr && !bgf_dst[5], bgf_dst, fpu_res, 128'd0);
 wire    [31:0]  fc_b  = fpu_opnd(fc_rb, fpu_fvn[32 * ma_fn[1:0] +: 32], op_bgwr && !bgf_dst[5], bgf_dst, fpu_res, 128'd0);
-wire            fcmp_t = fcmp_res(fc_a, fc_b, exma.inst[0]);
+//the doubles: DRm, DRn as {FR(2k), FR(2k+1)} of their FVs (the first, high word even), for u_dpu
+wire    [63:0]  dc_a   = {fpu_fvm[64 * ma_fm[1] +: 32], fpu_fvm[64 * ma_fm[1] + 32 +: 32]};
+wire    [63:0]  dc_b   = {fpu_fvn[64 * ma_fn[1] +: 32], fpu_fvn[64 * ma_fn[1] + 32 +: 32]};
+logic   [63:0]  dc_ra, dc_rb;           //the pairs as the ports had them a clock ago: u_dpu's operands
+always_ff @(posedge i_CLK) begin
+    dc_ra <= dc_a;
+    dc_rb <= dc_b;
+end
+wire            fcmp_t = fcmp_res(fc_a, fc_b, exma.inst[0]);       //single precision only (a double's T: dpu_t)
 // synthesis translate_off
 always_ff @(posedge i_CLK) begin
-    if(i_RST_n && fpu_arith_ma && ma_fcmp && fcmp_ok && (fc_a !== fpu_a || fc_b !== fpu_b))
+    if(i_RST_n && fpu_arith_ma && ma_fcmp && fcmp_ok && !ma_pr && (fc_a !== fpu_a || fc_b !== fpu_b))
         $fatal(1, "an FCMP's operands through the vector ports differ from the scalar port's: inst=%04x", exma.inst);
 end
 // synthesis translate_on
@@ -4089,6 +4191,26 @@ sh4_fpu #(.DIVU(1'b1)) u_fdiv (
     .res    (div_res),
     .res4   (),
     .t      ()
+);
+//The double-precision unit (ma_dbl, above): its operands from the FCMP's two vector ports, as they were in its start
+//clock (dc_ra = DRm, dc_rb = DRn, the register FLOAT writes and FTRC reads: it takes them a clock after start, off the
+//ports' paths) and FPUL (in that clock too: a writer in WB at start has committed); fin is taken as the packet leaves
+//MA (dpu_cpl), and the result stays in dpu_res for WB in the clock after
+sh4_dpu u_dpu (
+    .clk    (i_CLK),
+    .rst    (!i_RST_n),
+    .start  (dpu_go),
+    .cancel (fpu_kill),
+    .ack    (dpu_cpl),
+    .op     (exma.inst[3:0] == 4'hD ? (exma.inst[4] ? 3'd6 : 3'd3) : exma.inst[2:0]),   //FTRC, FLOAT; FADD..FMUL, FCMP
+    .rm     (fpscr_r[0]),
+    .a      (dc_ra),
+    .b      (dc_rb),
+    .i      (fpul_r),
+    .busy   (dpu_busy),
+    .fin    (dpu_fin),
+    .t      (dpu_t),
+    .res    (dpu_res)
 );
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin
@@ -4951,7 +5073,14 @@ wire            t_rte    = ex_advance && idex.event_rte;
 wire            t_ex_we  = !i_REDIRECT_VALID && !t_rte && ex_advance && alu_t_we && !ar_late;
 wire            t_ar_we  = !i_REDIRECT_VALID && !t_rte && ex_advance && ar_late;
 wire            t_ma_we  = ma_complete && exma.valid && !exma.fault && !wb_fault_pending && ma_result.t_we;
-wire            t_fc_we  = !i_REDIRECT_VALID && !t_rte && t_ma_we && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst);
+wire            t_fc_we  = !i_REDIRECT_VALID && !t_rte && t_ma_we && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst) &&
+                           !ma_pr;
+//a double FCMP's T (u_dpu's register, dpu_t) with the rest, off fcmp_t's way (upstream 2026-12-14)
+wire            t_dfc_we = t_ma_we && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst) && ma_pr;
+//the byte RMW's T (TST.B, TAS.B) as ma_result has it, but not through ma_result.t_data, which holds an FCMP's T too
+//(upstream 2026-12-17)
+wire            rmw_t    = exma.byte_op == BYTE_TST ? (ma_first_value[7:0] & exma.mac_b[7:0]) == 8'd0 :
+                           exma.byte_op == BYTE_TAS ? ma_first_value[7:0] == 8'd0 : exma.t_data;
 //2026-12-14 (115.7 MHz): an FCMP's T goes into the running T a clock after it leaves MA (fcq_*: registered), not at
 //the edge it leaves: the register file read, its forwards, the compare and the T order were the worst path. No T
 //reader sees the difference: one waits in ID while the FCMP is in EX or MA (id_hazard_early), so it reaches EX a
@@ -4996,7 +5125,8 @@ generate for(g_rl = 0; g_rl < 4; g_rl = g_rl + 1) begin : g_adv_rail
     wire t_ex_we_r = !i_REDIRECT_VALID && !t_rte_r && ex_advance_r && alu_t_we && !ar_late;
     wire t_ma_we_r = MC && exma.valid && !exma.fault && !wb_fault_pending && ma_result.t_we;
     wire t_base_r  = i_REDIRECT_VALID ? i_SR[0] : t_rte_r ? i_SSR[0] :
-                     (t_ma_we_r && exma.mem_op == MEM_RMW) ? ma_result.t_data :
+                     (t_ma_we_r && exma.mem_op == MEM_RMW) ? rmw_t :
+                     (t_ma_we_r && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst) && ma_pr) ? dpu_t :
                      fcq_we ? fcq_t : arq_we ? arq_t :
                      (!exma.valid && !mawb.valid) ? i_SR[0] : r_t;
     (* keep *) wire t_pre_r    = t_ex_we_r ? t_ex_rest : t_base_r;
@@ -5069,11 +5199,14 @@ always_comb begin
         if(!exma.valid && !mawb.valid) r_t_ref = i_SR[0];
         if(ma_complete && exma.valid && !exma.fault && !wb_fault_pending &&
            (exma.mem_op == MEM_RMW || (exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst))) && ma_result.t_we)
-            r_t_ref = ma_result.t_data;
+            r_t_ref = (exma.mem_op != MEM_RMW && ma_pr) ? dpu_t : ma_result.t_data;
         if(ex_advance && alu_t_we) r_t_ref = alu_t_value;
         if(ex_advance && idex.event_rte) r_t_ref = i_SSR[0];
     end
 end
+//the T an EX reader takes is never one a single FCMP's late deposit is still to change (see fcq_we)
+pd_route_t      pd_ex_ref;
+assign          pd_ex_ref = pd_route(idex.inst);
 always_ff @(posedge i_CLK) begin
     if(i_RST_n && cen && ex_advance && alu_t_we && !ar_late && t_ex !== alu_t_value)
         $fatal(1, "EX's T differs from the selector's: t_ex=%b alu_t_value=%b alu_op=%0d", t_ex, alu_t_value, idex.alu_op);

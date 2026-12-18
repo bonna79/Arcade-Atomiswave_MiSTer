@@ -12,7 +12,13 @@
     <part name="bios0.ic23" crc="719b2b0b" offset="0x7B2"/>
   </rom>
   <rom index="2" zip="xtrmhnt2.zip" md5="none" address="0x24040000">
-    <part name="610-0752.u3" crc="bab6182e"/>
+    <part name="610-0752.u3" crc="bab6182e" length="0x240D2"/>
+    <part>6D 04</part>
+    <part name="610-0752.u3" crc="bab6182e" offset="0x240D4" length="0x78638"/>
+    <part>8A 2A</part>
+    <part name="610-0752.u3" crc="bab6182e" offset="0x9C70E" length="0x2EE6BA"/>
+    <part>29 D8</part>
+    <part name="610-0752.u3" crc="bab6182e" offset="0x38ADCA"/>
     <part name="610-0752.u1" crc="3086bc47"/>
   </rom>
   <rom index="2" zip="xtrmhnt2.zip" md5="none" address="0x26040000">
@@ -30,6 +36,6 @@
   <!-- the backup SRAM (settings, scores) from and to config/nvram/<this file name>.nvm, before the header -->
   <nvram index="4" size="131072"/>
   <rom index="1" md5="none" address="0x24000000">
-    <part>41 57 47 31 2A 00 00 00 00 00 00 08 01 00 00 00 78 74 72 6D 68 6E 74 32 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
+    <part>41 57 47 31 2A 00 00 00 00 00 00 08 09 00 00 00 78 74 72 6D 68 6E 74 32 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</part>
   </rom>
 </misterromdescription>

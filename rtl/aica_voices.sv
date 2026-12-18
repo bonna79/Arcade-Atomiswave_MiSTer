@@ -97,24 +97,14 @@ module aica_voices (
     localparam logic [292:0] S_INIT = {17'd0, 10'd0, 16'd0, 16'd0, 16'd0, 15'd0, 15'd0, 1'b0, 32'd0, 32'h03ff_0000, 32'd0,
                                        2'd3, 2'd0, 29'd0, 20'd0, 20'd0, 10'd0, 8'd0};
     logic [292:0] sram [0:63];
-    logic [292:0] sq, sd;
+    logic [292:0] sq;
     logic        s_we;
     logic [5:0]  sw_a;                      // the voice the store writes (the sequencer has moved on)
     logic [63:0] s_lpd;
-    always_ff @(posedge clk) begin
-        if (init) sram[ic] <= S_INIT;
-        else if (s_we) sram[sw_a] <= sd;
-        sq <= sram[v];
-    end
     // the monitor's copies: {aegv[31:16], aegs, ca[15:0]} and {LEA, LSA}, read at mslc
     logic [33:0] mram [0:63];
     logic [33:0] mq;
     logic [31:0] lq;
-    always_ff @(posedge clk) begin
-        if (init) mram[ic] <= {16'h03ff, 2'd3, 16'd0};
-        else if (s_we) mram[sw_a] <= {sd[154:139], sd[90:89], sd[291:276]};   // aegv[31:16], aegs, ca[15:0]
-        mq <= mram[mslc];
-    end
     bram_be #(.W(32), .D(64)) u_lra (.clk, .we(init || (wreg && (wi == 5'd2 || wi == 5'd3))), .wa(init ? ic : wv),
         .be(init ? 4'hF : (wi == 5'd2) ? {2'b00, wbe} : {wbe, 2'b00}), .wd(init ? 32'd0 : {wdata, wdata}), .ra(mslc), .rq(lq));
 
@@ -142,6 +132,18 @@ module aica_voices (
     logic [9:0]  lcnt;
     logic [7:0]  lst;
     logic        lfo_now_rel, lfo_now_res;
+    // The store writes these registers themselves, the clock after Q_STORE (Q_NEXT or Q_DONE, which change none of
+    // them), and so does the clearing loop: reset sets them to S_INIT and nothing changes them until it ends (2026-12-17,
+    // room: no 293-bit copy, sd, and no choice between it and S_INIT in front of the memories)
+    wire  [292:0] s_st = {ca, frac, s0, s1, lsp, q, lsq, inl, noise, aegv, fs, aegs, fegs, fegv, p1, p2, lcnt, lst};
+    always_ff @(posedge clk) begin
+        if (init || s_we) sram[init ? ic : sw_a] <= s_st;
+        sq <= sram[v];
+    end
+    always_ff @(posedge clk) begin
+        if (init || s_we) mram[init ? ic : sw_a] <= {aegv[31:16], aegs, ca[15:0]};
+        mq <= mram[mslc];
+    end
 
     // what the registers mean, and the LFO (with this voice's pending reload)
     logic [9:0]  g_lcnt;
@@ -225,16 +227,25 @@ module aica_voices (
 
     // a voice's arithmetic
     logic        d_start, d_done, d_rel, d_dis;
-    logic signed [31:0] d_ol, d_or, d_od, d_fs, d_aegv;
+    // (the outputs kept by name for sim/aica/tb_aicawave.cpp, which reads them: aica_vdp drives them from narrower
+    // registers now, and Verilator would fold them away)
+    logic signed [31:0] d_ol /*verilator public_flat_rd*/;
+    logic signed [31:0] d_or /*verilator public_flat_rd*/;
+    logic signed [31:0] d_od /*verilator public_flat_rd*/;
+    logic signed [31:0] d_fs, d_aegv;
     logic signed [19:0] d_p1, d_p2;
     logic [1:0]  d_aegs, d_fegs;
     logic [28:0] d_fegv;
     wire  [31:0] aeg_rate = (aegs == 2'd0) ? g_att : (aegs == 2'd1) ? g_d1 : (aegs == 2'd2) ? g_d2 : g_rr;
+    // The filter envelope's target: FLV1 .. FLV4 in attack, decay 1, decay 2 and release, as voice.h's fegStep has it.
+    // The index was a 2-bit sum, so in release (3 + 1) it wrapped to FLV0 and FLV4 went unused (2026-12-17, the owner
+    // approved the fix)
+    wire  [12:0] feg_tgt = g_flv[3'(fegs) + 3'd1];
     aica_vdp u_dp (
         .clk(clk), .rst(rst), .start(d_start), .s0(s0), .s1(s1), .fp(frac), .feg_on(g_fegon), .feg_val(fegv), .q(g_q),
         .prev1(p1), .prev2(p2), .fsave(fs), .voff(g_voff), .alfo(g_alfo), .aeg_val(aegv), .att_l(g_attl), .att_r(g_attr),
         .att_d(g_attd), .aeg_state(aegs), .aeg_rate(aeg_rate), .decay2(g_decay2), .lpslnk(g_lpslnk), .feg_state(fegs),
-        .feg_rate(g_fegr[fegs]), .feg_tgt(g_flv[fegs + 2'd1]),
+        .feg_rate(g_fegr[fegs]), .feg_tgt(feg_tgt),
         .done(d_done), .o_l(d_ol), .o_r(d_or), .o_d(d_od), .n_prev1(d_p1), .n_prev2(d_p2), .n_fsave(d_fs),
         .n_aeg_val(d_aegv), .n_aeg_state(d_aegs), .n_release(d_rel), .n_disable(d_dis), .n_feg_val(d_fegv),
         .n_feg_state(d_fegs)
@@ -283,6 +294,10 @@ module aica_voices (
     logic        off_after;
     logic        kyonb_clr;
     logic        d_got, t_got;              // the arithmetic's and the step's done, in Q_DPW
+    // the direct mix in 22 bits, sign-extended out: 64 voices of -32768 .. 32767 (2026-12-17, room)
+    logic signed [21:0] mxl, mxr;
+    assign mixl = 32'(mxl);
+    assign mixr = 32'(mxr);
 
     always_ff @(posedge clk) begin
         // A register write may come in any clock (the ARM's driver writes whenever it runs), the one that loads its
@@ -303,6 +318,7 @@ module aica_voices (
             qs <= Q_IDLE; kyonb <= 64'd0; lfo_rel <= {64{1'b1}}; lfo_res <= 64'd0; lfore <= 64'd0;
             for (int i = 0; i < 64; i++) pend[i] <= P_NONE;
             s_lpd <= 64'd0; env <= 64'd0; init <= 1'b1; ic <= 6'd0; lps_hit <= 1'b0;
+            {ca, frac, s0, s1, lsp, q, lsq, inl, noise, aegv, fs, aegs, fegs, fegv, p1, p2, lcnt, lst} <= S_INIT;
         end else if (init) begin
             ic <= ic + 6'd1;
             if (ic == 6'd63) init <= 1'b0;
@@ -325,7 +341,7 @@ module aica_voices (
             case (qs)
                 Q_IDLE: if (sample || owed != 2'd0) begin
                     if (!sample) owed <= owed - 2'd1;
-                    mixl <= 32'sd0; mixr <= 32'sd0;
+                    mxl <= 22'sd0; mxr <= 22'sd0;
                     for (int i = 0; i < 16; i++) mixs[i] <= 32'sd0;
                     v <= 6'd0; qs <= Q_NEXT;
                 end
@@ -394,12 +410,12 @@ module aica_voices (
                     if (d_done) d_got <= 1'b1;
                     if (t_done) t_got <= 1'b1;
                     if ((d_got || d_done) && (t_got || t_done)) begin
-                        logic signed [31:0] ol, orr;
+                        logic signed [15:0] ol, orr;    // (2026-12-17, room: aica_vdp's 16-bit outputs; d_od >>> 4 too)
                         p1 <= d_p1; p2 <= d_p2; fs <= d_fs; aegv <= d_aegv; aegs <= d_aegs; fegv <= d_fegv; fegs <= d_fegs;
                         mixs[g_isel] <= mixs[g_isel] + d_od;
-                        ol = d_ol; orr = d_or;
-                        if (ol + orr == 32'sd0 && !dsp_on) begin ol = d_od >>> 4; orr = d_od >>> 4; end
-                        mixl <= mixl + ol; mixr <= mixr + orr;
+                        ol = 16'(d_ol); orr = 16'(d_or);
+                        if (17'(ol) + 17'(orr) == 17'sd0 && !dsp_on) begin ol = 16'(d_od >>> 4); orr = 16'(d_od >>> 4); end
+                        mxl <= mxl + 22'(ol); mxr <= mxr + 22'(orr);
                         if (d_rel || d_dis) kyonb_clr <= 1'b1;
                         if (d_dis) begin en <= 1'b0; ca <= '0; qs <= Q_STORE; end
                         else begin
@@ -418,7 +434,6 @@ module aica_voices (
                 end
                 Q_STORE: begin
                     s_we <= 1'b1; sw_a <= v;
-                    sd <= {ca, frac, s0, s1, lsp, q, lsq, inl, noise, aegv, fs, aegs, fegs, fegv, p1, p2, lcnt, lst};
                     s_lpd[v] <= (lpx || lpc_v) ? lpe : lpd;
                     lps_hit <= 1'b1; lps_v <= v; lps_e <= lpe;
                     env[v] <= en;

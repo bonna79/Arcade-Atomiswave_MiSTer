@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """mkmra.py <out dir>: a set of .mra files for each build of the core (SETS: the DV1 build's in <out dir>/_DV1/,
 its <rbf> AtomiswaveDV1), each with an .mra for the 28 games (and the six clones in
-_alternatives/_<the parent's name>/; the ten preliminary games in _preliminary/, a clone of one in
+_alternatives/_<the parent's name>/; the two preliminary games in _preliminary/, a clone of one in
 _preliminary/_alternatives/), so that Main_MiSTer loads them from your MAME 0.289 zips
 (games/mame/<game>.zip and awbios.zip, merged or split) with no converted image.
 
@@ -25,6 +25,10 @@ the .nvm just loaded was wiped: no settings or scores kept. The `bf` at 0x7B0 ma
 the same-cartridge path, as a MAME machine does from its second boot on (MiSTer keeps an .nvm per game, so a new
 game's SRAM is the core's clear, all zero, which is what the BIOS's clear leaves).
 
+Two games' cartridges carry patches the same way (CART_PATCHES, 2026-12-16), encrypted for their place with
+awcrypt.py: Extreme Hunting 2 past its network-board check (Flycast's patches), and Sports Shooting USA's gun tables
+when its own calibration has not been done.
+
 mkmra.py --check <MAME ROM dir> <game> <image.aw>: loads the game's .mra as Main_MiSTer would (in Python) and compares
 every byte written with an image mkgame.py made.
 """
@@ -37,6 +41,7 @@ import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mkgame import GAMES, BIOS, PARENT  # noqa: E402
+from awcrypt import encrypt  # noqa: E402
 
 NAMES = {
     'anmlbskt': 'Animal Basket', 'ggisuka': 'Guilty Gear Isuka', 'kofnw': 'The King of Fighters NeoWave',
@@ -56,11 +61,18 @@ NAMES = {
     'anmlbskta': 'Animal Basket (19 Jan 2005)', 'basschalo': 'Sega Bass Fishing Challenge',
 }
 # Preliminary (in _preliminary/, their clones in _preliminary/_alternatives/_<the parent's name>/): games not tested
-# for play yet, most of them made for a controller the core does not have yet (a gun, a wheel, a fishing reel), and
-# Block Pong-Pong (play slowish); they boot and run their attract. Dirty Pigskin Football is in the main folder since
-# 2026-12-06 (the owner's test: it plays, slowly).
-PRELIM = {'basschal', 'xtrmhunt', 'xtrmhnt2', 'rangrmsn', 'claychal', 'sprtshot', 'ftspeed', 'maxspeed',
-          'vfurlong', 'blokpong'}
+# for play yet, most of them made for a controller the core does not have yet (a gun, a wheel, a fishing reel); they
+# boot and run their attract. Dirty Pigskin Football is in the main folder since 2026-12-06 (the owner's test: it plays,
+# slowly), Block Pong-Pong since 2026-12-16 (with its paddles; its logo right in 240p since build 20261215b), Maximum
+# Speed since 2026-12-16 (the owner played it, with the wheel set up on its controller setting screen), Extreme Hunting
+# since 2026-12-16 (the owner's test: its aim right with the gun tables of 2026-12-14), Ranger Mission since 2026-12-16
+# (the owner's test: its aim and play right, slowly), Victory Furlong since 2026-12-16 (it runs, slowly; a touch-screen
+# game, and the core has no touch panel: the owner's call), Sports Shooting USA since 2026-12-16 (the owner's
+# two-player game: both players' shots where aimed, with its calibration patch), Extreme Hunting 2 and Sega Clay
+# Challenge since 2026-12-18 (the owner's test of build 20261217b: both work; Extreme Hunting 2 with its cartridge
+# patches, slow in heavy 3D scenes; Clay Challenge with its own gun calibration), Faster Than Speed since 2026-12-18
+# (the owner's test: its race and wheel right, at about two-thirds of its speed).
+PRELIM = {'basschal'}
 
 
 # each build's set: its folder under <out dir> and its core's name (the rbf's name up to "_<date>")
@@ -74,7 +86,9 @@ def folder(out, game):
     return os.path.join(d, '_alternatives', '_' + NAMES[parent]) if game in PARENT else d
 # Each game's buttons, cabinet button 1 to 5 (the core's A to E: Atomiswave SHOT1-3 and SHOT4-5), with a default
 # place on a pad for each (MiSTer's names: A right, B bottom, X top, Y left). The MRA's <buttons> names them in the
-# OSD and hides the others ("-"): only what the game uses can be mapped. From flycast's per-game input names,
+# OSD and hides the others ("-"): only what the game uses can be mapped. MiSTer gives the defaults to the shown names
+# in turn, so a "-" has no default (Maximum Speed's had one until 2026-12-14: its gas was on Y and Start on B, the
+# owner's report that no button worked). From flycast's per-game input names,
 # the publishers' panel pictures and manuals (docs/core.md lists the sources).
 # Not listed: no reliable source (the core's A to E stay). A game with no buttons has only Start and Coin (its
 # controller, a wheel, gun, trackball or touch panel, is not in the core yet).
@@ -98,7 +112,7 @@ BUTTONS = {
     'xtrmhunt': (('Trigger', 'Pump'), ('A', 'B')), 'xtrmhnt2': (('Trigger', 'Pump'), ('A', 'B')),
     'rangrmsn': (('Trigger', 'Pump'), ('A', 'B')), 'claychal': (('Trigger', 'Pump'), ('A', 'B')),
     'sprtshot': (('Trigger', 'Pump'), ('A', 'B')), 'ftspeed': (('Boost', 'Gas', 'Brake'), ('Y', 'A', 'B')),
-    'blokpong': ((), ()), 'maxspeed': (('-', 'Gas', 'Brake'), ('Y', 'A', 'B')), 'salmankt': ((), ()), 'vfurlong': ((), ()),
+    'blokpong': ((), ()), 'maxspeed': (('-', 'Gas', 'Brake'), ('A', 'B')), 'salmankt': ((), ()), 'vfurlong': ((), ()),
     # no reliable description of their controls: the core's own names and places, so that Test and Service have no
     # default place here either (as in every other game's MRA)
     'anmlbskt': (('A', 'B', 'C', 'D', 'E'), ('A', 'B', 'X', 'Y', 'R')),
@@ -110,15 +124,26 @@ BUTTONS = {
 # The header's fourth word, the game's controls for the core (Atomiswave.sv's hdr_flags): bit 0 the light-gun games
 # (guns on Maple buses 2 and 3, flycast's createAtomiswaveDevices; rtl/aw_guns.sv); bits 2:1 the games that read
 # analogue axes from controllers on buses 2 and 3: 1 paddles (Block Pong-Pong), 2 a wheel and pedals (the driving
-# games; the pedals are buttons 2 and 3). A clone has its parent's.
+# games; the pedals are buttons 2 and 3); bit 3 the gun games whose gun library takes its 15 kHz table in every video
+# mode (rtl/holly_pvr.sv: the place the gun reports); bit 5 Sega Clay Challenge, which sets the gun tables to its own
+# calibration (holly_pvr.sv: its default for the 31 kHz mode; the owner saw its shots up and right of the aim with the
+# 15 kHz table, 2026-12-16); bit 4 the games that run slower with the elastic vblank
+# (holly_pvr.sv), so the core keeps the vblank interrupt on time for them: they draw a picture every two interrupts,
+# and an interrupt held for the scene stretches both (board, attract, 2026-12-16: Metal Slug 6's frame counter 40.5 a
+# second without it, 21 to 27 with it; Dirty Pigskin 34.4 and 28.0; NeoGeo Battle Coliseum's intro stutters with it,
+# the owner's test of 2026-12-18, smooth with the OSD's Off). A clone has its parent's.
 GUNS = {'xtrmhunt', 'xtrmhnt2', 'rangrmsn', 'claychal', 'sprtshot'}
+GUNS_15K = {'xtrmhunt', 'xtrmhnt2'}
+GUNS_OWN = {'claychal'}
 PADDLES = {'blokpong'}
 WHEELS = {'ftspeed', 'maxspeed'}
+NO_ELASTIC = {'mslug6', 'dirtypig', 'ngbc'}
 
 
 def flags(game):
     g = PARENT.get(game, game)
-    return 1 if g in GUNS else 2 if g in PADDLES else 4 if g in WHEELS else 0
+    f = (9 if g in GUNS_15K else 33 if g in GUNS_OWN else 1) if g in GUNS else 2 if g in PADDLES else 4 if g in WHEELS else 0
+    return f | (16 if g in NO_ELASTIC else 0)
 
 
 def buttons(game):
@@ -137,6 +162,70 @@ CART = BASE + 0x40000
 BIOS_PATCH = (0x7B0, bytes([0x09, 0x00]))  # the BIOS's `bf 0x7C4` (8B 08) at 0x7B0 made a `nop`: see the top
 PIECE = 0x2000000                       # at most 32 MB in one <rom>
 FILL_UNIT = 256                         # a filled gap: this many literal bytes, repeated
+
+
+def _at(load, ram):
+    """the cartridge byte offset of RAM address ram in a program the game loads from cartridge offset load to
+    0x8C010000"""
+    return load + ram - 0x8C010000
+
+
+# Cartridge patches (2026-12-16), each (cartridge byte offset, plaintext SH-4 words): written into the .mra encrypted
+# for the word's place (awcrypt.py), as <part>s that split the ROM file around them, as the BIOS patch does. The
+# programs as awcrypt.py decrypts them, checked against the board's and Flycast's main RAM.
+SS_DEFAULT = (427, 695, 993, 100, 300, 437)
+CART_PATCHES = {
+    # Extreme Hunting 2 waits for a network board ("ERROR OCCURRED, 100 NETBD NOT RESPOND"); Flycast's two patches
+    # for it (core/cheats.cpp, "Fixed BOOT strapper"), made in the ROM:
+    'xtrmhnt2': [
+        # its boot program (cartridge 0x100, at 0x8C010000) runs a start-up state machine (0x8C033F70, the state at
+        # 0x8C067B04); state 0 calls the network board's start (0x8C035790) and takes what it returns as the next
+        # state: its `jsr @r1` made `mov #1,r0`, straight to state 1 (Flycast sets the state 0 to 1)
+        (_at(0x100, 0x8C033FD2), [0xE001]),
+        # the game (cartridge 0x300100, at 0x8C010000): state 2 of its check (0x8C09ACB0) branches to "not
+        # acceptable by main board"; the `bra` made a `nop`, as Flycast does
+        (_at(0x300100, 0x8C09ACC8), [0x0009]),
+        # the BINary Loader (cartridge 0x80100, at 0x8CF00100) keeps a memory pool over 0x8C010000-0x8CF00000 and
+        # writes a pool link over the loaded game's first word (0x8C9378C0, the board's RAM); Flycast puts the word
+        # back each frame ("fix boot"). The pool's start (its literal at 0x8CF1C70C) made 0x8C010020: the link then
+        # lands in the game's padding (0x8C010014-0x8C01002F, which its branch at 0x8C010010 jumps over)
+        (0x80100 + 0x8CF1C70C - 0x8CF00100, [0x0020]),
+    ],
+    # Sports Shooting USA sets the gun library's tables (0x8C03D7D8: player, dot, line, x, y) from its settings
+    # (0x8C24ACB8), which are all zero until its own calibration has been done in the test menu: every shot then
+    # lands in the middle (the owner's test, 2026-12-16). Its routine for it (0x8C028F34) picks the settings by the
+    # video cable (0x8C054A64: '1' a VGA cable, the core's PDTRA; '8' else, which the core never reports): the VGA
+    # part rewritten in its own and the other part's place, so that a player whose table is zero gets the tables the
+    # core's gun reports for the game's own calibration points, x -300, 0, 300 and y -220, 0, 150 (the 31 kHz
+    # table: dot 427, 695, 993, line 100, 300, 437; the owner's calibration on the MiSTercade measured these but one
+    # aim). The other cable's settings are not set any more (the library's own tables, as for the game's other
+    # cables).
+    'sprtshot': [
+        (_at(0x100, 0x8C028F66), [0x8934]),            # cable '8': bt to the end (0x8C028FD2)
+        (_at(0x100, 0x8C028F6C), [
+            0x3ACC, 0x3BCC,                             # add r12,r10 (y); add r12,r11 (x)
+            0x65D3, 0x7504, 0x6052, 0x6653, 0x2008,     # player 1: r5 = dot (+4); r0 = its first; r6 = r5; tst r0,r0
+            0x8F04, 0x7618,                             # bf/s 1f; add #24,r6 (line)
+            0xC70D, 0x6503, 0x6603, 0x760C,             # zero: mova default,r0; r5 = r0; r6 = r0 + 12
+            0x2FA6, 0x67B3, 0x4E0B, 0xE400, 0x7F04,     # 1: push y; r7 = x; jsr @r14; mov #0,r4; pop
+            0x65D3, 0x7510, 0x6052, 0x6653, 0x2008,     # player 2: r5 = dot (+16), as player 1's
+            0x8F04, 0x7618,
+            0xC705, 0x6503, 0x6603, 0x760C,
+            0x2FA6, 0x67B3, 0x4E0B, 0xE401, 0x7F04,
+            0xA00F, 0x0009] +                           # bra to the end (0x8C028FD2)
+            [w for v in SS_DEFAULT for w in (v & 0xFFFF, v >> 16)] +    # 0x8C028FB4: the default dot, line
+            [0x0009] * 3),
+    ],
+}
+
+
+def cart_patches(game):
+    """the game's cartridge patches as (byte offset, the bytes as the cartridge holds them)"""
+    key = GAMES[game][2]
+    out = []
+    for off, words in sorted(CART_PATCHES.get(game, [])):  # a clone's ROM is its own: none of its parent's
+        out.append((off, b''.join(struct.pack('<H', encrypt(w, (off >> 1) + i, key)) for i, w in enumerate(words))))
+    return out
 
 
 def segments(game):
@@ -213,10 +302,19 @@ def mra(game, core='AtomiswaveDV1'):
         for off, ln, part in pc:
             if part:
                 full = next(p[2] for p in parts if p[0] == part[0])
-                if ln < full:
-                    L.append('    <part name="%s" crc="%08x" length="0x%X"/>' % (part[0], part[1], ln))
-                else:
+                at = 0                                  # the file's bytes from here, then a patch, and on
+                for po, pb in [(o - off, b) for o, b in cart_patches(game) if off <= o < off + ln]:
+                    if po > at:
+                        L.append('    <part name="%s" crc="%08x"%s length="0x%X"/>' % (
+                            part[0], part[1], ' offset="0x%X"' % at if at else '', po - at))
+                    L.append('    <part>%s</part>' % hexbytes(pb))
+                    at = po + len(pb)
+                if at == 0 and ln == full:
                     L.append('    <part name="%s" crc="%08x"/>' % part)
+                elif at < ln:
+                    L.append('    <part name="%s" crc="%08x"%s%s/>' % (
+                        part[0], part[1], ' offset="0x%X"' % at if at else '',
+                        ' length="0x%X"' % (ln - at) if ln < full else ''))
             else:
                 L.append('    <part repeat="0x%X">%s</part>' % (ln // FILL_UNIT, fill_hex))
         L.append('  </rom>')
@@ -252,7 +350,12 @@ def check(romdir, game, image):
                     return d
         sys.exit('%s not found in %s' % (pname, zipnames))
 
-    img = open(image, 'rb').read()
+    img = bytearray(open(image, 'rb').read())           # the image has the BIOS and the cartridge as dumped
+    struct.pack_into('<I', img, 12, flags(game))        # and no controls' flags
+    q = 0x20000 + BIOS_PATCH[0]
+    img[q:q + len(BIOS_PATCH[1])] = BIOS_PATCH[1]
+    for o, b in cart_patches(game):
+        img[0x40000 + o:0x40000 + o + len(b)] = b
     root = ET.fromstring(mra(game))
     written = 0
     for rom in root.findall('rom'):
@@ -267,10 +370,7 @@ def check(romdir, game, image):
             else:
                 buf += bytes.fromhex(p.text.replace(' ', '')) * int(p.get('repeat', '1'), 0)
         o = addr - BASE
-        want = img[o:o + len(buf)]
-        if addr == BASE + 0x20000:  # the image has the BIOS as dumped
-            q = BIOS_PATCH[0]
-            want = want[:q] + BIOS_PATCH[1] + want[q + len(BIOS_PATCH[1]):]
+        want = bytes(img[o:o + len(buf)])
         if bytes(buf) != want:
             bad = next(i for i in range(len(buf)) if i >= len(want) or buf[i] != want[i])
             sys.exit('%s: <rom> at %08X differs from the image at byte %X' % (game, addr, bad))

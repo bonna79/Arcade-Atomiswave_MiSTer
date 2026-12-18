@@ -39,7 +39,7 @@ Shares of all instructions executed. The kinds:
   caches, copy-back, CCR 0x0105 in every game), so HS3's cache becomes the SH-4's.
 - **Store queues and PREF**: two 32-byte queues, flushed by PREF to the tile accelerator and to memory. Eleven games
   turn on the MMU only to map them (`workload.md`); one UTLB lookup on this path is all the MMU they need.
-- **Double precision**: none of the ten use it.
+- **Double precision**: none of the ten use it (one later game does, a little: "Double precision" below).
 
 The 3D games are different: FPU arithmetic is 8–21% of their instructions and FTRV runs up to 20,000 times a
 vblank (`workload.md`). The lean 3D core in `other_games.md` therefore needs a pipelined FPU, and its estimate
@@ -51,6 +51,46 @@ The ten games were run once more with the profiler counting FPSCR at every FPU a
 (`../work/awprof/tool`, interpreter, 2,400 vblanks each). Every one of them, at every such instruction: **0x00040000**.
 That is single precision (PR = 0), round to nearest (RM = 0), denormals as zero (DN = 1), no exceptions enabled.
 FSCHG switches SZ for the 64-bit moves around the arithmetic, but the arithmetic itself always sees the same mode.
+
+## Double precision: Faster Than Speed (2026-12-14)
+
+One game does set PR. Faster Than Speed, played past car select into a race, switches to double precision
+(FPSCR 0x000C0000) for a few instructions a frame in its race code (a number formatter and a floor-like routine), then
+back. The core had no double precision: its first such instruction, FCNVSD FPUL,DR2 at 0x8C09B3D6, was illegal, the
+game's handler returned to it, and the race never started (a black screen with the music track's caption; the board's
+debug log showed 5,700 illegal-instruction exceptions a field at that address). The attract demo's race has none.
+
+The profiler counted every F-group opcode run with PR = 1 (`opcodes_pr`, `../work/exp/awprof_pr.py`) over a 6,000-frame
+play: eight arithmetic opcodes, 1,027 times each, on DR0, DR2 and DR4 only: FCNVSD FPUL,DR2; FCMP/EQ DR2,DR4 and
+DR2,DR0; FCMP/GT DR0,DR2; FLOAT FPUL,DR2; FTRC DR2,FPUL; FMUL DR0,DR4; FSUB DR2,DR0. Every profiled run of every other
+game has none (`../work/exp/fpdscan.sh`). The core now does those operations, for any registers:
+
+- **FCNVSD** is a WB move: FPUL's single re-biased into DRn, exact (a denormal is zero, a NaN stays one).
+- **FADD, FSUB, FMUL, FLOAT, FCMP/EQ, FCMP/GT and FTRC** go to `rtl/sh4_dpu.sv`, a small iterative unit (a bit a
+  clock, one 57-bit adder: FMUL 59 clocks, FADD/FSUB up to 66, FCMP 2). It holds MA from a quiet clock (no unit has a
+  result to write, WB writes no FPU register) until its fin, and takes the pairs the FCMP's two vector ports had in
+  that clock, registered (`dc_ra`, `dc_rb`), nothing forwarded. FTRC's result goes to FPUL as a load would; an FCMP's
+  T (`dpu_t`) by a way of its own (`t_dfc_we` into the running T, SR.T in WB); the others' pair is written in WB as a
+  move (`wb_dbl`). FDIV, FMAC, FSQRT, FSRRA, FIPR and FTRV stay illegal with PR = 1, and FCNVDS is not done (no game
+  runs any of them); FABS and FNEG already worked on DRn's first word.
+- **Timing and room.** The first version (build 20261214c, seed 13) missed the CPU clock by 0.444 ns where the same
+  seed had met it before: a mux after the single FCMP's comparator for the double's T, the double's muxes after WB's
+  move word (forwarded to an FCMP in MA), and the unit and a double compare working straight off the vector ports, all
+  on or beside the 73.6 MHz worst paths. Now none of the double's logic is on them: its T comes in early (`t_base`),
+  WB's word from registers is made first and the file's move word chosen last (`wb_v_e`, `wb_v_o`), and the operands
+  are registered. The unit was 1,119 LUTs with three adders and a result register of eight sources, and int_pipe had a
+  64-bit compare of its own; the second unit has one adder, packs its result from its registers and does the compares
+  (yosys: 932 cells against 1,415).
+- The unit rounds as the chip does with DN = 1 (denormal operands zero, tiny results zero, nearest even or toward zero
+  by RM). `sim/sh4/tb_dpu.cpp` (`run_dpu.sh`) checks it against the PC's SSE2 doubles in that mode (MXCSR DAZ, FTZ and the
+  rounding mode; the compares as the PC's with DAZ), every case bit for bit.
+- **ID's PR** (`id_pr`): an arithmetic instruction leaves ID behind an FPSCR writer in the clock that writer is in WB,
+  before FPSCR has the new PR; ID now takes PR as WB's commit leaves it. Before, a single-precision instruction right
+  after a switch back to PR = 0 would have been decoded as a double one.
+
+The trace bench ran Faster Than Speed's frame 3947 (the first with double precision, `../work/exp/ftstrace.sh`):
+all 3,000,000 instructions match Flycast, every register after every instruction, all eight double instructions
+among them (`../work/exp/trace_pr.py` lists them).
 
 ## A first block: `rtl/sh4_fpu.sv`
 

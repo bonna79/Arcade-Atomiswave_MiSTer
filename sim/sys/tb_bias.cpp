@@ -15,7 +15,7 @@ static uint32_t run(uint32_t d)
 	t->d = d; t->go = 1;
 	t->clk = 0; t->eval(); t->clk = 1; t->eval();
 	t->go = 0;
-	for (int i = 0; i < 6; i++) { t->clk = 0; t->eval(); t->clk = 1; t->eval(); if (t->done) break; }
+	for (int i = 0; i < 40; i++) { t->clk = 0; t->eval(); t->clk = 1; t->eval(); if (t->done) break; }   // (4 to 30 clocks)
 	return t->q;
 }
 int main(int argc, char **argv)

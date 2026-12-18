@@ -109,10 +109,11 @@ int main(int argc, char **argv)
 	}
 	if (argc >= 2 && !strcmp(argv[1], "-gun"))
 	{
-		// the light gun's line (Flycast's read_lightgun_position and spg_line_sched): an aim at a random moment, then
-		// SB_MDST's clear at the aimed line with SPG_TRIGGER_POS = {line, x + 286}, the lowest bits changing from aim
-		// to aim; off the screen, or a line the counter never reaches, the clear comes with vblank-in and the register
-		// stays
+		// the light gun's line (Flycast's spg_line_sched): an aim at a random moment, then SB_MDST's clear at the aimed
+		// line with SPG_TRIGGER_POS = {line, dot} from the games' gun tables (holly_pvr.sv: the 31 kHz table, or the
+		// 15 kHz one when interlaced or for an older library's game, or Sega Clay Challenge's own default calibration:
+		// one dot and one line a pixel from dot 531, line 295), the lowest bits changing from aim to aim; off the
+		// screen, or a line the counter never reaches, the clear comes with vblank-in and the register stays
 		struct Mode { const char *name; u32 ctrl, fbctrl, load, vblank, vint; };
 		const Mode modes[] = {
 			{ "31 kHz progressive", 0x00, 0x800005, 0x020C0359, 0x00280208, 0x00150208 },
@@ -137,15 +138,20 @@ int main(int argc, char **argv)
 				for (u32 w = rnd() % 900000; w; w--) tick();
 				const bool off = rnd() % 5 == 0;
 				const u32 x = rnd() % 640, y = rnd() % 480;
+				const u32 tab = rnd() % 3;
+				const bool t15 = tab == 1, tc = tab == 2;
 				u32 line = 0, hpos = 0;
 				if (!off)
 				{
-					line = (y / ((m.ctrl & 0x10) ? 2 : 1) + (m.vint >> 16)) ^ ((flip >> 1) & 1);
-					hpos = (x + 286) ^ (flip & 1);
+					const bool t = !tc && ((m.ctrl & 0x10) || t15), xl = x < 320, yl = y < 240;
+					const u32 ox = ((xl ? 320 - x : x - 320) * (tc ? 1024 : t ? (xl ? 1067 : 889) : (xl ? 915 : 1018))) >> 10;
+					const u32 oy = ((yl ? 240 - y : y - 240) * (tc ? 1024 : t ? (yl ? 527 : 502) : (yl ? 930 : 934))) >> 10;
+					line = ((tc ? 295 : t ? 152 : 300) + (yl ? -(int)oy : (int)oy)) ^ ((flip >> 1) & 1);
+					hpos = ((tc ? 531 : t ? 620 : 695) + (xl ? -(int)ox : (int)ox)) ^ (flip & 1);
 					flip++;
 				}
 				const bool reach = !off && line < total;
-				t->lg_set = 1; t->lg_off = off; t->lg_x = x; t->lg_y = y; tick(); t->lg_set = 0;
+				t->lg_set = 1; t->lg_off = off; t->lg_x = x; t->lg_y = y; t->lg_t15 = t15; t->lg_tc = tc; tick(); t->lg_set = 0;
 				u64 vbi = evSeen[3];
 				int n = 0;
 				bool atVbi = false, ok0 = true;

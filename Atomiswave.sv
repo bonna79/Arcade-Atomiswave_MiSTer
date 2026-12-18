@@ -112,12 +112,12 @@ localparam CONF_STR = {
 	"P1-,is raised (no voltage) so it;",
 	"P1-,should not harm the MiSTer.;",
 	"P1-,Use it at your own risk.;",
+	"H4O[20:19],Elastic vblank,Auto,On,Off;",
 	"-;",
 	"O[10],Autosave NVRAM,On,Off;",
 	"T[11],Save NVRAM;",
 	"T[12],Service menu;",
 	"O[15],Speed monitor,Off,On;",
-	"O[20],Elastic vblank,On,Off;",
 	"-;",
 	"H2O[46:45],Crosshair,Off,P1,P2,P1+P2;",
 	"H3O[48:47],P1 stick,Auto,Aim,D-pad;",
@@ -169,6 +169,7 @@ wire  [24:0] ps2_mouse;
 wire   [7:0] hdr_flags;         // the game's header (tools/aw_rom/mkmra.py): bit 0 a light-gun game
 wire         gun_game;          // a light-gun game is loaded: its OSD lines, its inputs (below)
 wire         pdl_game, whl_game; // a paddle game, a driving game: their controllers' analogue axes (below)
+wire         no_elastic;        // a game that runs slower with the elastic vblank (the header's bit 4, mkmra.py)
 
 wire         ioctl_upload;
 wire   [7:0] nv_rdata;
@@ -185,9 +186,9 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 
 	.buttons(buttons),
 	.status(status),
-	.status_menumask({12'd0, ~(gun_game | pdl_game), ~gun_game, 1'b0, direct_video}),
-	// 2: not a gun game, the crosshair's line hidden; 3: neither a gun nor a paddle game, the aim's lines hidden
-	// (1, 240p greying the 480i lines: unused, the CRT build is 480i only)
+	.status_menumask({11'd0, gun_game, ~(gun_game | pdl_game), ~gun_game, status[2], direct_video}),
+	// 1: 240p chosen, the 480i lines greyed out; 2: not a gun game, the crosshair's line hidden; 3: neither a gun nor
+	// a paddle game, the aim's lines hidden; 4: a gun game, the elastic vblank's line hidden (always off there)
 	.info_req(pm_info_req),
 	.info(pm_info),
 	.forced_scandoubler(forced_scandoubler),
@@ -235,6 +236,10 @@ end
 assign gun_game = loaded && hdr_flags[0];
 assign pdl_game = loaded && hdr_flags[2:1] == 2'd1;
 assign whl_game = loaded && hdr_flags[2:1] == 2'd2;
+assign no_elastic = loaded && hdr_flags[4];
+// the OSD's Elastic vblank (status 20:19, 2026-12-17, asked for by a player): Auto as the game's header says (off in Metal
+// Slug 6 and Dirty Pigskin Football), On, Off; never in the gun games (their guns' timing follows the vblank)
+wire         elastic = ~gun_game & ((status[20:19] == 2'd0) ? ~no_elastic : (status[20:19] == 2'd1));
 
 // The backup SRAM to and from the SD card (as the owner's PGM2 and Atari GX2 cores): a game's load clears it first (the
 // last game's must not stay), Main_MiSTer then sends the saved file if there is one (index 4); the core asks it to
@@ -298,8 +303,14 @@ wire  [1:0] gun_trig, gun_pump;
 function automatic [15:0] gunpad(input [15:0] p, input pump);
 	gunpad = {p[15:3], pump, 2'b00};
 endfunction
-assign pad[0] = (gun_game ? gunpad(awpad(joystick_0), gun_pump[0]) : awpad(joystick_0)) | ((svc_n != 25'd0) ? 16'h4000 : 16'h0000);
-assign pad[1] = gun_game ? gunpad(awpad(joystick_1), gun_pump[1]) : awpad(joystick_1);
+// A driving game: buttons 2 and 3 are its pedals (pad_axis, below) and nothing else, as Flycast's ftspeed_inputs and
+// maxspeed_inputs (the owner's report, 2026-12-16: Faster Than Speed's gas and brake pressed its BTN1 and BTN2 too)
+function automatic [15:0] whlpad(input [15:0] p);
+	whlpad = {p[15:2], 2'b00};
+endfunction
+assign pad[0] = (gun_game ? gunpad(awpad(joystick_0), gun_pump[0]) : whl_game ? whlpad(awpad(joystick_0)) : awpad(joystick_0))
+              | ((svc_n != 25'd0) ? 16'h4000 : 16'h0000);
+assign pad[1] = gun_game ? gunpad(awpad(joystick_1), gun_pump[1]) : whl_game ? whlpad(awpad(joystick_1)) : awpad(joystick_1);
 assign pad[2] = awpad(joystick_2);
 assign pad[3] = awpad(joystick_3);
 wire  [3:0] coin = {joystick_3[10], joystick_2[10], joystick_1[10], joystick_0[10]};
@@ -356,7 +367,7 @@ aw_sys #(.PCLK_NUM(55), .PCLK_DEN(81), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
 	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(~pll_locked), .rst(hold), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
 	.pad(pad), .pad_present(4'b0011), .coin(coin), .gun_aim(gun_aim), .gun_trig(gun_trig), .pad_axis(pad_axis), .hdr_flags(hdr_flags),
-	.p240(1'b0), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(~gun_game && !status[20]), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
+	.p240(status[2]), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(elastic), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
 	.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
 	.audio_l, .audio_r,
 	.ld_we(1'b0), .ld_addr(26'd0), .ld_data(64'd0), .ld_be(8'd0), .ld_busy(),

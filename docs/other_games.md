@@ -14,16 +14,19 @@ game's state; by the study's groups:
 | The study's group | Games | The study said | Now |
 |---|---|---|---|
 | A. 2D | Salaryman Kintaro, KOF NeoWave, Metal Slug 6, Animal Basket, Guilty Gear Isuka, WaiWai Drive, Sushi Bar, KOF XI, Samurai Shodown VI | the 2D core | work |
-| | Victory Furlong | the 2D core | preliminary: runs, not tested for play |
+| | Victory Furlong | the 2D core | runs, slowly; played on a touch screen, which the core does not have (main folder since 12-16, the owner's call) |
 | B. 3D, CPU in reach | NeoGeo Battle Coliseum | a lean 3D core | works |
 | | Knights of Valour 7 Spirits | the same | works, small audio issues |
-| | Extreme Hunting 2, Sega Clay Challenge, Maximum Speed, Sega Bass Fishing Challenge | the same | preliminary: run; guns and a wheel are in the core since `20261212d`, not tried on the board yet; no fishing reel |
+| | Maximum Speed | the same | works, with the wheel (the owner, 12-16) |
+| | Extreme Hunting 2, Sega Clay Challenge, Sega Bass Fishing Challenge | the same | guns are in the core since `20261212d`; Extreme Hunting 2 past its network-board stop with its MRA's patches (12-16) and Sega Clay Challenge with its own default gun calibration (12-16): both work, in the main folder since the owner's test of `20261217b` (12-18; Extreme Hunting 2 slows in heavy 3D scenes); Bass Fishing preliminary: runs, no fishing reel |
 | C. 2D, CPU too slow | Guilty Gear X ver. 1.5, Fist of the North Star | none on this board | work |
 | D. 3D, CPU too slow | The Rumble Fish, The Rumble Fish 2 | none on this board | work, near full speed at 115.7 MHz (the owner, 12-13) |
 | | Dolphin Blue | none on this board | works, slowdowns in heavy 3D scenes |
 | | Demolish Fist, Dirty Pigskin Football | none on this board | play, slow in their heavy scenes |
-| | Block Pong-Pong | none on this board | preliminary: plays with its paddles (the owner, 12-13); marks on its logo in 240p |
-| | Faster Than Speed, Extreme Hunting, Ranger Mission, Sports Shooting USA | none on this board | preliminary: run; guns and a wheel are in the core since `20261212d`; Faster Than Speed hangs when a race should start |
+| | Block Pong-Pong | none on this board | works, with its paddles (the owner, 12-13); its logo right in 240p since `20261215b` (the owner, 12-16) |
+| | Extreme Hunting | none on this board | works, with the guns (the owner, 12-16) |
+| | Ranger Mission | none on this board | works, with the guns, slowly (the owner, 12-16) |
+| | Faster Than Speed, Sports Shooting USA | none on this board | work; Faster Than Speed slowly: in the main folder since the owner's test of 12-18 (its controls working with a fresh save), at about two-thirds of its speed in a race (20 pictures a second for its 30, its own race clock 0.68 s a second: the board, 12-18). Before: guns and a wheel are in the core since `20261212d`; Faster Than Speed reaches its race since `20261215b`, seen from a wrong place until the renderer's user clipping (12-16: its rear-view mirror's scene covered the race; right in the owner's test of `20261217b`, 12-18), its steering dead in that test with a save from 12-10, before the core had the wheel (the controller setting screen's calibration empty; with a fresh save it steers, the board 12-18); Sports Shooting USA's own gun calibration is empty, and its MRA gives the core's table when it is (12-16); in the main folder since 12-16 (the owner's two-player game: both players' shots where aimed) |
 
 What changed against the study's reasoning:
 
@@ -36,6 +39,10 @@ What changed against the study's reasoning:
   2.4 to 2.7 times faster, an early depth check, render to texture.
 - **Still not in the renderer:** fog, modifier volumes (shadows), mip levels other than the largest, bump and YUV
   textures (`renderer2d.md`). The study's measurements of what each costs in pictures are below and still hold.
+  Faster Than Speed (2026-12-18, the owner: its surfaces look rough beside a video of the arcade board): its race
+  pictures (`r3d` on three of Flycast's frames, `../work/r3d/fts/`) change in 29 to 33% of their pixels with fog, 8 to
+  12% by more than 16, the far city darkened into its night haze; mip levels change 0.15 to 0.33%. Its car shadows
+  (modifier volumes) are not drawn either.
 - **Room.** The study estimated 89% of the chip for a lean 3D core without the HDMI scaler. The core is at 93 to
   95% (38,809 to 39,639 of 41,910 ALMs by seed) without the scaler, with the sound RAM on the SDRAM module.
 
