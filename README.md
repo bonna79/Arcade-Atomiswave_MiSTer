@@ -34,7 +34,7 @@ pictures below are the core's own frame buffer on a MiSTer); you supply your own
 | Dolphin Blue | `dolphin` | Works, slowdowns in heavy 3D scenes |
 | Extreme Hunting | `xtrmhunt` | Works |
 | Extreme Hunting 2 | `xtrmhnt2` | Works, slowdowns in heavy 3D scenes |
-| Faster Than Speed | `ftspeed` | Works, slow gameplay, missing fog and shadows |
+| Faster Than Speed | `ftspeed` | Works, slow gameplay |
 | Fist Of The North Star | `fotns` | Works |
 | Guilty Gear Isuka | `ggisuka` | Works |
 | Guilty Gear X ver. 1.5 | `ggx15` | Works, small slowdowns in matches |
@@ -165,7 +165,7 @@ the state names what is wrong:
 | Dirty Pigskin Football | Gameplay below full speed |
 | Dolphin Blue | Slowdowns in heavy 3D scenes |
 | Extreme Hunting 2 | Slowdowns in heavy 3D scenes |
-| Faster Than Speed | Gameplay below full speed (its race about 20 pictures a second where the arcade board makes 30; the race's clock runs at about two-thirds of real time). The distance's fog and the cars' shadows are not drawn |
+| Faster Than Speed | Gameplay below full speed (its race about 20 pictures a second where the arcade board makes 30; the race's clock runs at about two-thirds of real time) |
 | Guilty Gear X ver. 1.5 | Small slowdowns in matches (its demo fight about 55 pictures a second at the 115.7 MHz CPU clock, 27 at its slowest; slower at the default 73.6 MHz) |
 | Knights of Valour - The Seven Spirits | The IGS logo's sound cuts out |
 | Ranger Mission | Gameplay below full speed (its 3D attract about 49 pictures a second, 30 at its slowest) |
@@ -173,6 +173,11 @@ the state names what is wrong:
 
 Known in every game for now:
 
+* The renderer does not draw the PowerVR2's fog or its shadows (modifier volumes) yet. Faster Than Speed shows it most:
+  its distance lacks the haze and its cars have no shadows. Shadows are also used by Dolphin Blue, Extreme Hunting 1 and
+  2, Maximum Speed and Sports Shooting USA; fog by Dolphin Blue, Sushi Bar, Dirty Pigskin Football, Ranger Mission, Sega
+  Bass Fishing Challenge, Extreme Hunting, Knights of Valour (its distant hills' haze), Maximum Speed and Sports Shooting
+  USA, and a little by a few others. How much of it shows in those games is not measured yet.
 * The sound lacks the AICA's DSP effects (reverb, echo).
 * MiSTer's audio filter setting does nothing in this core: the filter is left out to make room on the FPGA. The core's
   sound is 18 dB below Flycast's level, so the games' loudest scenes (the fighting games' hits) do not clip.
