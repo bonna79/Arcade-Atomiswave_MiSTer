@@ -54,6 +54,7 @@ module cpu_core #(
     output  logic           dbg_o_RETIRE_FOLD,      //dual issue: a folded retire (trace bench)
     output  logic   [15:0]  dbg_o_RETIRE_INST2,
     input   wire            dbg_i_HOLD_D,           //SH-4 port, sim only: tie 0 (trace bench data-request hold)
+    input   wire            dbg_i_NOFOLD,           //sim only: tie 0 (trace bench: no fold near an interrupt point)
     output  logic           dbg_o_DREQ,             //SH-4 port, sim only: data request on the L bus
     output  logic   [31:0]  dbg_o_DADDR,
     output  logic           dbg_o_DACC,             //SH-4 port, sim only: the cache accepts a data request
@@ -278,6 +279,7 @@ int_pipe #(
     .o_RETIRE_FOLD          (dbg_o_RETIRE_FOLD                      ),
     .o_RETIRE_INST2         (dbg_o_RETIRE_INST2                     ),
     .i_DBG_HOLD_D           (dbg_i_HOLD_D                           ),
+    .i_DBG_NOFOLD           (dbg_i_NOFOLD                           ),
     .o_DBG_DREQ             (dbg_o_DREQ                             ),
     .o_DBG_DADDR            (dbg_o_DADDR                            ),
     .o_DBG_DACC             (dbg_o_DACC                             ),

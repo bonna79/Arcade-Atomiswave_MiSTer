@@ -742,7 +742,7 @@ int main(int argc, char **argv)
 		for (size_t i = accMark; i < accs.size() && accs[i].ins <= committed + 8; i++)
 			if (!accs[i].used && accs[i].word == w) { accs[i].used = true; return; }
 	};
-	top->hold_d = 0;
+	top->hold_d = 0; top->nofold = 0;
 	top->req_ready = 1;
 	while (true)
 	{
@@ -1080,6 +1080,8 @@ int main(int argc, char **argv)
 		top->req_ready = bus.reqReady;
 		top->eval();
 		top->hold_d = holdD();
+		// an interrupt point inside a folded pair cannot be taken where the trace has it: no folds just before one
+		top->nofold = inTrace && irqK != ~0u && committed + 24 >= irqK;
 		top->eval();
 		if (inTrace && committed >= cycFrom && cycLeft)
 		{

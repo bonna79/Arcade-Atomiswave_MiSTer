@@ -100,6 +100,7 @@ cpu_core #(
     .dbg_o_RETIRE_GPR1_DATA (                                       ),
     .dbg_o_RETIRE_PART      (                                       ),
     .dbg_i_HOLD_D           (1'b0                                   ),
+    .dbg_i_NOFOLD           (1'b0                                   ),
     .dbg_o_DREQ             (                                       ),
     .dbg_o_DADDR            (                                       ),
     .dbg_o_DACC             (                                       ),
