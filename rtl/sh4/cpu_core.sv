@@ -51,6 +51,8 @@ module cpu_core #(
     output  logic   [4:0]   dbg_o_RETIRE_GPR1,
     output  logic   [31:0]  dbg_o_RETIRE_GPR1_DATA,
     output  logic           dbg_o_RETIRE_PART,      //SH-4 port: first half of a pair FMOV (trace bench)
+    output  logic           dbg_o_RETIRE_FOLD,      //dual issue: a folded retire (trace bench)
+    output  logic   [15:0]  dbg_o_RETIRE_INST2,
     input   wire            dbg_i_HOLD_D,           //SH-4 port, sim only: tie 0 (trace bench data-request hold)
     output  logic           dbg_o_DREQ,             //SH-4 port, sim only: data request on the L bus
     output  logic   [31:0]  dbg_o_DADDR,
@@ -273,6 +275,8 @@ int_pipe #(
     .o_RETIRE_GPR1          (dbg_o_RETIRE_GPR1                      ),
     .o_RETIRE_GPR1_DATA     (dbg_o_RETIRE_GPR1_DATA                 ),
     .o_RETIRE_PART          (dbg_o_RETIRE_PART                      ),
+    .o_RETIRE_FOLD          (dbg_o_RETIRE_FOLD                      ),
+    .o_RETIRE_INST2         (dbg_o_RETIRE_INST2                     ),
     .i_DBG_HOLD_D           (dbg_i_HOLD_D                           ),
     .o_DBG_DREQ             (dbg_o_DREQ                             ),
     .o_DBG_DADDR            (dbg_o_DADDR                            ),

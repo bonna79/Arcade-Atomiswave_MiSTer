@@ -94,6 +94,8 @@ module int_pipe #(
     output  logic   [4:0]   o_RETIRE_GPR1,
     output  logic   [31:0]  o_RETIRE_GPR1_DATA,
     output  logic           o_RETIRE_PART,          //SH-4 port: the retire is a pair FMOV's first half
+    output  logic           o_RETIRE_FOLD,          //dual issue: the retire holds two instructions (the second at PC+2, its write on lane 1)
+    output  logic   [15:0]  o_RETIRE_INST2,         //  and the second's opcode
     input   wire            i_DBG_HOLD_D,           //SH-4 port, sim only (0 in the core): hold data requests
     output  logic           o_DBG_DREQ,             //SH-4 port, sim only: a data request is up on the L bus
     output  logic   [31:0]  o_DBG_DADDR,            //  and its address
@@ -3373,7 +3375,20 @@ assign  if_accept   = i_rsp_valid && i_rsp_ready;
 wire            bp_byp    = fetch_pending && !fetch_drop && bq_first;
 wire            bp_sel    = arm_v || bp_byp;
 wire    [31:0]  bp_tgt    = {arm_v ? arm_tgt : bq_tgt, 1'b0};
-wire    [31:0]  bp_key    = bp_sel ? bp_tgt : fetch_pc_eff;         //the address a fetch fired now has (br_spec aside)
+//FETCH AHEAD (2026-12-19, step 0 of dual issue): the response to an even sequential fetch brings a pair, and the
+//slot serves the sibling next clock; the fetch fired in that clock now asks for the NEXT longword (sibling + 2)
+//instead of waiting a clock, so the front end can deliver two instructions a clock (a waiting response holds in
+//the cache while the slot is full, see i_rsp_ready). ahead_ok is from registers only: the outstanding fetch is
+//even, sequential (not dropped, not an early target), with no prediction attached (bq_first/bq_second, arm_v).
+`ifdef AW_NO_FETCH_AHEAD
+localparam bit  FETCH_AHEAD    = 1'b0;   //(bench A/B builds)
+`else
+localparam bit  FETCH_AHEAD    = 1'b1;
+`endif
+wire            ahead_ok       = FETCH_AHEAD && fetch_pending && !fetch_drop && !tgt_pend && !fetch_pending_pc[1] &&
+                                 !bq_first && !bq_second && !arm_v;
+wire    [31:0]  fetch_pc_ahead = fetch_pc + (fpc_lag ? 32'd4 : 32'd2);    //= fetch_pc_eff + 2 (past the sibling)
+wire    [31:0]  bp_key    = bp_sel ? bp_tgt : ahead_ok ? fetch_pc_ahead : fetch_pc_eff; //the address a fetch fired now has (br_spec aside)
 wire            bt_hit    = BPRED && bt_meta_q[10] && (bt_meta_q[7:0] == bp_key[17:10]);
 
 //A usable pair rides the live fetch response: the same-edge request fire MUST be
@@ -3386,7 +3401,7 @@ wire            rsp_pair_ok = i_rsp_valid && L_IBUS.rsp_pair && !i_rsp_fault &&
 
 //Pipelined fetch "want to issue". A wrong-path fetch is marked via fetch_drop and its
 //line fill aborted (o_I_SQUASH).
-assign  early_i_req_raw_valid = (!fetch_pending || if_accept) && (!rsp_pair_ok || (bp_byp && !br_spec)) &&
+assign  early_i_req_raw_valid = (!fetch_pending || if_accept) && (!rsp_pair_ok || (bp_byp && !br_spec) || (ahead_ok && !br_spec)) &&
                                 !i_REDIRECT_VALID && !fault_hold && !wb_fault_kill;
 //SH-4 port: on its own bus a fetch fires whatever the data side does, except an early branch target, which needs the
 //AGU a data access has (with HS3's one bus, lbus_merge's ready carries HS3's !l_is_data).
@@ -3423,6 +3438,7 @@ wire            ifid_zero = i_REDIRECT_VALID || wb_fault_kill ||
 //alone (fetch_pc already lags behind the fetched target). An early-target fire loads the
 //target too and sets fpc_lag; a sequential fire / pair capture advances past the lag.
 wire            tgt_fire  = i_req_fire && br_spec;   //this edge's request is the EX branch's target
+wire            ahead_fire = i_req_fire && ahead_ok && !br_spec;   //a sequential fetch past a pair's sibling (fetch ahead)
 wire            fpc_ce    = i_REDIRECT_VALID || (redir_eff && !tgt_pend) || (i_req_fire && !bp_bogus) ||
                             pair_capture;             //capture advances fetch_pc PAST the sibling
 wire            fpc_selbr = !tgt_pend && (redir_eff || tgt_fire); //fetch_pc source: branch target (over pc+2)
@@ -4561,6 +4577,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         o_RETIRE_GPR1        <= 5'd0;
         o_RETIRE_GPR1_DATA   <= 32'd0;
         o_RETIRE_PART        <= 1'b0;
+        o_RETIRE_FOLD        <= 1'b0;
+        o_RETIRE_INST2       <= 16'd0;
     end
     else begin if(cen) begin
         //Event and trace outputs pulse for one enabled clock.
@@ -4993,7 +5011,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         if(fpc_ce)  fetch_pc <= i_REDIRECT_VALID ? i_REDIRECT_PC :
                                 fpc_selbr        ? redir_target :
                                 bp_fire          ? bp_tgt :
-                                                   fetch_pc + (fpc_lag ? 32'd4 : 32'd2);
+                                   ahead_fire       ? fetch_pc_ahead + 32'd2 :   //fired sibling + 2: true next = its sibling
+                                                   fetch_pc_ahead;
         //fpc_lag: set by an early-target fire (fetch_pc <= target = the address just
         //fetched), cleared by any other fetch_pc load. Same CE as fetch_pc.
         if(fpc_ce) begin

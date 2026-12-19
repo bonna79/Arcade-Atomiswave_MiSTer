@@ -44,6 +44,8 @@ module trace_top (
 	output logic [31:0] ret_d1,
 	output logic [31:0] sr, gbr, ssr, spc, vbr, mach, macl, pr,
 	output logic        ret_part,       // the retire is a pair FMOV's first half
+	output logic        ret_fold,       // a folded retire: two instructions (int_pipe.sv)
+	output logic [15:0] ret_inst2,
 	output logic [31:0] fpul, fpscr,
 	output logic [1023:0] fpr,          // physical FR {bank, n}
 	output logic        exc_valid,
@@ -115,7 +117,7 @@ module trace_top (
 		.dbg_o_RETIRE_VALID(ret_valid), .dbg_o_RETIRE_PC(ret_pc), .dbg_o_RETIRE_INST(ret_inst),
 		.dbg_o_RETIRE_GPR_WE(ret_we0), .dbg_o_RETIRE_GPR(ret_r0), .dbg_o_RETIRE_GPR_DATA(ret_d0),
 		.dbg_o_RETIRE_GPR1_WE(ret_we1), .dbg_o_RETIRE_GPR1(ret_r1), .dbg_o_RETIRE_GPR1_DATA(ret_d1),
-		.dbg_o_RETIRE_PART(ret_part), .dbg_o_FPUL(fpul), .dbg_o_FPSCR(fpscr), .dbg_o_FPR(fpr),
+		.dbg_o_RETIRE_PART(ret_part), .dbg_o_RETIRE_FOLD(ret_fold), .dbg_o_RETIRE_INST2(ret_inst2), .dbg_o_FPUL(fpul), .dbg_o_FPSCR(fpscr), .dbg_o_FPR(fpr),
 		.dbg_i_HOLD_D(hold_d), .dbg_o_DREQ(l_dreq), .dbg_o_DADDR(l_daddr),
 		.dbg_o_DACC(l_dacc), .dbg_o_DACC_ADDR(l_dacc_addr),
 		.dbg_o_FETCH_PC(),
