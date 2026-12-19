@@ -3472,10 +3472,28 @@ localparam bit  FOLD_SV = 1'b0;
 localparam bit  FOLD_SV = 1'b1;
 `endif
 wire            fsv_c = FOLD_SV && FOLD && !i_DBG_NOFOLD && pair_ready && !pair_pred && !fold_last_dbr && i_rsp_valid && fetch_pending &&
-                        !fetch_drop && !tgt_pend && !i_rsp_fault && !bq_first && !bq_second &&
+                        !fetch_drop && !tgt_pend && !i_rsp_fault && (!bq_first || fold_dbr(pair_inst)) &&
                         (fetch_pending_pc == pair_pc + 32'd2) &&
                         fold_is_side(i_rsp_inst) && !fold_side_rd(i_rsp_inst) && fold_pair(pair_inst, i_rsp_inst, pair_pd);
 wire            fsv   = fsv_c && !i_REDIRECT_VALID && !wb_fault_kill && !redir_eff && (!ifid.valid || id_consume);
+`ifdef FSV_DBG
+// synthesis translate_off
+int fsv_n[10]; int fsv_ns[16]; int fsv_pf[16];
+always @(posedge i_CLK) if(cen && pair_serve) begin
+    if(fsv) fsv_n[0]++;
+    else if(!i_rsp_valid) fsv_n[1]++;
+    else if(fetch_pending_pc != pair_pc + 32'd2) begin fsv_n[2]++; fsv_ns[pair_inst[15:12]]++; if(tgt_pend) fsv_n[9]++; end
+    else if(!(fold_is_side(i_rsp_inst) && !fold_side_rd(i_rsp_inst))) fsv_n[3]++;
+    else if(!fold_pair(pair_inst, i_rsp_inst, pair_pd)) begin fsv_n[4]++; fsv_pf[pair_inst[15:12]]++; end
+    else if(pair_pred) fsv_n[5]++;
+    else if(bq_first && !fold_dbr(pair_inst)) fsv_n[6]++;
+    else if(fold_last_dbr) fsv_n[7]++;
+    else fsv_n[8]++;
+end
+final $display("FSV serve: fold %0d norsp %0d nonseq %0d side %0d pair %0d ppred %0d bq1 %0d lastdbr %0d other %0d", fsv_n[0],fsv_n[1],fsv_n[2],fsv_n[3],fsv_n[4],fsv_n[5],fsv_n[6],fsv_n[7],fsv_n[8]);
+final begin $write("nonseq tgt %0d by first:", fsv_n[9]); for(int k=0;k<16;k++) $write(" %x:%0d", k, fsv_ns[k]); $write("\npairfail by first:"); for(int k=0;k<16;k++) $write(" %x:%0d", k, fsv_pf[k]); $display(""); end
+// synthesis translate_on
+`endif
 assign  i_rsp_ready = fetch_pending &&
                       (fetch_drop || ((!ifid.valid || id_consume) && !pair_ready && !(tgt_pend && !tgt_open)) ||
                        i_REDIRECT_VALID || (redir_eff && !(split_keep && tgt_pend))) || fsv;
@@ -3553,7 +3571,7 @@ localparam bit  FOLD = 1'b1;
 wire            fold_rsp     = FOLD && !i_DBG_NOFOLD && L_IBUS.rsp_pair && !i_rsp_fault && !bq_first && (!bq_second || fold_dbr(i_rsp_inst)) &&
                                !fold_last_dbr &&
                                fold_pair(i_rsp_inst, i_rsp_sib, pd_fetch);
-wire            pair_take    = (ifid_ld && L_IBUS.rsp_pair && !bp_p1_ok) || (fsv && L_IBUS.rsp_pair); //the sibling is taken (slot or fold)
+wire            pair_take    = (ifid_ld || fsv) && L_IBUS.rsp_pair && !bp_p1_ok; //the sibling is taken (slot or fold)
 wire            pair_capture = pair_take && (fsv || !fold_rsp);            //... into the pair slot
 wire            bp_p2_ok  = bq_second && !br_spec && pair_capture && !pd_fetch_sib.is_dbr;   //F is the sibling
 wire            bp_p2_any = bq_second && !br_spec && pair_take && !pd_fetch_sib.is_dbr;      //... in the slot or folded
@@ -5133,9 +5151,9 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             ifid_fold        <= fsv_c;         //fold at serve: the response's first rides in (reads no register)
             ifid_frd         <= 1'b0;
             ifid_finst       <= i_rsp_inst;
-            ifid.pred        <= pair_pred;
-            ifid_ptgt        <= pair_ptgt;
-            ifid_pstrong     <= pair_pstrong;
+            ifid.pred        <= pair_pred || (fsv_c && bq_first);   //a folded branch + slot: F is inside
+            ifid_ptgt        <= (fsv_c && bq_first) ? bq_tgt : pair_ptgt;
+            ifid_pstrong     <= (fsv_c && bq_first) ? bq_strong : pair_pstrong;
         end
         else if(ifid_ld_dat) begin
             ifid.pc          <= tgt_pend ? fetch_pc : fetch_pending_pc; //a tagged target's PC is fetch_pc itself (lagging)
@@ -5186,9 +5204,9 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         bq_tgt_h    <= bq_tgt;
         if(i_REDIRECT_VALID || wb_fault_kill || redir_eff || tgt_fire) arm_v <= 1'b0;
         else if(bp_fire && arm_v)                                       arm_v <= 1'b0;
-        else if((ifid_ld && bp_p1_ok && !i_req_fire) || bp_p2_arm) arm_v <= 1'b1;
+        else if(((ifid_ld || fsv) && bp_p1_ok && !i_req_fire) || bp_p2_arm) arm_v <= 1'b1;
         arm_s     <= !(i_REDIRECT_VALID || wb_fault_kill || redir_eff || tgt_fire) && !(bp_fire && arm_v) &&
-                     ((ifid_ld && bp_p1_ok && !i_req_fire) || bp_p2_arm);
+                     (((ifid_ld || fsv) && bp_p1_ok && !i_req_fire) || bp_p2_arm);
         arm_tgt_c <= bq_tgt;
         arm_tgt_h <= arm_tgt;
         if(bp_cancel) begin
@@ -5248,8 +5266,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             ifid_valid_idx <= 1'b0;
         end
         else if(ifid_ld || pair_serve) begin
-            ifid_valid_agu <= bp_cancel || !(pair_serve ? pair_pred : bp_p1_ok);
-            ifid_valid_idx <= bp_cancel || !(pair_serve ? pair_pred : bp_p1_ok);
+            ifid_valid_agu <= bp_cancel || !(pair_serve ? (pair_pred || (fsv_c && bq_first)) : bp_p1_ok);
+            ifid_valid_idx <= bp_cancel || !(pair_serve ? (pair_pred || (fsv_c && bq_first)) : bp_p1_ok);
         end
         else if(bp_cancel) begin
             ifid_valid_agu <= ifid.valid;
