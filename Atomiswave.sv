@@ -34,7 +34,7 @@ module emu
 ///////// Default values for ports not used in this core /////////
 assign ADC_BUS  = 'Z;
 assign USER_OUT = '1;
-assign {UART_RTS, UART_TXD, UART_DTR} = 0;
+assign {UART_RTS, UART_DTR} = 0;          // (UART_TXD: the live monitor, aw_mon below)
 assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 `ifdef AW_SDRAM_PINS
 // main RAM (rtl/sdram_main.sv) or sound RAM (rtl/aica_sdram.sv) in the SDRAM module, on the machine's clock: the chip's clock is that clock inverted, its
@@ -458,6 +458,15 @@ video_freak video_freak
 	.SCALE(scale_sel)
 );
 `endif
+
+///////////////////////   LIVE MONITOR   ///////////////////////
+
+// A text line a field on the HPS UART (/dev/ttyS1 on the MiSTer, 115200 8N1): the renderer's and the CPU's timing,
+// read on another computer over the network by tools/monitor (aw_mon.sv says what the line holds)
+aw_mon u_mon
+(
+	.clk(clk_sys), .vblank(vblank), .dbg(dbg), .dbg3(dbg3), .cpu_clk(status[9:8]), .elastic(elastic), .txd(UART_TXD)
+);
 
 ///////////////////////   SPEED MONITOR   ///////////////////////
 
