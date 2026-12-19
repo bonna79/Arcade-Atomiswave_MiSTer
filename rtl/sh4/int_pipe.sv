@@ -97,6 +97,7 @@ module int_pipe #(
     output  logic           o_RETIRE_FOLD,          //dual issue: the retire holds two instructions (the second at PC+2, its write on lane 1)
     output  logic   [15:0]  o_RETIRE_INST2,         //  and the second's opcode
     input   wire            i_DBG_HOLD_D,           //SH-4 port, sim only (0 in the core): hold data requests
+    input   wire            i_DBG_NOFOLD,           //sim only (0 in the core): no fold (the trace bench, near an interrupt point)
     output  logic           o_DBG_DREQ,             //SH-4 port, sim only: a data request is up on the L bus
     output  logic   [31:0]  o_DBG_DADDR,            //  and its address
     output  logic           o_DBG_DACC,             //SH-4 port, sim only: the cache accepts a data request this cycle
@@ -3461,9 +3462,23 @@ wire            agu_hold_mac  = exma.mem_op == MEM_MAC;   //2nd-addr source sele
 //The drop/redirect consume legs stay pair-blind.
 //A tagged target response is held until its branch redirects (tgt_open, or the redirect
 //edge itself); after that it inserts under the normal IF/ID-free rule.
+//DUAL ISSUE stage 2, FOLD AT SERVE (2026-12-19): the pair slot holds an odd sibling (X+2) and the next longword's
+//response (X+4, X+6) waits behind it; when the slot is served, a simple second at X+4 that reads no register (MOV #imm,
+//NOP) rides into the slot instruction's packet, and the response is consumed in the same clock: its own sibling (X+6)
+//takes the slot again. No prediction on either side (pair_pred, bq_first/bq_second), not a slot, untagged.
+`ifdef AW_NO_FOLD_SV
+localparam bit  FOLD_SV = 1'b0;
+`else
+localparam bit  FOLD_SV = 1'b1;
+`endif
+wire            fsv_c = FOLD_SV && FOLD && !i_DBG_NOFOLD && pair_ready && !pair_pred && !fold_last_dbr && i_rsp_valid && fetch_pending &&
+                        !fetch_drop && !tgt_pend && !i_rsp_fault && !bq_first && !bq_second &&
+                        (fetch_pending_pc == pair_pc + 32'd2) &&
+                        fold_is_side(i_rsp_inst) && !fold_side_rd(i_rsp_inst) && fold_pair(pair_inst, i_rsp_inst, pair_pd);
+wire            fsv   = fsv_c && !i_REDIRECT_VALID && !wb_fault_kill && !redir_eff && (!ifid.valid || id_consume);
 assign  i_rsp_ready = fetch_pending &&
                       (fetch_drop || ((!ifid.valid || id_consume) && !pair_ready && !(tgt_pend && !tgt_open)) ||
-                       i_REDIRECT_VALID || (redir_eff && !(split_keep && tgt_pend)));
+                       i_REDIRECT_VALID || (redir_eff && !(split_keep && tgt_pend))) || fsv;
 assign  if_accept   = i_rsp_valid && i_rsp_ready;
 
 //Prediction, fetch side. bp_byp: the outstanding response delivers F first, so a fetch fired as it is accepted goes
@@ -3514,7 +3529,7 @@ wire            ifid_clr  = redir_eff;
 //being cleared with the wrong path: the clear applies only to untagged fetches.
 wire            ifid_clr_u = ifid_clr && !tgt_pend;   //clear that also blocks the insert
 wire            ifid_ld   = !i_REDIRECT_VALID && !wb_fault_kill && !ifid_clr_u &&
-                            if_accept && !fetch_drop;               //response insert into IF/ID
+                            if_accept && !fetch_drop && !fsv;       //response insert into IF/ID (a fold at serve: no)
 //(its data-cluster CE copy, ifid_ld_dat, and the hz_*_id flops' ifid_ld_hz: late selects, see the advance rails)
 
 //Pair slot events. Capture = the response inserts into IF/ID this edge AND pairs
@@ -3535,11 +3550,11 @@ localparam bit  FOLD = 1'b0;   //(bench A/B builds)
 localparam bit  FOLD = 1'b1;
 `endif
 //The response folds its sibling (see "DUAL ISSUE, FOLD"): no prediction attached to either half, not a slot.
-wire            fold_rsp     = FOLD && L_IBUS.rsp_pair && !i_rsp_fault && !bq_first && (!bq_second || fold_dbr(i_rsp_inst)) &&
+wire            fold_rsp     = FOLD && !i_DBG_NOFOLD && L_IBUS.rsp_pair && !i_rsp_fault && !bq_first && (!bq_second || fold_dbr(i_rsp_inst)) &&
                                !fold_last_dbr &&
                                fold_pair(i_rsp_inst, i_rsp_sib, pd_fetch);
-wire            pair_take    = ifid_ld && L_IBUS.rsp_pair && !bp_p1_ok;    //the sibling is taken (slot or fold)
-wire            pair_capture = pair_take && !fold_rsp;                     //... into the pair slot
+wire            pair_take    = (ifid_ld && L_IBUS.rsp_pair && !bp_p1_ok) || (fsv && L_IBUS.rsp_pair); //the sibling is taken (slot or fold)
+wire            pair_capture = pair_take && (fsv || !fold_rsp);            //... into the pair slot
 wire            bp_p2_ok  = bq_second && !br_spec && pair_capture && !pd_fetch_sib.is_dbr;   //F is the sibling
 wire            bp_p2_any = bq_second && !br_spec && pair_take && !pd_fetch_sib.is_dbr;      //... in the slot or folded
 wire            bp_p2_arm = bp_p2_any && !(i_req_fire && !br_spec);                          //target not asked for yet
@@ -5115,8 +5130,9 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             ifid.fetch_fault <= 1'b0;     //a pair is never captured from a faulted response
             ifid.delay_slot  <= 1'b0;
             ifid.pd          <= pair_pd;
-            ifid_fold        <= 1'b0;
+            ifid_fold        <= fsv_c;         //fold at serve: the response's first rides in (reads no register)
             ifid_frd         <= 1'b0;
+            ifid_finst       <= i_rsp_inst;
             ifid.pred        <= pair_pred;
             ifid_ptgt        <= pair_ptgt;
             ifid_pstrong     <= pair_pstrong;
@@ -5144,7 +5160,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         else if(ifid_clr)                     pair_ready <= 1'b0;
         else if(pair_serve)                   pair_ready <= 1'b0;
         if(i_REDIRECT_VALID || wb_fault_kill || redir_eff) fold_last_dbr <= 1'b0;
-        else if(pair_serve)                                fold_last_dbr <= pair_pd.is_dbr;
+        else if(pair_serve)                                fold_last_dbr <= pair_pd.is_dbr && !fsv;
         else if(ifid_ld)                                   fold_last_dbr <= pd_fetch.is_dbr && !fold_rsp;
         if(pair_capture) pair_pred <= bp_p2_ok;
         pair_s         <= pair_capture;

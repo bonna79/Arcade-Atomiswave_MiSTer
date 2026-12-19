@@ -16,6 +16,7 @@ module trace_top (
 	output logic        req_is_data,    // the request is a data access (the cache's own label; exact with the cache off)
 	output logic [3:0]  dbg_bound,      // boundary, retire_int_defer, ma_inflight, wb_mem_done
 	input  logic        hold_d,         // hold the pipeline's data requests off the cache (interrupt alignment)
+	input  logic        nofold,         // no fold (dual issue) near the trace's next interrupt point
 	output logic        l_dreq,         // the pipeline presents a data request to the cache
 	output logic [31:0] l_daddr,        //   at this address
 	output logic        l_dacc,         // the cache accepts a data request this cycle
@@ -118,7 +119,7 @@ module trace_top (
 		.dbg_o_RETIRE_GPR_WE(ret_we0), .dbg_o_RETIRE_GPR(ret_r0), .dbg_o_RETIRE_GPR_DATA(ret_d0),
 		.dbg_o_RETIRE_GPR1_WE(ret_we1), .dbg_o_RETIRE_GPR1(ret_r1), .dbg_o_RETIRE_GPR1_DATA(ret_d1),
 		.dbg_o_RETIRE_PART(ret_part), .dbg_o_RETIRE_FOLD(ret_fold), .dbg_o_RETIRE_INST2(ret_inst2), .dbg_o_FPUL(fpul), .dbg_o_FPSCR(fpscr), .dbg_o_FPR(fpr),
-		.dbg_i_HOLD_D(hold_d), .dbg_o_DREQ(l_dreq), .dbg_o_DADDR(l_daddr),
+		.dbg_i_HOLD_D(hold_d), .dbg_i_NOFOLD(nofold), .dbg_o_DREQ(l_dreq), .dbg_o_DADDR(l_daddr),
 		.dbg_o_DACC(l_dacc), .dbg_o_DACC_ADDR(l_dacc_addr),
 		.dbg_o_FETCH_PC(),
 		.dbg_o_SR(sr), .dbg_o_GBR(gbr), .dbg_o_SSR(ssr), .dbg_o_SPC(spc), .dbg_o_VBR(vbr),
