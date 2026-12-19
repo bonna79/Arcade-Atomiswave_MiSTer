@@ -562,7 +562,9 @@ wire            cons_i = rsp_i_act && PIPE_I_BUS.rsp_ready;
 wire            redo        = redo_d || redo_i;
 wire            fill_got    = fill_cnt != 3'd0;        //the missed longword is answered: no fetch before that
 wire            d_req_ready = runa && !cap_act && !disp_q && !i_pend && !redo && !flush_req && !rsp_valid_d && z_ok;
-wire            i_req_ready = runa && !cap_act && (!ibg || fill_got) && !disp_q && !i_pend && !redo && !flush_req && !rsp_valid_i && z_ok;
+//A held fetch response leaving this edge (rsp_ready) frees the port for the next fetch in the same clock (dual
+//issue: the ahead fetch held behind the pair slot no longer costs a clock to its successor/predicted target).
+wire            i_req_ready = runa && !cap_act && (!ibg || fill_got) && !disp_q && !i_pend && !redo && !flush_req && (!rsp_valid_i || PIPE_I_BUS.rsp_ready) && z_ok;
 assign  PIPE_L_BUS.req_ready = d_req_ready;
 assign  PIPE_I_BUS.req_ready = i_req_ready;
 

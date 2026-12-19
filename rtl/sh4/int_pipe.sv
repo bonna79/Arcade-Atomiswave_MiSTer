@@ -642,7 +642,8 @@ function automatic logic fold_first(input logic [15:0] i);
         4'h3:                       fold_first = i[3:0] == 4'h0 || i[3:0] == 4'h2 || i[3:0] == 4'h3 || i[3:0] == 4'h6 ||
                                                  i[3:0] == 4'h7 || i[3:0] == 4'h8 || i[3:0] == 4'hC;
         4'h2:                       fold_first = i[3:0] == 4'h8 || i[3:0] == 4'h9 || i[3:0] == 4'hA || i[3:0] == 4'hB;
-        4'h8:                       fold_first = i[11:8] == 4'h4 || i[11:8] == 4'h5 || i[11:8] == 4'h8;
+        4'h8:                       fold_first = i[11:8] == 4'h4 || i[11:8] == 4'h5 || i[11:8] == 4'h8 ||
+                                                 i[11:8] == 4'hD || i[11:8] == 4'hF;   //BT/S, BF/S: the second is the slot
         4'hC:                       fold_first = i[11:8] == 4'h4 || i[11:8] == 4'h5 || i[11:8] == 4'h6 || i[11:8] == 4'h8 ||
                                                  i[11:8] == 4'h9 || i[11:8] == 4'hA || i[11:8] == 4'hB;
         4'h4:                       fold_first = i[7:0] == 8'h08 || i[7:0] == 8'h18 || i[7:0] == 8'h28 || i[7:0] == 8'h09 ||
@@ -659,7 +660,11 @@ function automatic logic fold_first_wn(input logic [15:0] i);
                     (i[15:12] == 4'h4 && i[7:0] != 8'h11 && i[7:0] != 8'h15);
 endfunction
 function automatic logic fold_first_w0(input logic [15:0] i);
-    fold_first_w0 = (i[15:12] == 4'h8 && i[11:8] != 4'h8) || (i[15:12] == 4'hC && i[11:8] != 4'h8);
+    fold_first_w0 = (i[15:12] == 4'h8 && (i[11:8] == 4'h4 || i[11:8] == 4'h5)) || (i[15:12] == 4'hC && i[11:8] != 4'h8);
+endfunction
+//A folded BT/S or BF/S: the slot rides inside, so the packet is a non-delayed branch whose fall-through is PC+4.
+function automatic logic fold_dbr(input logic [15:0] i);
+    fold_dbr = i[15:8] == 8'h8D || i[15:8] == 8'h8F;
 endfunction
 //The pair can fold (opcodes and register fields only; the pipeline terms are in fold_rsp below).
 function automatic logic fold_pair(input logic [15:0] f, input logic [15:0] s, input pd_route_t p);
@@ -1920,6 +1925,7 @@ always_comb begin
         id_decode.gpr1_dst   = active_gpr_id(ifid_finst[11:8], r_bank1);
         id_decode.store_used = fold_side_rd(ifid_finst);
         id_decode.store_id   = active_gpr_id(fold_side_src(ifid_finst), r_bank1);
+        if(fold_dbr(ifid.inst)) id_decode.branch_delayed = 1'b0;   //the slot is inside: a non-delayed BT/BF to PC+4
     end
 
     //Illegal-slot detection lives at the ISSUE-TIME slot marking (the idex
@@ -3181,7 +3187,7 @@ wire            pred_ok_d  = idex.branch_delayed && idex.branch_op != BR_NONE &&
                              ifid.valid && ifid.pred && pred_eq;
 wire            ex_repair  = idex.valid && idex_pred && !(ex_nd_br && branch_taken);
 wire            redir_eff  = (branch_redirect && !pred_ok_nd && !pred_ok_d) || (ex_advance && ex_repair);
-wire    [31:0]  redir_target = ex_repair ? idex.pc + 32'd2 : branch_target;
+wire    [31:0]  redir_target = ex_repair ? idex.pc + (idex.fold ? 32'd4 : 32'd2) : branch_target;
 wire    [31:0]  id_bt_tgt  = ifid.pc + 32'd4 + {{23{ifid.inst[7]}}, ifid.inst[7:0], 1'b0};
 
 /*
@@ -3461,7 +3467,10 @@ assign  if_accept   = i_rsp_valid && i_rsp_ready;
 //(br_spec) comes first and, the instructions behind that branch being most likely the wrong path, nothing is
 //predicted while it is up.
 wire            bp_byp    = fetch_pending && !fetch_drop && bq_first;
-wire            bp_sel    = arm_v || bp_byp;
+//Dual issue: F is the second half of the outstanding (paired) fetch - the predicted target is asked for in the pair's
+//own clock too (it waits in the cache while the slot serves the sibling; with a fold it goes straight in).
+wire            bp_byp2   = fetch_pending && !fetch_drop && bq_second && !arm_v;
+wire            bp_sel    = arm_v || bp_byp || bp_byp2;
 wire    [31:0]  bp_tgt    = {arm_v ? arm_tgt : bq_tgt, 1'b0};
 //FETCH AHEAD (2026-12-19, step 0 of dual issue): the response to an even sequential fetch brings a pair, and the
 //slot serves the sibling next clock; the fetch fired in that clock now asks for the NEXT longword (sibling + 2)
@@ -3489,7 +3498,7 @@ wire            rsp_pair_ok = i_rsp_valid && L_IBUS.rsp_pair && !i_rsp_fault &&
 
 //Pipelined fetch "want to issue". A wrong-path fetch is marked via fetch_drop and its
 //line fill aborted (o_I_SQUASH).
-assign  early_i_req_raw_valid = (!fetch_pending || if_accept) && (!rsp_pair_ok || (bp_byp && !br_spec) || (ahead_ok && !br_spec)) &&
+assign  early_i_req_raw_valid = (!fetch_pending || if_accept) && (!rsp_pair_ok || (bp_byp && !br_spec) || (bp_byp2 && !br_spec) || (ahead_ok && !br_spec)) &&
                                 !i_REDIRECT_VALID && !fault_hold && !wb_fault_kill;
 //SH-4 port: on its own bus a fetch fires whatever the data side does, except an early branch target, which needs the
 //AGU a data access has (with HS3's one bus, lbus_merge's ready carries HS3's !l_is_data).
@@ -3513,7 +3522,8 @@ wire            ifid_ld   = !i_REDIRECT_VALID && !wb_fault_kill && !ifid_clr_u &
 //dropped, bp_bogus, and the stream goes on as it was).
 wire            bp_p1_bad = pd_fetch.is_dbr || i_rsp_fault;
 wire            bp_p1_ok  = bq_first && !br_spec && !bp_p1_bad;
-wire            bp_bogus  = i_req_fire && !br_spec && !arm_v && bp_byp && bp_p1_bad;
+wire            bp_bogus  = i_req_fire && !br_spec && !arm_v && ((bp_byp && bp_p1_bad) ||
+                            (bp_byp2 && (pd_fetch_sib.is_dbr || i_rsp_fault || !L_IBUS.rsp_pair)));   //F turned out no F
 wire            bp_fire   = i_req_fire && !br_spec && bp_sel && !bp_bogus;
 `ifdef AW_NO_FOLD
 localparam bit  FOLD = 1'b0;   //(bench A/B builds)
@@ -3521,11 +3531,14 @@ localparam bit  FOLD = 1'b0;   //(bench A/B builds)
 localparam bit  FOLD = 1'b1;
 `endif
 //The response folds its sibling (see "DUAL ISSUE, FOLD"): no prediction attached to either half, not a slot.
-wire            fold_rsp     = FOLD && L_IBUS.rsp_pair && !i_rsp_fault && !bq_first && !bq_second && !fold_last_dbr &&
+wire            fold_rsp     = FOLD && L_IBUS.rsp_pair && !i_rsp_fault && !bq_first && (!bq_second || fold_dbr(i_rsp_inst)) &&
+                               !fold_last_dbr &&
                                fold_pair(i_rsp_inst, i_rsp_sib, pd_fetch);
 wire            pair_take    = ifid_ld && L_IBUS.rsp_pair && !bp_p1_ok;    //the sibling is taken (slot or fold)
 wire            pair_capture = pair_take && !fold_rsp;                     //... into the pair slot
 wire            bp_p2_ok  = bq_second && !br_spec && pair_capture && !pd_fetch_sib.is_dbr;   //F is the sibling
+wire            bp_p2_any = bq_second && !br_spec && pair_take && !pd_fetch_sib.is_dbr;      //... in the slot or folded
+wire            bp_p2_arm = bp_p2_any && !(i_req_fire && !br_spec);                          //target not asked for yet
 wire            pair_serve   = pair_ready && !i_REDIRECT_VALID && !wb_fault_kill && !ifid_clr &&
                                (!ifid.valid || id_consume);
 wire            ifid_zero = i_REDIRECT_VALID || wb_fault_kill ||
@@ -3842,7 +3855,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             tr_meta_only <= 1'b0;
             tr_idx       <= branch_delayed ? ifid.pc[9:2] : idex.pc[9:2];
             tr_meta      <= {1'b1, pred_ok_nd || pred_ok_d,
-                             branch_delayed ? ifid.pc[1] : idex.pc[1],
+                             branch_delayed ? ifid.pc[1] : (idex.pc[1] || idex.fold),
                              branch_delayed ? ifid.pc[17:10] : idex.pc[17:10]};
             tr_tgt       <= branch_target[31:1];
         end
@@ -3850,7 +3863,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             tr_v         <= 1'b1;
             tr_meta_only <= 1'b1;
             tr_idx       <= idex.pc[9:2];
-            tr_meta      <= {idex_pstrong, 1'b0, idex.pc[1], idex.pc[17:10]};
+            tr_meta      <= {idex_pstrong, 1'b0, idex.pc[1] || idex.fold, idex.pc[17:10]};
         end
     end end
 end
@@ -5086,7 +5099,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             ifid.pd.st_used  <= pd_fetch.st_used || (fold_rsp && fold_side_rd(i_rsp_sib));  //a fold's source: store slot
             ifid_fold        <= fold_rsp;
             ifid_finst       <= i_rsp_sib;
-            ifid.pred        <= bp_p1_ok;
+            ifid.pred        <= bp_p1_ok || (fold_rsp && bp_p2_any);   //(a fold: F is its slot, inside)
             ifid_ptgt        <= bq_tgt;
             ifid_pstrong     <= bq_strong;
         end
@@ -5100,7 +5113,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         else if(pair_serve)                   pair_ready <= 1'b0;
         if(i_REDIRECT_VALID || wb_fault_kill || redir_eff) fold_last_dbr <= 1'b0;
         else if(pair_serve)                                fold_last_dbr <= pair_pd.is_dbr;
-        else if(ifid_ld)                                   fold_last_dbr <= pd_fetch.is_dbr;
+        else if(ifid_ld)                                   fold_last_dbr <= pd_fetch.is_dbr && !fold_rsp;
         if(pair_capture) pair_pred <= bp_p2_ok;
         pair_s         <= pair_capture;
         pair_pc_c      <= fetch_pc_eff;    //= the sibling's PC (see the rails invariant)
@@ -5125,9 +5138,9 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         bq_tgt_h    <= bq_tgt;
         if(i_REDIRECT_VALID || wb_fault_kill || redir_eff || tgt_fire) arm_v <= 1'b0;
         else if(bp_fire && arm_v)                                       arm_v <= 1'b0;
-        else if((ifid_ld && bp_p1_ok && !i_req_fire) || bp_p2_ok) arm_v <= 1'b1;
+        else if((ifid_ld && bp_p1_ok && !i_req_fire) || bp_p2_arm) arm_v <= 1'b1;
         arm_s     <= !(i_REDIRECT_VALID || wb_fault_kill || redir_eff || tgt_fire) && !(bp_fire && arm_v) &&
-                     ((ifid_ld && bp_p1_ok && !i_req_fire) || bp_p2_ok);
+                     ((ifid_ld && bp_p1_ok && !i_req_fire) || bp_p2_arm);
         arm_tgt_c <= bq_tgt;
         arm_tgt_h <= arm_tgt;
         if(bp_cancel) begin
