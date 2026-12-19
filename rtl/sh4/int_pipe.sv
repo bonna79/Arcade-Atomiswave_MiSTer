@@ -3553,6 +3553,13 @@ wire            ahead_fire = i_req_fire && ahead_ok && !br_spec;   //a sequentia
 wire            fpc_ce    = i_REDIRECT_VALID || (redir_eff && !tgt_pend) || (i_req_fire && !bp_bogus) ||
                             pair_take;                //capture (or fold) advances fetch_pc PAST the sibling
 wire            fpc_selbr = !tgt_pend && (redir_eff || tgt_fire); //fetch_pc source: branch target (over pc+2)
+//fetch_pc's next value, its late arm apart: an EX branch's target (redir_target, from the forwarded register) crosses
+//one 2:1 at the D pin; the rest (exception redirect, predicted target, sequential/ahead) is merged ahead of it.
+wire            fpc_br   = fpc_selbr && !i_REDIRECT_VALID;
+(* keep *) wire [31:0] fpc_rest = i_REDIRECT_VALID ? i_REDIRECT_PC :
+                                  bp_fire          ? bp_tgt :
+                                  ahead_fire       ? fetch_pc_ahead + 32'd2 :   //fired sibling + 2: true next = its sibling
+                                                     fetch_pc_ahead;
 //An early target fired for the branch in EX while a predicted target was still to be asked for: the prediction
 //is dropped whole (flags and all), so the stream behind F is the sequential one again.
 wire            bp_cancel = tgt_fire && arm_v;
@@ -3660,12 +3667,25 @@ wire    [4:0]   nx_pair_read0 = pair_pd.need_a ? active_gpr_id(pair_inst[11:8], 
 wire            fold_m_used   = (pd_fetch.a_used && pd_fetch.a_sel == PD_SRC_M) || (pd_fetch.b_used && pd_fetch.b_sel == PD_SRC_M) || pd_fetch.rib;
 wire            fold_rd_rsp   = FOLD && fold_side_rd(i_rsp_sib) && fold_first(i_rsp_inst) && !pd_fetch.st_used &&
                                 !pd_fetch.fpu_rd && !pd_fetch.gbrx && (!pd_fetch.need_a || !fold_m_used);
-wire    [4:0]   fold_src_rsp  = active_gpr_id(fold_side_src(i_rsp_sib), bank1_nx);
-wire    [4:0]   nx_rsp_readb  = (fold_rd_rsp && pd_fetch.need_a) ? fold_src_rsp :
-                                pd_fetch.rib ? inactive_bank_id(i_rsp_inst[6:4], bank1_nx) :
-                                               active_gpr_id(i_rsp_inst[7:4], bank1_nx);
-wire    [4:0]   nx_rsp_read0  = pd_fetch.need_a ? active_gpr_id(i_rsp_inst[11:8], bank1_nx) :
-                                fold_rd_rsp     ? fold_src_rsp : nx_rsp_readb;
+//The rsp arm, SPLIT (like the load aligner's hit/miss feed): both the live line halfwords (rsp_rdata_hit) and the held
+//ones (rsp_rdata_miss) are decoded to read addresses in parallel, and the I-cache tag compare (rsp_hit_d) only picks
+//at the end. Same function as decoding the muxed i_rsp_inst/i_rsp_sib (the late-select check below compares).
+function automatic logic [9:0] rsp_reads(input logic [15:0] f, input logic [15:0] sb, input logic bk);
+    pd_route_t  p;
+    logic       mu, frd;
+    logic [4:0] src, rb, r0;
+    p   = pd_route(f);
+    mu  = (p.a_used && p.a_sel == PD_SRC_M) || (p.b_used && p.b_sel == PD_SRC_M) || p.rib;
+    frd = FOLD && fold_side_rd(sb) && fold_first(f) && !p.st_used && !p.fpu_rd && !p.gbrx && (!p.need_a || !mu);
+    src = active_gpr_id(fold_side_src(sb), bk);
+    rb  = (frd && p.need_a) ? src : p.rib ? inactive_bank_id(f[6:4], bk) : active_gpr_id(f[7:4], bk);
+    r0  = p.need_a ? active_gpr_id(f[11:8], bk) : frd ? src : rb;
+    rsp_reads = {r0, rb};
+endfunction
+wire    [9:0]   rsp_reads_hit  = rsp_reads(L_IBUS.rsp_rdata_hit[31:16],  L_IBUS.rsp_rdata_hit[15:0],  bank1_nx);
+wire    [9:0]   rsp_reads_miss = rsp_reads(L_IBUS.rsp_rdata_miss[31:16], L_IBUS.rsp_rdata_miss[15:0], bank1_nx);
+wire    [4:0]   nx_rsp_readb  = L_IBUS.rsp_hit_d ? rsp_reads_hit[4:0] : rsp_reads_miss[4:0];
+wire    [4:0]   nx_rsp_read0  = L_IBUS.rsp_hit_d ? rsp_reads_hit[9:5] : rsp_reads_miss[9:5];
 wire            fold_rd_hold  = ifid_frd;
 wire    [4:0]   fold_src_hold = active_gpr_id(fold_side_src(ifid_finst), bank1_nx);
 wire    [4:0]   nx_hold_readb = (fold_rd_hold && ifid.pd.need_a) ? fold_src_hold :
@@ -5156,11 +5176,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             pair_pred <= 1'b0;
         end
 
-        if(fpc_ce)  fetch_pc <= i_REDIRECT_VALID ? i_REDIRECT_PC :
-                                fpc_selbr        ? redir_target :
-                                bp_fire          ? bp_tgt :
-                                   ahead_fire       ? fetch_pc_ahead + 32'd2 :   //fired sibling + 2: true next = its sibling
-                                                   fetch_pc_ahead;
+        if(fpc_ce)  fetch_pc <= fpc_br ? redir_target : fpc_rest;   //the EX branch's target (late, forwarded) last
         //fpc_lag: set by an early-target fire (fetch_pc <= target = the address just
         //fetched), cleared by any other fetch_pc load. Same CE as fetch_pc.
         if(fpc_ce) begin

@@ -48,7 +48,7 @@ assign  I.rsp_inst      = M.rsp_inst;
 assign  I.rsp_inst_sib  = M.rsp_inst_sib;
 assign  I.rsp_pair      = M.rsp_pair;
 assign  I.rsp_rdata_hit = 32'd0;
-assign  I.rsp_rdata_miss= 32'd0;
+assign  I.rsp_rdata_miss= {M.rsp_inst, M.rsp_inst_sib};   //fetch split feed: the merged word on the miss arm
 assign  I.rsp_hit_d     = 1'b0;
 
 endmodule

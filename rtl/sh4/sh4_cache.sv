@@ -547,9 +547,11 @@ assign  PIPE_L_BUS.rsp_ifault     = 1'b0;
 assign  PIPE_I_BUS.rsp_valid      = rsp_i_act;
 assign  PIPE_I_BUS.rsp_fetch      = 1'b1;
 assign  PIPE_I_BUS.rsp_rdata      = 32'd0;
-assign  PIPE_I_BUS.rsp_rdata_hit  = 32'd0;
-assign  PIPE_I_BUS.rsp_rdata_miss = 32'd0;
-assign  PIPE_I_BUS.rsp_hit_d      = 1'b0;
+//Fetch split feed (like the D side's): the live line halfwords and the held ones, with the hit select, so the pipe's
+//GPR read-address arms decode both in parallel and the tag compare only picks at the end.
+assign  PIPE_I_BUS.rsp_rdata_hit  = {res_i_inst, res_i_sib};
+assign  PIPE_I_BUS.rsp_rdata_miss = {rsp_inst, rsp_sib};
+assign  PIPE_I_BUS.rsp_hit_d      = hit_rsp_i;
 assign  PIPE_I_BUS.rsp_inst       = hit_rsp_i ? res_i_inst : rsp_inst;
 assign  PIPE_I_BUS.rsp_inst_sib   = hit_rsp_i ? res_i_sib : rsp_sib;
 assign  PIPE_I_BUS.rsp_pair       = hit_rsp_i ? !ibram_addr[1] : (rsp_valid_i && rsp_pair_q);
@@ -841,10 +843,12 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         ////////  Registered-response retirement and live-response holding (HS3's)
         if(cons_i && rsp_valid_i) rsp_valid_i <= 1'b0;
         if(cons_d && rsp_valid_d) rsp_valid_d <= 1'b0;
-        if(hit_rsp_i && !cons_i) begin
+        if(hit_rsp_i) begin                     //data: no consume term on its enable (rsp_valid_i qualifies it)
             rsp_inst    <= res_i_inst;
             rsp_sib     <= res_i_sib;
             rsp_pair_q  <= !ibram_addr[1];
+        end
+        if(hit_rsp_i && !cons_i) begin
             rsp_fault_i <= 1'b0;
             rsp_valid_i <= 1'b1;
         end
