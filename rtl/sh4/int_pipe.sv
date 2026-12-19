@@ -3899,6 +3899,10 @@ assign  o_I_SQUASH = fetch_drop;
 //////  Branch target table: what EX learned, written a clock later
 ////
 
+//F of the packet in EX: its last instruction, the second half of a fold. A fold at serve starts at an odd PC, so its
+//F is the first half of the NEXT longword (an entry keyed to the first's own longword would mark the delayed branch
+//itself as F: never usable, every such fire dropped as bogus).
+wire  [17:1] idex_fpc = idex.pc[17:1] + {16'd0, idex.fold};
 //A taken branch writes F and its target: strong if it was predicted right, weak otherwise. A wrong prediction of
 //"taken" makes a strong entry weak and removes a weak one (the target stays). RTE is left out.
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
@@ -3914,17 +3918,17 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         if(branch_redirect && !idex.event_rte) begin
             tr_v         <= 1'b1;
             tr_meta_only <= 1'b0;
-            tr_idx       <= branch_delayed ? ifid.pc[9:2] : idex.pc[9:2];
+            tr_idx       <= branch_delayed ? ifid.pc[9:2] : idex_fpc[9:2];
             tr_meta      <= {1'b1, pred_ok_nd || pred_ok_d,
-                             branch_delayed ? ifid.pc[1] : (idex.pc[1] || idex.fold),
-                             branch_delayed ? ifid.pc[17:10] : idex.pc[17:10]};
+                             branch_delayed ? ifid.pc[1] : idex_fpc[1],
+                             branch_delayed ? ifid.pc[17:10] : idex_fpc[17:10]};
             tr_tgt       <= branch_target[31:1];
         end
         else if(ex_advance && ex_repair) begin
             tr_v         <= 1'b1;
             tr_meta_only <= 1'b1;
-            tr_idx       <= idex.pc[9:2];
-            tr_meta      <= {idex_pstrong, 1'b0, idex.pc[1] || idex.fold, idex.pc[17:10]};
+            tr_idx       <= idex_fpc[9:2];
+            tr_meta      <= {idex_pstrong, 1'b0, idex_fpc[1], idex_fpc[17:10]};
         end
     end end
 end
