@@ -643,6 +643,7 @@ function automatic logic fold_first(input logic [15:0] i);
         4'h3:                       fold_first = i[3:0] == 4'h0 || i[3:0] == 4'h2 || i[3:0] == 4'h3 || i[3:0] == 4'h6 ||
                                                  i[3:0] == 4'h7 || i[3:0] == 4'h8 || i[3:0] == 4'hC;
         4'h2:                       fold_first = i[3:0] == 4'h8 || i[3:0] == 4'h9 || i[3:0] == 4'hA || i[3:0] == 4'hB;
+        4'hA:                       fold_first = 1'b1;    //BRA: the second is the slot
         4'h8:                       fold_first = i[11:8] == 4'h4 || i[11:8] == 4'h5 || i[11:8] == 4'h8 ||
                                                  i[11:8] == 4'hD || i[11:8] == 4'hF;   //BT/S, BF/S: the second is the slot
         4'hC:                       fold_first = i[11:8] == 4'h4 || i[11:8] == 4'h5 || i[11:8] == 4'h6 || i[11:8] == 4'h8 ||
@@ -663,9 +664,9 @@ endfunction
 function automatic logic fold_first_w0(input logic [15:0] i);
     fold_first_w0 = (i[15:12] == 4'h8 && (i[11:8] == 4'h4 || i[11:8] == 4'h5)) || (i[15:12] == 4'hC && i[11:8] != 4'h8);
 endfunction
-//A folded BT/S or BF/S: the slot rides inside, so the packet is a non-delayed branch whose fall-through is PC+4.
+//A folded BT/S, BF/S or BRA: the slot rides inside, so the packet is a non-delayed branch whose fall-through is PC+4.
 function automatic logic fold_dbr(input logic [15:0] i);
-    fold_dbr = i[15:8] == 8'h8D || i[15:8] == 8'h8F;
+    fold_dbr = i[15:8] == 8'h8D || i[15:8] == 8'h8F || i[15:12] == 4'hA;
 endfunction
 //The pair can fold (opcodes and register fields only; the pipeline terms are in fold_rsp below).
 function automatic logic fold_pair(input logic [15:0] f, input logic [15:0] s, input pd_route_t p);
@@ -1926,7 +1927,7 @@ always_comb begin
         id_decode.gpr1_dst   = active_gpr_id(ifid_finst[11:8], r_bank1);
         id_decode.store_used = fold_side_rd(ifid_finst);
         id_decode.store_id   = active_gpr_id(fold_side_src(ifid_finst), r_bank1);
-        if(fold_dbr(ifid.inst)) id_decode.branch_delayed = 1'b0;   //the slot is inside: a non-delayed BT/BF to PC+4
+        if(fold_dbr(ifid.inst)) id_decode.branch_delayed = 1'b0;   //the slot is inside: a non-delayed BT/BF/BRA
     end
 
     //Illegal-slot detection lives at the ISSUE-TIME slot marking (the idex
@@ -2242,7 +2243,7 @@ always_comb begin
     //Prediction: a taken BT/BF whose target was predicted has its target behind it, not the wrong path; any other
     //instruction with pred has the wrong path behind it.
     btbf_cancel_base = idex.valid &&
-                       (((idex.branch_op == BR_BT || idex.branch_op == BR_BF) && !idex.branch_delayed && branch_taken)
+                       (((idex.branch_op == BR_BT || idex.branch_op == BR_BF || idex.branch_op == BR_BRA) && !idex.branch_delayed && branch_taken)
                             ? !(idex_pred && idex_pred_m) : idex_pred);
 end
 
@@ -3153,7 +3154,8 @@ assign branch_event    = ex_advance && idex.branch_op != BR_NONE;
 assign branch_redirect = branch_event && branch_taken;
 
 //Prediction check (see the note at bq_first's declaration). redir_eff is what the fetch side follows.
-wire            ex_nd_br   = (idex.branch_op == BR_BT || idex.branch_op == BR_BF) && !idex.branch_delayed;
+wire            ex_nd_br   = (idex.branch_op == BR_BT || idex.branch_op == BR_BF || idex.branch_op == BR_BRA) &&
+                             !idex.branch_delayed;   //(a non-delayed BRA: a folded BRA + slot)
 wire            pred_ok_nd = idex.valid && idex_pred && idex_pred_m && branch_taken;
 //BRAF/BSRF's target is an add of a forwarded register: checking a prediction against it was the CPU clock's longest
 //path, so those two never count as predicted (a predicted one redirects as a wrong target does). For the others the
@@ -3190,6 +3192,7 @@ wire            ex_repair  = idex.valid && idex_pred && !(ex_nd_br && branch_tak
 wire            redir_eff  = (branch_redirect && !pred_ok_nd && !pred_ok_d) || (ex_advance && ex_repair);
 wire    [31:0]  redir_target = ex_repair ? idex.pc + (idex.fold ? 32'd4 : 32'd2) : branch_target;
 wire    [31:0]  id_bt_tgt  = ifid.pc + 32'd4 + {{23{ifid.inst[7]}}, ifid.inst[7:0], 1'b0};
+wire    [31:0]  id_bra_tgt = ifid.pc + 32'd4 + {{19{ifid.inst[11]}}, ifid.inst[11:0], 1'b0};   //a folded BRA's target
 
 /*
     EARLY TARGET FETCH. A taken branch in EX presents its target on the L bus in
@@ -4935,8 +4938,9 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                                     !(branch_event && branch_delayed && branch_taken) &&
                                     !(split_q && split_slot && split_taken);
                 idex_pred_m      <= ifid.pred && !id_decode.branch_delayed &&
-                                    (id_decode.branch_op == BR_BT || id_decode.branch_op == BR_BF) &&
-                                    (ifid_ptgt == id_bt_tgt[31:1]);
+                                    (((id_decode.branch_op == BR_BT || id_decode.branch_op == BR_BF) &&
+                                      (ifid_ptgt == id_bt_tgt[31:1])) ||
+                                     (id_decode.branch_op == BR_BRA && (ifid_ptgt == id_bra_tgt[31:1])));
                 idex_pstrong     <= ifid_pstrong;
                 idex_pr          <= pr_id;
                 //preserved AGU-only duplicate: same cone as idex.is_data above
