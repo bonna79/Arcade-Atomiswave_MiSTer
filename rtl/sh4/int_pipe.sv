@@ -331,6 +331,9 @@ logic   [31:1]  pair_ptgt_c, pair_ptgt_h;
 wire            pair_pstrong = pair_s ? pair_pstrong_c : pair_pstrong_h;
 wire    [31:1]  pair_ptgt    = pair_s ? pair_ptgt_c : pair_ptgt_h;
 logic   [31:1]  ifid_ptgt;
+logic           ifid_fold;        //dual issue: IF/ID's packet holds a folded second instruction (ifid_finst, at pc+2)
+logic   [15:0]  ifid_finst;
+logic           fold_last_dbr;    //the last instruction into IF/ID was a delayed branch (the next one is its slot)
 logic           ifid_pstrong;
 logic           idex_pred;        //in EX: pred, to be checked here
 logic   [31:0]  idex_pr;          //in EX: PR as ID read it (pr_id), an RTS's target
@@ -429,8 +432,12 @@ assign  o_FETCH_PC = fetch_pc_eff;
 //registered 2-bit select over the 1-LUT bank-qualified ids.
 assign  reads_inactive_bank = ifid.pd.rib;
 assign  gpr_read_address_a = dec_n_id;
-assign  gpr_read_address_b = reads_inactive_bank ? dec_bank_id : dec_m_id;
-assign  gpr_read0_address  = ifid.pd.need_a ? gpr_read_address_a : gpr_read_address_b;
+//Dual issue: a fold's source rides port 0 when the first needs no n-field line, else port 1 (see "DUAL ISSUE, FOLD").
+wire            fold_rd_id    = ifid_fold && (ifid_finst[15:12] == 4'h7 || (ifid_finst[15:12] == 4'h6 && ifid_finst[3:0] == 4'h3));
+wire    [4:0]   fold_src_id   = active_gpr_id(ifid_finst[15:12] == 4'h7 ? ifid_finst[11:8] : ifid_finst[7:4], r_bank1);
+assign  gpr_read_address_b = (fold_rd_id && ifid.pd.need_a) ? fold_src_id :
+                             reads_inactive_bank ? dec_bank_id : dec_m_id;
+assign  gpr_read0_address  = ifid.pd.need_a ? gpr_read_address_a : fold_rd_id ? fold_src_id : gpr_read_address_b;
 assign  gpr_read1_address  = gpr_read_address_b;
 
 always_comb begin
@@ -476,7 +483,7 @@ always_comb begin
     ref_need_a = 1'b0;
     if(ifid.pd.a_used  && hz_a_id  != 5'd0 && hz_a_id  != 5'd8 && hz_a_id  == dec_n_id) ref_need_a = 1'b1;
     if(ifid.pd.b_used  && hz_b_id  != 5'd0 && hz_b_id  != 5'd8 && hz_b_id  == dec_n_id) ref_need_a = 1'b1;
-    if(ifid.pd.st_used && hz_st_id != 5'd0 && hz_st_id != 5'd8 && hz_st_id == dec_n_id) ref_need_a = 1'b1;
+    if(ifid.pd.st_used && !ifid_fold && hz_st_id != 5'd0 && hz_st_id != 5'd8 && hz_st_id == dec_n_id) ref_need_a = 1'b1;
     if(ifid.valid && ifid.pd.need_a !== ref_need_a)
         $fatal(1, "pd.need_a mismatch: inst=%04x pd=%b ref=%b", ifid.inst, ifid.pd.need_a, ref_need_a);
 end
@@ -603,6 +610,70 @@ wire    [15:0]  i_rsp_sib = L_IBUS.rsp_inst_sib;
 pd_route_t      pd_fetch_sib;
 assign  pd_fetch_sib = pd_route(i_rsp_sib);
 
+/*
+    DUAL ISSUE, FOLD (2026-12-19). A paired fetch response whose sibling (PC+2) is a simple "register + constant"
+    op - MOV #imm,Rn / ADD #imm,Rn / MOV Rm,Rn / NOP - folds the sibling INTO the first instruction's packet instead
+    of the pair slot: one packet, one issue slot, two instructions. The second rides WRITE LANE 1 (the @Rm+/@-Rn
+    address-update lane: hazards, forwarding and the GPR file's second write port already serve it) and reads its
+    one source through the STORE-DATA slot (pd.st_used / hz_st_id / ex_store), free because the first is never a
+    store. The first: a whitelist of single-result ALU ops, compares and loads without an address update (fold_first),
+    never a branch or the slot of one (fold_last_dbr), never writing the second's source or destination. Its source
+    register is read on a GPR RAM port the first leaves free: port 0 when the first needs no n-field line, else
+    port 1 when it needs no m-field line (otherwise no fold). A fault of the first kills the whole packet (lane 1
+    included) and the restart refetches both. See /docs: mnt project-files dual/design.md.
+*/
+function automatic logic fold_is_side(input logic [15:0] i);
+    fold_is_side = i[15:12] == 4'hE || i[15:12] == 4'h7 || (i[15:12] == 4'h6 && i[3:0] == 4'h3) || i == 16'h0009;
+endfunction
+function automatic logic fold_side_rd(input logic [15:0] i);     //the second reads a GPR (ADD #imm,Rn: Rn; MOV Rm,Rn: Rm)
+    fold_side_rd = i[15:12] == 4'h7 || (i[15:12] == 4'h6 && i[3:0] == 4'h3);
+endfunction
+function automatic logic [3:0] fold_side_src(input logic [15:0] i);
+    fold_side_src = i[15:12] == 4'h7 ? i[11:8] : i[7:4];
+endfunction
+function automatic logic fold_side_we(input logic [15:0] i);
+    fold_side_we = i != 16'h0009;
+endfunction
+//The first: whitelist (single GPR result on lane 0 or none; no store, no lane 1, no branch, no SR/bank/FPU state).
+function automatic logic fold_first(input logic [15:0] i);
+    case(i[15:12])
+        4'h6:                       fold_first = !(i[3:0] == 4'h4 || i[3:0] == 4'h5 || i[3:0] == 4'h6);  //no @Rm+ loads
+        4'h7, 4'hE, 4'h5, 4'h9, 4'hD: fold_first = 1'b1;
+        4'h3:                       fold_first = i[3:0] == 4'h0 || i[3:0] == 4'h2 || i[3:0] == 4'h3 || i[3:0] == 4'h6 ||
+                                                 i[3:0] == 4'h7 || i[3:0] == 4'h8 || i[3:0] == 4'hC;
+        4'h2:                       fold_first = i[3:0] == 4'h8 || i[3:0] == 4'h9 || i[3:0] == 4'hA || i[3:0] == 4'hB;
+        4'h8:                       fold_first = i[11:8] == 4'h4 || i[11:8] == 4'h5 || i[11:8] == 4'h8;
+        4'hC:                       fold_first = i[11:8] == 4'h4 || i[11:8] == 4'h5 || i[11:8] == 4'h6 || i[11:8] == 4'h8 ||
+                                                 i[11:8] == 4'h9 || i[11:8] == 4'hA || i[11:8] == 4'hB;
+        4'h4:                       fold_first = i[7:0] == 8'h08 || i[7:0] == 8'h18 || i[7:0] == 8'h28 || i[7:0] == 8'h09 ||
+                                                 i[7:0] == 8'h19 || i[7:0] == 8'h29 || i[7:0] == 8'h00 || i[7:0] == 8'h01 ||
+                                                 i[7:0] == 8'h11 || i[7:0] == 8'h15;
+        default:                    fold_first = 1'b0;
+    endcase
+endfunction
+//The first's GPR write (lane 0): to Rn, to R0, or none (compares and tests).
+function automatic logic fold_first_wn(input logic [15:0] i);
+    fold_first_wn = i[15:12] == 4'h6 || i[15:12] == 4'h7 || i[15:12] == 4'hE || i[15:12] == 4'h5 || i[15:12] == 4'h9 ||
+                    i[15:12] == 4'hD || (i[15:12] == 4'h3 && (i[3:0] == 4'h8 || i[3:0] == 4'hC)) ||
+                    (i[15:12] == 4'h2 && i[3:0] != 4'h8) ||
+                    (i[15:12] == 4'h4 && i[7:0] != 8'h11 && i[7:0] != 8'h15);
+endfunction
+function automatic logic fold_first_w0(input logic [15:0] i);
+    fold_first_w0 = (i[15:12] == 4'h8 && i[11:8] != 4'h8) || (i[15:12] == 4'hC && i[11:8] != 4'h8);
+endfunction
+//The pair can fold (opcodes and register fields only; the pipeline terms are in fold_rsp below).
+function automatic logic fold_pair(input logic [15:0] f, input logic [15:0] s, input pd_route_t p);
+    logic [3:0] wf;
+    logic       we, m_used, port_ok;
+    we      = fold_first_wn(f) || fold_first_w0(f);
+    wf      = fold_first_w0(f) ? 4'd0 : f[11:8];
+    m_used  = (p.a_used && p.a_sel == PD_SRC_M) || (p.b_used && p.b_sel == PD_SRC_M) ||
+              (p.st_used && p.st_sel == PD_SRC_M) || p.rib;
+    port_ok = !fold_side_rd(s) || !p.need_a || !m_used;
+    fold_pair = fold_first(f) && fold_is_side(s) && !p.st_used && !p.fpu_rd && !p.gbrx && port_ok &&
+                !(we && (wf == s[11:8] || (fold_side_rd(s) && wf == fold_side_src(s))));
+endfunction
+
 
 
 ///////////////////////////////////////////////////////////
@@ -638,7 +709,7 @@ always_comb begin
         $fatal(1, "hz_a_id stale: inst=%04x", ifid.inst);
     if(ifid.valid && hz_b_id  !== pd_qualify(ifid.pd.b_sel,  dec_n_id, dec_m_id, dec_r0_id, dec_bank_id))
         $fatal(1, "hz_b_id stale: inst=%04x", ifid.inst);
-    if(ifid.valid && hz_st_id !== pd_qualify(ifid.pd.st_sel, dec_n_id, dec_m_id, dec_r0_id, dec_bank_id))
+    if(ifid.valid && !ifid_fold && hz_st_id !== pd_qualify(ifid.pd.st_sel, dec_n_id, dec_m_id, dec_r0_id, dec_bank_id))
         $fatal(1, "hz_st_id stale: inst=%04x", ifid.inst);
 end
 // synthesis translate_on
@@ -1840,6 +1911,17 @@ always_comb begin
         id_decode.gpr1_we = 1'b0;
     end
 
+    //Dual issue (see "DUAL ISSUE, FOLD"): the folded second instruction writes lane 1 (the first never does) and
+    //reads its source on the store slot (the first is never a store).
+    if(ifid_fold) begin
+        id_decode.fold       = 1'b1;
+        id_decode.finst      = ifid_finst;
+        id_decode.gpr1_we    = fold_side_we(ifid_finst);
+        id_decode.gpr1_dst   = active_gpr_id(ifid_finst[11:8], r_bank1);
+        id_decode.store_used = fold_side_rd(ifid_finst);
+        id_decode.store_id   = active_gpr_id(fold_side_src(ifid_finst), r_bank1);
+    end
+
     //Illegal-slot detection lives at the ISSUE-TIME slot marking (the idex
     //override below) - ifid carries no slot flag at decode time.
 
@@ -2449,6 +2531,10 @@ logic           div_add, div_event;    //DIV1 operation direction and carry/borr
 logic   [31:0]  effective_addr;        //first byte address sent to MA
 logic   [31:0]  effective_addr_second; //second MAC.W/MAC.L byte address
 logic   [31:0]  address_update;        //first post-increment result
+//Dual issue: the folded second instruction's result (lane 1): its source (store slot) or 0, plus its immediate.
+wire    [31:0]  fold_value = (fold_side_rd(idex.finst) ? ex_store : 32'd0) +
+                             ((idex.finst[15:12] == 4'h7 || idex.finst[15:12] == 4'hE) ?
+                                  {{24{idex.finst[7]}}, idex.finst[7:0]} : 32'd0);
 logic   [31:0]  address_update_second; //second post-increment result
 logic           address_error;        //word or longword alignment violation
 logic   [1:0]   ea2_low;              //effective_addr_second's two low bits, for the alignment check
@@ -3135,7 +3221,9 @@ always_comb begin
     ex_result.gpr0_data     = idex.mem_op == MEM_MAC ? address_update : ex_dyn ? shdyn_result : alu_result;
     ex_result.gpr1_we       = idex.gpr1_we;
     ex_result.gpr1_dst      = idex.gpr1_dst;
-    ex_result.gpr1_data     = idex.mem_op == MEM_MAC ? address_update_second : address_update;
+    ex_result.gpr1_data     = idex.mem_op == MEM_MAC ? address_update_second : idex.fold ? fold_value : address_update;
+    ex_result.fold          = idex.fold;
+    ex_result.finst         = idex.finst;
     ex_result.mem_op        = idex.mem_op;
     ex_result.dbr           = idex.branch_delayed ||    //interrupt-defer marker (pair atomicity)
                               idex.fpu_first;           //SH-4 port: also the first half of a pair FMOV
@@ -3427,7 +3515,16 @@ wire            bp_p1_bad = pd_fetch.is_dbr || i_rsp_fault;
 wire            bp_p1_ok  = bq_first && !br_spec && !bp_p1_bad;
 wire            bp_bogus  = i_req_fire && !br_spec && !arm_v && bp_byp && bp_p1_bad;
 wire            bp_fire   = i_req_fire && !br_spec && bp_sel && !bp_bogus;
-wire            pair_capture = ifid_ld && L_IBUS.rsp_pair && !bp_p1_ok;
+`ifdef AW_NO_FOLD
+localparam bit  FOLD = 1'b0;   //(bench A/B builds)
+`else
+localparam bit  FOLD = 1'b1;
+`endif
+//The response folds its sibling (see "DUAL ISSUE, FOLD"): no prediction attached to either half, not a slot.
+wire            fold_rsp     = FOLD && L_IBUS.rsp_pair && !i_rsp_fault && !bq_first && !bq_second && !fold_last_dbr &&
+                               fold_pair(i_rsp_inst, i_rsp_sib, pd_fetch);
+wire            pair_take    = ifid_ld && L_IBUS.rsp_pair && !bp_p1_ok;    //the sibling is taken (slot or fold)
+wire            pair_capture = pair_take && !fold_rsp;                     //... into the pair slot
 wire            bp_p2_ok  = bq_second && !br_spec && pair_capture && !pd_fetch_sib.is_dbr;   //F is the sibling
 wire            pair_serve   = pair_ready && !i_REDIRECT_VALID && !wb_fault_kill && !ifid_clr &&
                                (!ifid.valid || id_consume);
@@ -3440,7 +3537,7 @@ wire            ifid_zero = i_REDIRECT_VALID || wb_fault_kill ||
 wire            tgt_fire  = i_req_fire && br_spec;   //this edge's request is the EX branch's target
 wire            ahead_fire = i_req_fire && ahead_ok && !br_spec;   //a sequential fetch past a pair's sibling (fetch ahead)
 wire            fpc_ce    = i_REDIRECT_VALID || (redir_eff && !tgt_pend) || (i_req_fire && !bp_bogus) ||
-                            pair_capture;             //capture advances fetch_pc PAST the sibling
+                            pair_take;                //capture (or fold) advances fetch_pc PAST the sibling
 wire            fpc_selbr = !tgt_pend && (redir_eff || tgt_fire); //fetch_pc source: branch target (over pc+2)
 //An early target fired for the branch in EX while a predicted target was still to be asked for: the prediction
 //is dropped whole (flags and all), so the stream behind F is the sequential one again.
@@ -3541,14 +3638,22 @@ wire    [4:0]   nx_pair_readb = pair_pd.rib ? inactive_bank_id(pair_inst[6:4], b
                                               active_gpr_id(pair_inst[7:4], bank1_nx);
 wire    [4:0]   nx_pair_read0 = pair_pd.need_a ? active_gpr_id(pair_inst[11:8], bank1_nx) :
                                                  nx_pair_readb;
-wire    [4:0]   nx_rsp_readb  = pd_fetch.rib ? inactive_bank_id(i_rsp_inst[6:4], bank1_nx) :
+//A fold's source (see "DUAL ISSUE, FOLD"): port 0 when the first needs no n-field line, else port 1 (fold_pair
+//allows the fold only when the first then needs no m-field line).
+wire            fold_rd_rsp   = fold_rsp && fold_side_rd(i_rsp_sib);
+wire    [4:0]   fold_src_rsp  = active_gpr_id(fold_side_src(i_rsp_sib), bank1_nx);
+wire    [4:0]   nx_rsp_readb  = (fold_rd_rsp && pd_fetch.need_a) ? fold_src_rsp :
+                                pd_fetch.rib ? inactive_bank_id(i_rsp_inst[6:4], bank1_nx) :
                                                active_gpr_id(i_rsp_inst[7:4], bank1_nx);
 wire    [4:0]   nx_rsp_read0  = pd_fetch.need_a ? active_gpr_id(i_rsp_inst[11:8], bank1_nx) :
-                                                  nx_rsp_readb;
-wire    [4:0]   nx_hold_readb = ifid.pd.rib ? inactive_bank_id(ifid.inst[6:4], bank1_nx) :
+                                fold_rd_rsp     ? fold_src_rsp : nx_rsp_readb;
+wire            fold_rd_hold  = ifid_fold && fold_side_rd(ifid_finst);
+wire    [4:0]   fold_src_hold = active_gpr_id(fold_side_src(ifid_finst), bank1_nx);
+wire    [4:0]   nx_hold_readb = (fold_rd_hold && ifid.pd.need_a) ? fold_src_hold :
+                                ifid.pd.rib ? inactive_bank_id(ifid.inst[6:4], bank1_nx) :
                                               active_gpr_id(ifid.inst[7:4], bank1_nx);
 wire    [4:0]   nx_hold_read0 = ifid.pd.need_a ? active_gpr_id(ifid.inst[11:8], bank1_nx) :
-                                                 nx_hold_readb;
+                                fold_rd_hold   ? fold_src_hold : nx_hold_readb;
 
 //Select twins for the GPR M10K cluster (merge-blocked, like idex_allow_opa/opb and
 //ifid_ld_dat): id_issue re-rooted on a private idex_allow copy; the ifid_ld twin
@@ -3587,8 +3692,13 @@ assign  nx_read1 = pair_serve_gpr ? nx_pair_readb :
 int nx_late_mismatch = 0;
 always @(posedge i_CLK) begin
     logic [4:0] ref_readb, ref_read0;
-    ref_readb = nx_pd.rib ? nx_bank_id : nx_m_id;
-    ref_read0 = nx_pd.need_a ? nx_n_id : ref_readb;
+    logic       nf;
+    logic [4:0] fs;
+    nf = (pair_serve ? 1'b0 : ifid_ld ? fold_rsp : ifid_fold) &&
+         fold_side_rd(pair_serve ? 16'd0 : ifid_ld ? i_rsp_sib : ifid_finst);
+    fs = active_gpr_id(fold_side_src(ifid_ld ? i_rsp_sib : ifid_finst), bank1_nx);
+    ref_readb = (nf && nx_pd.need_a) ? fs : nx_pd.rib ? nx_bank_id : nx_m_id;
+    ref_read0 = nx_pd.need_a ? nx_n_id : nf ? fs : ref_readb;
     if(i_RST_n && (nx_read0 !== ref_read0 || nx_read1 !== ref_readb)) begin
         nx_late_mismatch <= nx_late_mismatch + 1;
         $display("NOTE nx_read late-select mismatch at %0t: r0=%02x ref=%02x r1=%02x refb=%02x",
@@ -3616,10 +3726,12 @@ endfunction
 (* keep *) wire [4:0] hz_st_pair = hz_id_of(pair_pd.st_sel,  pair_inst,  bank1_nx);
 (* keep *) wire [4:0] hz_a_rsp   = hz_id_of(pd_fetch.a_sel,  i_rsp_inst, bank1_nx);
 (* keep *) wire [4:0] hz_b_rsp   = hz_id_of(pd_fetch.b_sel,  i_rsp_inst, bank1_nx);
-(* keep *) wire [4:0] hz_st_rsp  = hz_id_of(pd_fetch.st_sel, i_rsp_inst, bank1_nx);
+(* keep *) wire [4:0] hz_st_rsp  = fold_rsp ? active_gpr_id(fold_side_src(i_rsp_sib), bank1_nx) :   //a fold's source
+                                              hz_id_of(pd_fetch.st_sel, i_rsp_inst, bank1_nx);
 (* keep *) wire [4:0] hz_a_hold  = hz_id_of(ifid.pd.a_sel,   ifid.inst,  bank1_nx);
 (* keep *) wire [4:0] hz_b_hold  = hz_id_of(ifid.pd.b_sel,   ifid.inst,  bank1_nx);
-(* keep *) wire [4:0] hz_st_hold = hz_id_of(ifid.pd.st_sel,  ifid.inst,  bank1_nx);
+(* keep *) wire [4:0] hz_st_hold = ifid_fold ? active_gpr_id(fold_side_src(ifid_finst), bank1_nx) :
+                                               hz_id_of(ifid.pd.st_sel,  ifid.inst,  bank1_nx);
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin
         //= pd_qualify of the all-zero IF/ID under the reset bank (MD=RB=1): R0_BANK1.
@@ -3642,7 +3754,9 @@ always_ff @(posedge i_CLK) begin
         (pair_serve ? hz_b_pair : ifid_ld ? hz_b_rsp : hz_b_hold) !==
             pd_qualify(nx_pd.b_sel,  nx_n_id, nx_m_id, nx_r0_id, nx_bank_id) ||
         (pair_serve ? hz_st_pair : ifid_ld ? hz_st_rsp : hz_st_hold) !==
-            pd_qualify(nx_pd.st_sel, nx_n_id, nx_m_id, nx_r0_id, nx_bank_id)))
+            ((pair_serve ? 1'b0 : ifid_ld ? fold_rsp : ifid_fold) ?
+                 active_gpr_id(fold_side_src(ifid_ld ? i_rsp_sib : ifid_finst), bank1_nx) :
+                 pd_qualify(nx_pd.st_sel, nx_n_id, nx_m_id, nx_r0_id, nx_bank_id))))
         $fatal(1, "hz_* late select differs from the shared-mux original");
 end
 // synthesis translate_on
@@ -3801,7 +3915,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
     else begin if(cen) begin
         if(branch_redirect) begin rdir_q[rdir_w] <= branch_target; rdir_w <= rdir_w + 2'd1; end
         if(commit_fire) begin
-            arch_next_pc <= rdir_use ? rdir_q[rdir_r] : mawb.pc + 32'd2;
+            arch_next_pc <= rdir_use ? rdir_q[rdir_r] : mawb.pc + (mawb.fold ? 32'd4 : 32'd2);
             if(rdir_use && !mawb.fpu_first) rdir_r <= rdir_r + 2'd1;   //a pair's two halves read the same one
         end
         if(i_REDIRECT_VALID || wb_fault_kill) begin rdir_w <= 2'd0; rdir_r <= 2'd0; end
@@ -3819,6 +3933,8 @@ always_comb begin
     ma_result = '0;
     ma_result.valid         = exma.valid;
     ma_result.pc            = exma.pc;
+    ma_result.fold          = exma.fold;
+    ma_result.finst         = exma.finst;
     ma_result.inst          = exma.inst;
     ma_result.delay_slot    = exma.delay_slot;
     ma_result.dbr           = exma.dbr;
@@ -4526,6 +4642,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         fpp_s           <= 1'b0;
         fpp_h           <= 32'd0;
         pair_ready      <= 1'b0;
+        ifid_fold       <= 1'b0;
+        fold_last_dbr   <= 1'b0;
         pair_s          <= 1'b0;
         pair_pc_h       <= 32'd0;
         pair_inst_h     <= 16'd0;
@@ -4658,7 +4776,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                     if(mawb.gpr1_we) begin
                         if(mawb.gpr1_dst == 5'd0) gpr_r0_bank0 <= mawb.gpr1_data;
                         if(mawb.gpr1_dst == 5'd8) gpr_r0_bank1 <= mawb.gpr1_data;
-                        if(!mawb.gpr0_we) begin
+                        if(!mawb.gpr0_we && !mawb.fold) begin   //(a fold's lane 1 is the second instruction's)
                             o_RETIRE_GPR_WE   <= 1'b1;
                             o_RETIRE_GPR      <= mawb.gpr1_dst;
                             o_RETIRE_GPR_DATA <= mawb.gpr1_data;
@@ -4682,6 +4800,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                     o_RETIRE_PC    <= mawb.pc;
                     o_RETIRE_INST  <= mawb.inst;
                     o_RETIRE_PART  <= mawb.fpu_first;
+                    o_RETIRE_FOLD  <= mawb.fold;
+                    o_RETIRE_INST2 <= mawb.finst;
                     retire_int_defer <= mawb.dbr;    //slot still owed: defer acceptance
                 end
             end
@@ -4952,6 +5072,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             ifid.fetch_fault <= 1'b0;     //a pair is never captured from a faulted response
             ifid.delay_slot  <= 1'b0;
             ifid.pd          <= pair_pd;
+            ifid_fold        <= 1'b0;
             ifid.pred        <= pair_pred;
             ifid_ptgt        <= pair_ptgt;
             ifid_pstrong     <= pair_pstrong;
@@ -4962,6 +5083,9 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             ifid.fetch_fault <= i_rsp_fault;
             ifid.delay_slot  <= 1'b0;
             ifid.pd          <= pd_fetch; //predecoded source routing rides the instruction
+            ifid.pd.st_used  <= pd_fetch.st_used || (fold_rsp && fold_side_rd(i_rsp_sib));  //a fold's source: store slot
+            ifid_fold        <= fold_rsp;
+            ifid_finst       <= i_rsp_sib;
             ifid.pred        <= bp_p1_ok;
             ifid_ptgt        <= bq_tgt;
             ifid_pstrong     <= bq_strong;
@@ -4974,6 +5098,9 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         else if(pair_capture)                 pair_ready <= 1'b1;
         else if(ifid_clr)                     pair_ready <= 1'b0;
         else if(pair_serve)                   pair_ready <= 1'b0;
+        if(i_REDIRECT_VALID || wb_fault_kill || redir_eff) fold_last_dbr <= 1'b0;
+        else if(pair_serve)                                fold_last_dbr <= pair_pd.is_dbr;
+        else if(ifid_ld)                                   fold_last_dbr <= pd_fetch.is_dbr;
         if(pair_capture) pair_pred <= bp_p2_ok;
         pair_s         <= pair_capture;
         pair_pc_c      <= fetch_pc_eff;    //= the sibling's PC (see the rails invariant)

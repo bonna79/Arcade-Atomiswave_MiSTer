@@ -292,6 +292,8 @@ typedef struct packed {
     logic           valid;
     logic   [31:0]  pc;
     logic   [15:0]  inst;
+    logic           fold;        //dual issue: a second instruction (finst, at pc+2) rides lane 1 (int_pipe.sv, fold)
+    logic   [15:0]  finst;
     logic           delay_slot;
     logic           pair_taken;  //slot of a TAKEN delayed branch; set at issue, the
                                  //edge its branch resolves in EX (see arch_next_pc)
@@ -367,6 +369,8 @@ typedef struct packed {
     logic           valid;
     logic   [31:0]  pc;
     logic   [15:0]  inst;
+    logic           fold;        //dual issue: a second instruction (finst, at pc+2) rides lane 1 (int_pipe.sv, fold)
+    logic   [15:0]  finst;
     logic           delay_slot;
     logic           dbr;         //instruction IS a delayed branch (its slot must follow
                                  //before an interrupt is accepted; see 4.5.3 pp.98-100)
@@ -436,6 +440,8 @@ typedef struct packed {
     logic           valid;
     logic   [31:0]  pc;
     logic   [15:0]  inst;
+    logic           fold;        //dual issue: a second instruction (finst, at pc+2) rides lane 1 (int_pipe.sv, fold)
+    logic   [15:0]  finst;
     logic           delay_slot;
     logic           dbr;         //delayed branch (interrupt-defer marker, see exma_t)
     logic           nd_taken;    //non-delayed taken branch (see exma_t)
