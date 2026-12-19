@@ -331,6 +331,7 @@ logic   [31:1]  pair_ptgt_c, pair_ptgt_h;
 wire            pair_pstrong = pair_s ? pair_pstrong_c : pair_pstrong_h;
 wire    [31:1]  pair_ptgt    = pair_s ? pair_ptgt_c : pair_ptgt_h;
 logic   [31:1]  ifid_ptgt;
+logic           ifid_frd;         //dual issue: a fold source read rides IF/ID's ports (fold_rd_spec at capture; also when it did not fold)
 logic           ifid_fold;        //dual issue: IF/ID's packet holds a folded second instruction (ifid_finst, at pc+2)
 logic   [15:0]  ifid_finst;
 logic           fold_last_dbr;    //the last instruction into IF/ID was a delayed branch (the next one is its slot)
@@ -433,7 +434,7 @@ assign  o_FETCH_PC = fetch_pc_eff;
 assign  reads_inactive_bank = ifid.pd.rib;
 assign  gpr_read_address_a = dec_n_id;
 //Dual issue: a fold's source rides port 0 when the first needs no n-field line, else port 1 (see "DUAL ISSUE, FOLD").
-wire            fold_rd_id    = ifid_fold && (ifid_finst[15:12] == 4'h7 || (ifid_finst[15:12] == 4'h6 && ifid_finst[3:0] == 4'h3));
+wire            fold_rd_id    = ifid_frd;   //(registered: the read follows the capture-time speculative select)
 wire    [4:0]   fold_src_id   = active_gpr_id(ifid_finst[15:12] == 4'h7 ? ifid_finst[11:8] : ifid_finst[7:4], r_bank1);
 assign  gpr_read_address_b = (fold_rd_id && ifid.pd.need_a) ? fold_src_id :
                              reads_inactive_bank ? dec_bank_id : dec_m_id;
@@ -3653,14 +3654,19 @@ wire    [4:0]   nx_pair_read0 = pair_pd.need_a ? active_gpr_id(pair_inst[11:8], 
                                                  nx_pair_readb;
 //A fold's source (see "DUAL ISSUE, FOLD"): port 0 when the first needs no n-field line, else port 1 (fold_pair
 //allows the fold only when the first then needs no m-field line).
-wire            fold_rd_rsp   = fold_rsp && fold_side_rd(i_rsp_sib);
+//The read is SPECULATIVE (opcodes and predecode only, no rsp_pair / prediction / dependency terms, which ride the
+//cache hit select): with no fold the source lands on the port the first does not use (the live addresses follow
+//through ifid_frd, so the operand selects never take it), and the read is harmless.
+wire            fold_m_used   = (pd_fetch.a_used && pd_fetch.a_sel == PD_SRC_M) || (pd_fetch.b_used && pd_fetch.b_sel == PD_SRC_M) || pd_fetch.rib;
+wire            fold_rd_rsp   = FOLD && fold_side_rd(i_rsp_sib) && fold_first(i_rsp_inst) && !pd_fetch.st_used &&
+                                !pd_fetch.fpu_rd && !pd_fetch.gbrx && (!pd_fetch.need_a || !fold_m_used);
 wire    [4:0]   fold_src_rsp  = active_gpr_id(fold_side_src(i_rsp_sib), bank1_nx);
 wire    [4:0]   nx_rsp_readb  = (fold_rd_rsp && pd_fetch.need_a) ? fold_src_rsp :
                                 pd_fetch.rib ? inactive_bank_id(i_rsp_inst[6:4], bank1_nx) :
                                                active_gpr_id(i_rsp_inst[7:4], bank1_nx);
 wire    [4:0]   nx_rsp_read0  = pd_fetch.need_a ? active_gpr_id(i_rsp_inst[11:8], bank1_nx) :
                                 fold_rd_rsp     ? fold_src_rsp : nx_rsp_readb;
-wire            fold_rd_hold  = ifid_fold && fold_side_rd(ifid_finst);
+wire            fold_rd_hold  = ifid_frd;
 wire    [4:0]   fold_src_hold = active_gpr_id(fold_side_src(ifid_finst), bank1_nx);
 wire    [4:0]   nx_hold_readb = (fold_rd_hold && ifid.pd.need_a) ? fold_src_hold :
                                 ifid.pd.rib ? inactive_bank_id(ifid.inst[6:4], bank1_nx) :
@@ -3707,8 +3713,7 @@ always @(posedge i_CLK) begin
     logic [4:0] ref_readb, ref_read0;
     logic       nf;
     logic [4:0] fs;
-    nf = (pair_serve ? 1'b0 : ifid_ld ? fold_rsp : ifid_fold) &&
-         fold_side_rd(pair_serve ? 16'd0 : ifid_ld ? i_rsp_sib : ifid_finst);
+    nf = pair_serve ? 1'b0 : ifid_ld ? fold_rd_rsp : ifid_frd;
     fs = active_gpr_id(fold_side_src(ifid_ld ? i_rsp_sib : ifid_finst), bank1_nx);
     ref_readb = (nf && nx_pd.need_a) ? fs : nx_pd.rib ? nx_bank_id : nx_m_id;
     ref_read0 = nx_pd.need_a ? nx_n_id : nf ? fs : ref_readb;
@@ -4656,6 +4661,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         fpp_h           <= 32'd0;
         pair_ready      <= 1'b0;
         ifid_fold       <= 1'b0;
+        ifid_frd        <= 1'b0;
         fold_last_dbr   <= 1'b0;
         pair_s          <= 1'b0;
         pair_pc_h       <= 32'd0;
@@ -5086,6 +5092,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             ifid.delay_slot  <= 1'b0;
             ifid.pd          <= pair_pd;
             ifid_fold        <= 1'b0;
+            ifid_frd         <= 1'b0;
             ifid.pred        <= pair_pred;
             ifid_ptgt        <= pair_ptgt;
             ifid_pstrong     <= pair_pstrong;
@@ -5098,6 +5105,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             ifid.pd          <= pd_fetch; //predecoded source routing rides the instruction
             ifid.pd.st_used  <= pd_fetch.st_used || (fold_rsp && fold_side_rd(i_rsp_sib));  //a fold's source: store slot
             ifid_fold        <= fold_rsp;
+            ifid_frd         <= fold_rd_rsp;
             ifid_finst       <= i_rsp_sib;
             ifid.pred        <= bp_p1_ok || (fold_rsp && bp_p2_any);   //(a fold: F is its slot, inside)
             ifid_ptgt        <= bq_tgt;
