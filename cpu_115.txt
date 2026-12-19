@@ -1,0 +1,102 @@
+== 7_slow_1100mv_100c: 13061 failing endpoints, worst -4.663 ns, TNS -21066.9 ns
+  3178 u_core|u_int_pipe|u_fpr
+  2311 u_core|u_int_pipe
+  1177 u_core|g_cache.u_cache
+  993 u_core|u_int_pipe|u_fpu
+  950 u_core|g_cache.u_cache|u_ic_data
+  543 u_periph
+  467 u_core|u_int_pipe|u_mac_dsp
+  369 u_core|u_int_pipe|u_fdiv
+  332 u_d1o|g_w32.g_lane[0].u_ram|auto_generated
+  300 u_d0o|g_w32.g_lane[0].u_ram|auto_generated
+  287 
+  271 u_core|u_int_pipe|u_dpu
+  260 u_core|g_cache.u_cache|u_oc_do
+  256 u_d1e|g_w32.g_lane[0].u_ram|auto_generated
+  250 u_core|g_cache.u_cache|u_oc_de
+  220 u_d0e|g_w32.g_lane[0].u_ram|auto_generated
+  208 u_core|u_ctrl_reg
+  172 tags_rtl_0|auto_generated
+  128 u_periph|st_rtl_0|auto_generated
+  65 u_core|u_int_pipe|u_gpr_bram
+  55 u_core|u_exc_handler
+  44 u_core|u_int_pipe|u_ma_seq
+  34 u_core|u_int_pipe|rdir_q_rtl_0
+  32 u_core|g_cache.u_cache|u_ic_v
+  27 u_core|g_cache.u_cache|u_ic_tag
+  23 u_core|g_cache.u_cache|u_ics_v
+  15 u_core|g_cache.u_cache|u_oc_vu
+  14 u_d0o
+  13 u_ans
+  12 u_core|g_cache.u_cache|u_oc_tag
+  9 u_core|g_cache.u_cache|u_ics_tag
+  9 u_d1o
+  8 u_d0e
+  7 u_core|g_cache.u_cache|utlb_d_mem_rtl_0
+  6 u_core|g_cache.u_cache|utlb_a_mem_rtl_0
+  6 u_core|g_cache.u_cache|sq_remap_rtl_0
+  5 u_ans|m_rtl_0|auto_generated
+  5 u_d1e
+  worst paths (slack, data delay, from -> to):
+  -4.663 12.636 int_pipe:u_int_pipe|ifid_ptgt[17] -> int_pipe:u_int_pipe|ifid.pc[11]_OTERM2021
+  -4.647 12.622 int_pipe:u_int_pipe|ifid_ptgt[17] -> int_pipe:u_int_pipe|ifid.pc[11]_OTERM2023
+  -4.638 12.616 int_pipe:u_int_pipe|ifid_ptgt[17] -> int_pipe:u_int_pipe|ifid.pc[7]_OTERM2051
+  -4.564 12.544 int_pipe:u_int_pipe|ifid_ptgt[17] -> int_pipe:u_int_pipe|ifid.pc[17]_OTERM1993
+  -4.563 12.543 int_pipe:u_int_pipe|ifid_ptgt[17] -> int_pipe:u_int_pipe|ifid.pc[26]_OTERM1917
+  -4.550 12.526 int_pipe:u_int_pipe|ifid_ptgt[17] -> int_pipe:u_int_pipe|ifid.pc[2]_OTERM2113
+  -4.549 12.525 int_pipe:u_int_pipe|ifid_ptgt[17] -> int_pipe:u_int_pipe|ifid.pc[2]_OTERM2115
+  -4.548 12.524 int_pipe:u_int_pipe|ifid_ptgt[17] -> int_pipe:u_int_pipe|ifid.pc[5]_OTERM2093
+== 7_slow_1100mv_-40c: 11864 failing endpoints, worst -4.574 ns, TNS -17920.8 ns
+  2594 u_core|u_int_pipe|u_fpr
+  2247 u_core|u_int_pipe
+  1004 u_core|u_int_pipe|u_fpu
+  915 u_core|g_cache.u_cache
+  906 u_core|g_cache.u_cache|u_ic_data
+  542 u_periph
+  429 u_core|u_int_pipe|u_mac_dsp
+  386 u_core|u_int_pipe|u_fdiv
+  282 
+  275 u_d1o|g_w32.g_lane[0].u_ram|auto_generated
+  265 u_core|u_int_pipe|u_dpu
+  259 u_core|g_cache.u_cache|u_oc_do
+  255 u_d0o|g_w32.g_lane[0].u_ram|auto_generated
+  251 u_core|g_cache.u_cache|u_oc_de
+  207 u_d1e|g_w32.g_lane[0].u_ram|auto_generated
+  206 u_core|u_ctrl_reg
+  172 tags_rtl_0|auto_generated
+  170 u_d0e|g_w32.g_lane[0].u_ram|auto_generated
+  128 u_periph|st_rtl_0|auto_generated
+  61 u_core|u_int_pipe|u_gpr_bram
+  48 u_core|u_exc_handler
+  44 u_core|u_int_pipe|u_ma_seq
+  34 u_core|u_int_pipe|rdir_q_rtl_0
+  29 u_core|g_cache.u_cache|u_ic_v
+  25 u_core|g_cache.u_cache|u_ics_v
+  24 u_core|g_cache.u_cache|u_ic_tag
+  14 u_core|g_cache.u_cache|u_oc_vu
+  13 u_ans
+  13 u_d0o
+  11 u_core|g_cache.u_cache|u_oc_tag
+  10 u_core|g_cache.u_cache|u_ics_tag
+  9 u_d1o
+  8 u_d0e
+  6 u_core|g_cache.u_cache|utlb_a_mem_rtl_0
+  6 u_core|g_cache.u_cache|sq_remap_rtl_0
+  6 u_core|g_cache.u_cache|utlb_d_mem_rtl_0
+  5 u_ans|m_rtl_0|auto_generated
+  5 u_d1e
+  worst paths (slack, data delay, from -> to):
+  -4.574 12.513 int_pipe:u_int_pipe|bgf_ready -> int_pipe:u_int_pipe|ifid.pc[11]_OTERM2021
+  -4.560 12.500 int_pipe:u_int_pipe|bgf_ready -> int_pipe:u_int_pipe|ifid.pc[11]_OTERM2023
+  -4.550 12.495 int_pipe:u_int_pipe|bgf_ready -> int_pipe:u_int_pipe|ifid.pc[7]_OTERM2051
+  -4.495 12.440 int_pipe:u_int_pipe|bgf_ready -> int_pipe:u_int_pipe|ifid.pc[26]_OTERM1917
+  -4.495 12.440 int_pipe:u_int_pipe|bgf_ready -> int_pipe:u_int_pipe|ifid.pc[17]_OTERM1993
+  -4.488 12.428 int_pipe:u_int_pipe|bgf_ready -> int_pipe:u_int_pipe|ifid.pc[0]_OTERM845
+  -4.485 12.425 int_pipe:u_int_pipe|bgf_ready -> int_pipe:u_int_pipe|ifid.pc[2]_OTERM2113
+  -4.484 12.424 int_pipe:u_int_pipe|bgf_ready -> int_pipe:u_int_pipe|ifid.pc[5]_OTERM2093
+== MIN_fast_1100mv_100c: 0 failing endpoints, worst 999.000 ns, TNS 0.0 ns
+== MIN_fast_1100mv_-40c: 0 failing endpoints, worst 999.000 ns, TNS 0.0 ns
+== 101 MHz 7_slow_1100mv_100c: 7955 failing endpoints, worst -3.428 ns, TNS -8091.1 ns
+== 101 MHz 7_slow_1100mv_-40c: 6709 failing endpoints, worst -3.339 ns, TNS -6439.6 ns
+== 101 MHz MIN_fast_1100mv_100c: 0 failing endpoints, worst 999.000 ns, TNS 0.0 ns
+== 101 MHz MIN_fast_1100mv_-40c: 0 failing endpoints, worst 999.000 ns, TNS 0.0 ns
