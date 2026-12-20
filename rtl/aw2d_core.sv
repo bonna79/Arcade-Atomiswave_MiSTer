@@ -181,33 +181,44 @@ module aw2d_core #(
     pf_t         pf;
     reg          pf_run;                    // this tile has records still to fetch
     reg  [10:0]  pf_e;                      // the next of them
-    reg   [1:0]  pf_b;                      // the buffer it goes into
-    reg   [2:0]  n_buf;                     // buffers asked for or full, not unpacked yet
-    reg   [4:0]  rq_len [0:3];              // the beats of each request on its way, by buffer
-    reg   [1:0]  rv_b;                      // the buffer the coming words go into
+    reg   [2:0]  pf_b;                      // the buffer it goes into
+    reg   [3:0]  n_buf;                     // buffers asked for or full, not unpacked yet
+    reg   [4:0]  rq_len [0:7];              // the beats of each request on its way, by buffer
+    reg   [2:0]  rv_b;                      // the buffer the coming words go into
     reg   [4:0]  rv_i;                      // and the beat
-    reg  [63:0]  rbe [0:63];                // {buffer, pair}: beat 2 * pair
-    reg  [63:0]  rbo [0:63];                // and beat 2 * pair + 1
-    reg  [63:0]  rde, rdo;                  // a pair out of the buffer
-    reg   [3:0]  rb_ok;                     // the buffer holds a whole record of rb_len beats
-    reg   [4:0]  rb_len [0:3];
-    reg   [3:0]  h_ok, h_vq;                // the buffered record's texture is known; it is VQ
-    reg  [20:0]  h_addr [0:3];
-    reg   [1:0]  ub;                        // the buffer unpacked next
+    // 2026-12-18: two pairs a clock (Dolphin Blue's small triangles waited for their unpacking): the beats in four
+    // memories by their place in a group of four, {buffer, group}: rbe0 beat 4g, rbo0 4g + 1, rbe1 4g + 2, rbo1 4g + 3
+    reg  [63:0]  rbe0 [0:63];
+    reg  [63:0]  rbo0 [0:63];
+    reg  [63:0]  rbe1 [0:63];
+    reg  [63:0]  rbo1 [0:63];
+    reg  [63:0]  rde, rdo, rde1, rdo1;      // two pairs out of the buffer: pair 2g (rde, rdo) and 2g + 1
+    reg   [7:0]  rb_ok;                     // the buffer holds a whole record of rb_len beats
+    reg   [4:0]  rb_len [0:7];
+    reg   [7:0]  h_ok, h_vq;                // the buffered record's texture is known; it is VQ
+    reg  [20:0]  h_addr [0:7];
+    reg   [2:0]  ub;                        // the buffer unpacked next
     reg          su;                        // unpacking
     reg          u_end;                     // the last pair's values land in s_* at this edge
-    reg   [3:0]  uc, ubc, u_np;             // the pair read; the pair in rde/rdo; pairs in the record
-    reg          uv;                        // rde/rdo hold pair ubc
+    reg   [3:0]  uc, ubc, u_np;             // the group read; the group in rde..rdo1; pairs in the record
+    reg          uv;                        // rde..rdo1 hold group ubc
+    wire  [3:0]  u_ng = (u_np + 4'd1) >> 1; // groups (two pairs) in the record
     reg          nx_ok;                     // the next primitive is unpacked: n_* and s_* hold it
-    reg   [2:0]  n_rq;                      // requests asked for whose words are not all back
-    wire         rv_on = n_rq != 3'd0;
+    reg   [3:0]  n_rq;                      // requests asked for whose words are not all back
+    wire         rv_on = n_rq != 4'd0;
     always_ff @(posedge clk) begin
         if (rv_on && lm_valid) begin
-            if (rv_i[0]) rbo[{rv_b, rv_i[4:1]}] <= lm_data;
-            else         rbe[{rv_b, rv_i[4:1]}] <= lm_data;
+            case (rv_i[1:0])
+                2'd0: rbe0[{rv_b, rv_i[4:2]}] <= lm_data;
+                2'd1: rbo0[{rv_b, rv_i[4:2]}] <= lm_data;
+                2'd2: rbe1[{rv_b, rv_i[4:2]}] <= lm_data;
+                default: rbo1[{rv_b, rv_i[4:2]}] <= lm_data;
+            endcase
         end
-        rde <= rbe[{ub, uc}];
-        rdo <= rbo[{ub, uc}];
+        rde  <= rbe0[{ub, uc[2:0]}];
+        rdo  <= rbo0[{ub, uc[2:0]}];
+        rde1 <= rbe1[{ub, uc[2:0]}];
+        rdo1 <= rbo1[{ub, uc[2:0]}];
     end
     reg  [63:0]  ctl;
     reg  [63:0]  n_ctl;
@@ -294,12 +305,15 @@ module aw2d_core #(
                 if (m[i] && i >= s) nxt = i[3:0];
         end
     endfunction
-    reg   [3:0]  aslot, ld_slot;
-    reg          ld;
-    reg signed [31:0] a_ref;
-    reg signed [25:0] a_ddx, a_ddy;
-    reg signed [36:0] mA, mB;
-    wire signed [31:0] a_start = a_ref + mA[31:0] + mB[31:0];
+    reg   [3:0]  aslot, ld_slot, ld_slot1;
+    reg          ld, ld1;
+    reg signed [31:0] a_ref, a_ref1;
+    reg signed [25:0] a_ddx, a_ddy, a_ddx1, a_ddy1;
+    reg signed [36:0] mA, mB, mA1, mB1;
+    wire signed [31:0] a_start  = a_ref + mA[31:0] + mB[31:0];
+    wire signed [31:0] a_start1 = a_ref1 + mA1[31:0] + mB1[31:0];
+    wire  [3:0]  u_sl0 = nxt(present, aslot);              // the group's two attributes' slots
+    wire  [3:0]  u_sl1 = nxt(present, u_sl0 + 4'd1);
 
     // ------------------------------------------------------------------------------------------------ pixels
     wire         fen;                       // the walker advances: the buffer before the texture unit has room
@@ -791,10 +805,10 @@ module aw2d_core #(
 
     // ------------------------------------------------------------------------------------------------ the sequencer
     reg   [3:0]  dcnt;
-    wire  [9:0]  c_x0   = rde[9:0];         // (beat 2, in pair 1)
-    wire  [9:0]  c_x1   = rde[19:10];
-    wire  [8:0]  c_y0   = rde[28:20];
-    wire  [8:0]  c_y1   = rde[37:29];
+    wire  [9:0]  c_x0   = rde1[9:0];        // (beat 2, in pair 1)
+    wire  [9:0]  c_x1   = rde1[19:10];
+    wire  [8:0]  c_y0   = rde1[28:20];
+    wire  [8:0]  c_y1   = rde1[37:29];
     wire  [9:0]  c_xs   = (c_x0 > tx0) ? c_x0 : tx0;
     wire  [9:0]  c_xe   = (c_x1 < (tx0 | 10'd31)) ? c_x1 : (tx0 | 10'd31);
     wire  [8:0]  c_ym   = (c_y0 > ty0) ? c_y0 : ty0;
@@ -818,9 +832,9 @@ module aw2d_core #(
     // The list memory's port: the record fetch (pf) and the front take turns, whole requests each (their words come
     // back in order, to whoever asked: rv_on, the front's F_HDRW and F_LISTW). The records first: the front asks only
     // when no record request is on its way or about to be made; the record fetch waits while the front's is.
-    wire         pf_want = pf_run && n_buf != 3'd4;
+    wire         pf_want = pf_run && n_buf != 4'd8;
     wire         f_lmbusy = fs == F_HDRW || fs == F_LISTW;
-    wire         f_lmok  = pf == P_IDLE && n_rq == 3'd0 && !pf_want && !lm_req;
+    wire         f_lmok  = pf == P_IDLE && n_rq == 4'd0 && !pf_want && !lm_req;
     wire         d_has   = st != S_IDLE && st != S_NEXT;    // the drawing has a tile
     // the front tile's place (11'h7FF: none yet): after the drawn tile's entries, or before them, or from 0 when the
     // drawing reads no more entries (pf_run low: all its records asked for)
@@ -884,13 +898,14 @@ module aw2d_core #(
         ent_we <= 1'b0;
         ent2_we <= 1'b0;
         ld     <= 1'b0;
+        ld1    <= 1'b0;
         cb_need_q <= st == S_SETTLE && c_tex && ctl[35] && !empty;
         if (rst) begin
             cb_need_q <= 1'b0;
             st <= S_IDLE; busy <= 1'b0; lm_req <= 1'b0; rbuf <= 1'b0; kb <= 1'b0;
-            pf <= P_IDLE; pf_run <= 1'b0; pf_b <= 2'd0; rv_b <= 2'd0; rv_i <= 5'd0; n_buf <= 3'd0; n_rq <= 3'd0;
-            rb_ok <= 4'd0; h_ok <= 4'd0;
-            ub <= 2'd0; su <= 1'b0; u_end <= 1'b0; uv <= 1'b0; nx_ok <= 1'b0;
+            pf <= P_IDLE; pf_run <= 1'b0; pf_b <= 3'd0; rv_b <= 3'd0; rv_i <= 5'd0; n_buf <= 4'd0; n_rq <= 4'd0;
+            rb_ok <= 8'd0; h_ok <= 8'd0;
+            ub <= 3'd0; su <= 1'b0; u_end <= 1'b0; uv <= 1'b0; nx_ok <= 1'b0;
         end else begin
         // the fetch of the records, in order, into the four buffers in turn: a request as soon as a buffer is free and
         // the last request was taken (P_RECV: its words may still be on their way)
@@ -904,7 +919,7 @@ module aw2d_core #(
                 pf <= P_RECV;
             end
             P_RECV: if (lm_ack) begin
-                lm_req <= 1'b0; pf_b <= pf_b + 2'd1; pf <= P_IDLE;
+                lm_req <= 1'b0; pf_b <= pf_b + 3'd1; pf <= P_IDLE;
                 pf_e <= pf_e + 11'd1;
                 if (pf_e + 11'd1 == n_all) pf_run <= 1'b0;
             end
@@ -915,11 +930,11 @@ module aw2d_core #(
             if (rv_i == 5'd0) h_vq[rv_b] <= lm_data[1] && lm_data[35];
             if (rv_i == 5'd1) begin h_addr[rv_b] <= lm_data[20:0]; h_ok[rv_b] <= 1'b1; end
             if (rv_i + 5'd1 == rq_len[rv_b]) begin
-                rb_ok[rv_b] <= 1'b1; rb_len[rv_b] <= rq_len[rv_b]; rv_b <= rv_b + 2'd1; rv_i <= 5'd0;
+                rb_ok[rv_b] <= 1'b1; rb_len[rv_b] <= rq_len[rv_b]; rv_b <= rv_b + 3'd1; rv_i <= 5'd0;
             end
         end
-        n_rq  <= n_rq + {2'd0, pf == P_RECV && lm_ack} - {2'd0, rv_on && lm_valid && rv_i + 5'd1 == rq_len[rv_b]};
-        n_buf <= n_buf + {2'd0, pf == P_RECV && lm_ack} - {2'd0, su && uv && ubc + 4'd1 == u_np};
+        n_rq  <= n_rq + {3'd0, pf == P_RECV && lm_ack} - {3'd0, rv_on && lm_valid && rv_i + 5'd1 == rq_len[rv_b]};
+        n_buf <= n_buf + {3'd0, pf == P_RECV && lm_ack} - {3'd0, su && uv && ubc + 4'd1 == u_ng};
         // the next primitive unpacked from buffer ub, a pair of beats a clock: beats 0 and 1, then 2 and 3, then an
         // attribute a pair (its first value and step in x, its step in y), whose first value at (xs, ys) is worked
         // out in two more clocks (mA, mB, then a_start into s_cur, ld)
@@ -929,37 +944,46 @@ module aw2d_core #(
             su <= 1'b1; uc <= 4'd0; uv <= 1'b0; u_np <= rb_len[ub][4:1];
         end
         if (su) begin
-            if (uc < u_np) uc <= uc + 4'd1;         // pair uc is read at this edge
-            uv  <= uc < u_np;
+            if (uc < u_ng) uc <= uc + 4'd1;         // group uc (pairs 2uc, 2uc + 1) is read at this edge
+            uv  <= uc < u_ng;
             ubc <= uc;
             if (uv) begin
-                case (ubc)
-                    4'd0: begin n_ctl <= rde; n_tex_addr <= rdo[20:0]; n_vspan <= rdo[31:21]; n_depth <= rdo[63:32]; n_zsat <= 1'b0; end
-                    4'd1: begin
-                        n_ofs_rgb <= rde[61:38];
-                        s_xs <= c_xs; s_xe <= c_xe; s_ys <= c_ys; s_ye <= c_ye;
-                        dxs <= c_xs - c_x0; dys <= c_ys - c_y0;
-                        s_empty <= c_xs > c_xe || c_ys > c_ye;
-                        s_flat <= rdo[31:0]; n_zexp <= rdo[39:32]; n_shu <= rdo[45:40]; n_shv <= rdo[51:46];
-                        n_vlo <= rdo[63:52];
-                        aslot <= nxt(present, 4'd0);
+                if (ubc == 4'd0) begin
+                    n_ctl <= rde; n_tex_addr <= rdo[20:0]; n_vspan <= rdo[31:21]; n_depth <= rdo[63:32]; n_zsat <= 1'b0;
+                    n_ofs_rgb <= rde1[61:38];
+                    s_xs <= c_xs; s_xe <= c_xe; s_ys <= c_ys; s_ye <= c_ye;
+                    dxs <= c_xs - c_x0; dys <= c_ys - c_y0;
+                    s_empty <= c_xs > c_xe || c_ys > c_ye;
+                    s_flat <= rdo1[31:0]; n_zexp <= rdo1[39:32]; n_shu <= rdo1[45:40]; n_shv <= rdo1[51:46];
+                    n_vlo <= rdo1[63:52];
+                    aslot <= 4'd0;
+                end
+                else begin
+                    a_ref   <= rde[31:0];
+                    a_ddx   <= rde[57:32];
+                    a_ddy   <= rdo[25:0];
+                    mA      <= $signed(rde[57:32]) * $signed({1'b0, dxs});
+                    mB      <= $signed(rdo[25:0]) * $signed({1'b0, dys});
+                    ld      <= 1'b1;
+                    ld_slot <= u_sl0;
+                    if (u_sl0 == 4'd9) n_zsat <= rde[58];
+                    if (u_sl0 == 4'd0) begin n_ulo <= rdo[48:37]; n_uspan <= rdo[36:26]; end
+                    if ({ubc, 1'b1} < {1'b0, u_np}) begin          // pair 2ubc + 1 is in the record
+                        a_ref1  <= rde1[31:0];
+                        a_ddx1  <= rde1[57:32];
+                        a_ddy1  <= rdo1[25:0];
+                        mA1     <= $signed(rde1[57:32]) * $signed({1'b0, dxs});
+                        mB1     <= $signed(rdo1[25:0]) * $signed({1'b0, dys});
+                        ld1     <= 1'b1;
+                        ld_slot1 <= u_sl1;
+                        if (u_sl1 == 4'd9) n_zsat <= rde1[58];
+                        if (u_sl1 == 4'd0) begin n_ulo <= rdo1[48:37]; n_uspan <= rdo1[36:26]; end
                     end
-                    default: begin
-                        a_ref   <= rde[31:0];
-                        a_ddx   <= rde[57:32];
-                        a_ddy   <= rdo[25:0];
-                        mA      <= $signed(rde[57:32]) * $signed({1'b0, dxs});
-                        mB      <= $signed(rdo[25:0]) * $signed({1'b0, dys});
-                        ld      <= 1'b1;
-                        ld_slot <= aslot;
-                        if (aslot == 4'd9) n_zsat <= rde[58];
-                        if (aslot == 4'd0) begin n_ulo <= rdo[48:37]; n_uspan <= rdo[36:26]; end
-                        aslot   <= nxt(present, aslot + 4'd1);
-                    end
-                endcase
-                if (ubc + 4'd1 == u_np) begin
+                    aslot   <= u_sl1 + 4'd1;
+                end
+                if (ubc + 4'd1 == u_ng) begin
                     su <= 1'b0; uv <= 1'b0; u_end <= 1'b1;
-                    rb_ok[ub] <= 1'b0; h_ok[ub] <= 1'b0; ub <= ub + 2'd1;    // the buffer is free: a record after it
+                    rb_ok[ub] <= 1'b0; h_ok[ub] <= 1'b0; ub <= ub + 3'd1;    // the buffer is free: a record after it
                 end
             end
         end
@@ -1152,6 +1176,7 @@ module aw2d_core #(
     always_ff @(posedge clk) begin
         for (a = 0; a < 10; a = a + 1) begin
             if (ld && ld_slot == a) begin s_cur[a] <= a_start; s_ddx[a] <= a_ddx; s_ddy[a] <= a_ddy; end
+            if (ld1 && ld_slot1 == a) begin s_cur[a] <= a_start1; s_ddx[a] <= a_ddx1; s_ddy[a] <= a_ddy1; end
             if (cp) begin
                 cur[a] <= s_cur[a]; row[a] <= s_cur[a]; ddx[a] <= s_ddx[a]; ddy[a] <= s_ddy[a];
                 if (a >= 6 && a <= 8) begin
