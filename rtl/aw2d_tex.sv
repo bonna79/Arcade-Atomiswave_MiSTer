@@ -218,14 +218,16 @@ module aw2d_tex #(
     wire        fill_done  = tx_valid && !fl_cb && beat[1:0] == 2'd3;
     wire        cb_last    = tx_valid && fl_cb && beat == 8'd255;
     wire        can_alloc  = !rq_full && !fill_first && !fill_done && !clr;
-    // The request to the memory is registered, made from the queue's next state (2026-12-20: rq_wp and rq_tp headed
-    // the system clock's longest paths, through the DDR3 arbiter to the bus): the same request in the same clock as
-    // rq_tp != rq_wp and rq[rq_tp] gave, an entry written this clock into an empty queue included.
-    reg         tx_req_q, tx_cb_q;
-    reg  [19:0] tx_addr_q;
+    // The request to the memory is a register, made from the queue's next state (2026-12-20: rq_wp and rq_tp headed
+    // the system clock's longest paths, through the DDR3 arbiter's grant to the bus): the same value in the same
+    // clock as rq_tp != rq_wp. The address stays the queue's head (a mux from rq_tp into the arbiter's address mux
+    // only); a registered copy chosen after the acknowledge did not fit the device (1dfb5ec) or put the arbiter's
+    // late acknowledge in front of its mux (925bb54).
+    reg         tx_req_q;
+    reg   [3:0] rq_tp1;             // rq_tp + 1, kept
     assign      tx_req     = tx_req_q;
-    assign      tx_addr    = tx_addr_q;
-    assign      tx_beats   = tx_cb_q ? 9'd256 : 9'd4;
+    assign      tx_addr    = rq[rq_tp[2:0]][19:0];
+    assign      tx_beats   = rq[rq_tp[2:0]][20] ? 9'd256 : 9'd4;
     assign      fetching   = rq_wp != rq_rp;
 
     wire        d_req;              // the back asks for a line
@@ -246,13 +248,9 @@ module aw2d_tex #(
     wire [20:0] rq_new   = alloc ? {1'b0, al, 2'b00} : {1'b1, w_addr[19:0]};
     wire  [3:0] rq_wp_n  = rq_push ? rq_wp + 4'd1 : rq_wp;
     wire        rq_pop   = tx_req_q && tx_ack;
-    wire  [3:0] rq_tp1   = rq_tp + 4'd1;
     wire  [3:0] rq_tp_n  = rq_pop ? rq_tp1 : rq_tp;
-    // the next to ask for, made both ways (the one asked for now taken or not) and chosen by tx_ack last: the
-    // acknowledge comes late, out of the DDR3 arbiter's grant
-    wire [20:0] rq_nx0   = (rq_push && rq_tp == rq_wp)  ? rq_new : rq[rq_tp[2:0]];
-    wire [20:0] rq_nx1   = (rq_push && rq_tp1 == rq_wp) ? rq_new : rq[rq_tp1[2:0]];
-    wire [20:0] rq_nx    = rq_pop ? rq_nx1 : rq_nx0;
+    // whether the queue has an entry to ask for next, made both ways and chosen by tx_ack last (the acknowledge comes
+    // late, out of the DDR3 arbiter's grant)
     wire        rq_ne0   = rq_tp != rq_wp_n;
     wire        rq_ne1   = rq_tp1 != rq_wp_n;
 
@@ -267,11 +265,10 @@ module aw2d_tex #(
     always_ff @(posedge clk) begin
         if (rst) begin
             clr <= 1'b1; clr_i <= 10'd0; rq_wp <= 4'd0; rq_tp <= 4'd0; rq_rp <= 4'd0; beat <= 8'd0;
-            tx_req_q <= 1'b0;
+            tx_req_q <= 1'b0; rq_tp1 <= 4'd1;
         end else begin
             tx_req_q  <= rq_pop ? rq_ne1 : rq_ne0;
-            tx_addr_q <= rq_nx[19:0];
-            tx_cb_q   <= rq_nx[20];
+            rq_tp1    <= rq_tp_n + 4'd1;
             if (flush) begin clr <= 1'b1; clr_i <= 10'd0; end
             else if (clr) begin
                 clr_i <= clr_i + 10'd1;
