@@ -121,12 +121,13 @@ module aica_sdram #(
 	logic [47:0]        sh;             // the access's earlier halfwords
 
 	// the voices' last access's two halfwords
-	logic [19:0] k_hw;                  // the first one's place
+	logic [19:0] k_hw, k_hw1;           // the first one's place, and the second's (kept: no adder in the compare,
+	                                    // which heads the system clock's path to the ACTIVE's address)
 	logic [1:0]  k_v;
 	logic [15:0] k_d0, k_d1;
 	logic        k_pend;                // the second is on its way (and nothing was written since its access started)
 	wire         k_h0 = k_v[0] && v_addr[20:1] == k_hw;
-	wire         k_h1 = k_v[1] && v_addr[20:1] == k_hw + 20'd1;
+	wire         k_h1 = k_v[1] && v_addr[20:1] == k_hw1;
 	wire         k_hit = v_req && !v_fly && !v_ack && (k_h0 || k_h1);
 	wire [15:0]  k_d = k_h0 ? k_d0 : k_d1;
 
@@ -286,7 +287,7 @@ module aica_sdram #(
 					x_n <= s_n; x_i <= 3'd0; x_write <= s_write;
 					c <= 4'd1; c_pre <= pre_at(s_n, s_write); c_end <= end_at(s_n, s_write);
 					// the kept pair: the new access's, and gone with anything written
-					if (go_v) begin k_v <= 2'b00; k_hw <= v_addr[20:1]; k_pend <= !(&v_addr[9:1]); end
+					if (go_v) begin k_v <= 2'b00; k_hw <= v_addr[20:1]; k_hw1 <= v_addr[20:1] + 20'd1; k_pend <= !(&v_addr[9:1]); end
 					else if (s_write) begin k_v <= 2'b00; k_pend <= 1'b0; end
 					if (go_v)
 					begin

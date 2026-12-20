@@ -322,8 +322,13 @@ module aw2d_core #(
     wire signed [31:0] e3_6 = cur[6] + {{3{ddx3[6][28]}}, ddx3[6]}, e7_6 = cur[6] + {{3{ddx7[6][28]}}, ddx7[6]};
     wire signed [31:0] e3_7 = cur[7] + {{3{ddx3[7][28]}}, ddx3[7]}, e7_7 = cur[7] + {{3{ddx7[7][28]}}, ddx7[7]};
     wire signed [31:0] e3_8 = cur[8] + {{3{ddx3[8][28]}}, ddx3[8]}, e7_8 = cur[8] + {{3{ddx7[8][28]}}, ddx7[8]};
-    wire  [10:0] wx7 = {1'b0, wx} + 11'd7, wx3 = {1'b0, wx} + 11'd3;
-    wire  [10:0] wx15 = {1'b0, wx} + 11'd15, wx31 = {1'b0, wx} + 11'd31;
+    // wx + K against xe as wx against xe - K, the four differences kept in registers (2026-12-20: the adders were on
+    // the system clock's longest paths, wx -> cur)
+    reg signed [10:0] xk3, xk7, xk15, xk31;
+    wire         ge3  = $signed({1'b0, wx}) >= xk3;
+    wire         ge7  = $signed({1'b0, wx}) >= xk7;
+    wire         ge15 = $signed({1'b0, wx}) >= xk15;
+    wire         ge31 = $signed({1'b0, wx}) >= xk31;
     // Early depth check (2026-12-09: Dolphin Blue's first stage walked about 600,000 hidden pixels a field in its
     // heaviest frames, a clock each). A copy of the tile's depths as 16-bit codes (a float's bits 30-15: rounded
     // down), a row of 32 in one word. A run of 8 or 4 pixels from the walker's place is passed in one step when every
@@ -347,9 +352,8 @@ module aw2d_core #(
     reg  [31:0]  ez_a8, ez_a4;              // from pixel x of the row, 8 (4) pixels fail against ez_zm
     reg          ez_v;                      // they are the walker's row's, for the current primitive
     wire  [31:0] ez_s8 = ez_a8 >> wx[4:0], ez_s4 = ez_a4 >> wx[4:0];
-    wire [10:0]  wx8 = {1'b0, wx} + 11'd8, wx4 = {1'b0, wx} + 11'd4;
-    wire         ez8 = ez_v && ez_md && wx8 <= {1'b0, xe} && ez_s8[0];
-    wire         ez4 = ez_v && ez_md && wx4 <= {1'b0, xe} && ez_s4[0];
+    wire         ez8 = ez_v && ez_md && !ge7 && ez_s8[0];     // (wx + 8 <= xe)
+    wire         ez4 = ez_v && ez_md && !ge3 && ez_s4[0];     // (wx + 4 <= xe)
     // an edge below zero here and K pixels on is below zero all the way between (it is linear): the walker skips the
     // K + 1 pixels (8 or 4) when they are within the line, and the line ends when they (K = 3, 7, 15 or 31) reach past
     // its end (2026-12-20: about 40% of the lines Dolphin Blue's heaviest fields walked had no pixel inside the tile;
@@ -358,10 +362,9 @@ module aw2d_core #(
     wire         gq7  = c_tri && ((cur[6][31] && e7_6[31]) || (cur[7][31] && e7_7[31]) || (cur[8][31] && e7_8[31]));
     wire         gq15 = c_tri && ((cur[6][31] && e15_6[32]) || (cur[7][31] && e15_7[32]) || (cur[8][31] && e15_8[32]));
     wire         gq31 = c_tri && ((cur[6][31] && e31_6[32]) || (cur[7][31] && e31_7[32]) || (cur[8][31] && e31_8[32]));
-    wire         g_end = (gq3 && wx3 >= {1'b0, xe}) || (gq7 && wx7 >= {1'b0, xe}) || (gq15 && wx15 >= {1'b0, xe}) ||
-                         (gq31 && wx31 >= {1'b0, xe});
-    wire         eg8   = gq7 && wx7 < {1'b0, xe};
-    wire         eg4   = gq3 && wx3 < {1'b0, xe};
+    wire         g_end = (gq3 && ge3) || (gq7 && ge7) || (gq15 && ge15) || (gq31 && ge31);
+    wire         eg8   = gq7 && !ge7;
+    wire         eg4   = gq3 && !ge3;
     wire         skip8 = eg8 || ez8;
     wire         skip4 = !skip8 && (eg4 || ez4);
     // A triangle's line ends at the first pixel past its right side: an edge below zero there whose step in x is below
@@ -504,6 +507,7 @@ module aw2d_core #(
     // (registered: h_addr is a small memory, and the hint heads the codebook tag compare)
     reg           cb_hint;
     reg   [20:0]  cb_hint_addr;
+    wire          cb_look;
     always_ff @(posedge clk) begin
         cb_hint      <= nx_ok ? n_ctl[1] && n_ctl[35] : h_ok[ub] && h_vq[ub];
         cb_hint_addr <= nx_ok ? n_tex_addr : h_addr[ub];
@@ -517,7 +521,7 @@ module aw2d_core #(
         .c_bilu(ctl[53]), .c_bilv(ctl[54]), .c_fill(ctl[55]),
         .k_cfg0({bk_ctl[0][55], bk_ctl[0][35], bk_ctl[0][52:47], bk_ctl[0][34:32]}),
         .k_cfg1({bk_ctl[1][55], bk_ctl[1][35], bk_ctl[1][52:47], bk_ctl[1][34:32]}),
-        .cb_need(cb_need), .cb_ready(cb_ready), .cb_hint(cb_hint), .cb_hint_addr(cb_hint_addr),
+        .cb_need(cb_need), .cb_ready(cb_ready), .cb_hint(cb_hint), .cb_hint_addr(cb_hint_addr), .cb_look(cb_look),
         .hold(hold), .o_en(ben), .o_en_lo(ben_lo), .o_valid(p6_v), .o_argb(t_argb), .o_sb(sb6), .busy(tex_busy), .fetching(tex_fetching), .f_busy(tex_fbusy),
         .pal_ctrl(pal_ctrl), .pal_we(pal_we), .pal_waddr(pal_waddr), .pal_wdata(pal_wdata),
         .tx_req(tx_req), .tx_addr(tx_addr), .tx_beats(tx_beats), .tx_ack(tx_ack), .tx_valid(tx_valid), .tx_data(tx_data)
@@ -808,6 +812,9 @@ module aw2d_core #(
     // clock, which the settle count covers, and down with the state.
     reg          cb_need_q;
     assign       cb_need = cb_need_q;
+    // the texture unit looks the codebook up from the settle's first clock (cb_need rises in its second, cb_ready is
+    // asked for in its third)
+    assign       cb_look = st == S_SETTLE && c_tex && ctl[35] && !empty;
     always_comb begin
         ent_ra  = m_ra;
         ent2_ra = m_ra;
@@ -1118,6 +1125,8 @@ module aw2d_core #(
             ulo_c <= {{4{n_ulo[11]}}, n_ulo, 8'd0};
             uhi_c <= {16'($signed({{4{n_ulo[11]}}, n_ulo}) + $signed({5'd0, n_uspan})), 8'd0};
             xs <= s_xs; xe <= s_xe; ys <= s_ys; ye <= s_ye; empty <= s_empty; flat_argb <= s_flat;
+            xk3 <= $signed({1'b0, s_xe}) - 11'sd3; xk7 <= $signed({1'b0, s_xe}) - 11'sd7;
+            xk15 <= $signed({1'b0, s_xe}) - 11'sd15; xk31 <= $signed({1'b0, s_xe}) - 11'sd31;
             nx_ok <= 1'b0;
         end
         if (kflip) begin

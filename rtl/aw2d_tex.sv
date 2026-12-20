@@ -75,6 +75,7 @@ module aw2d_tex #(
     output            cb_ready,     // its codebook is loaded
     input             cb_hint,      // the next primitive is VQ: load its codebook meanwhile
     input      [20:0] cb_hint_addr,
+    input             cb_look,      // look c_addr up (the settle's clocks), else cb_hint_addr with cb_hint
     // back
     input             hold,         // the back holds its pixel (the core's tile buffer: a write to its place is owed)
     output            o_en,         // the stages that follow advance (the last pixel out of the unit moves on)
@@ -217,9 +218,14 @@ module aw2d_tex #(
     wire        fill_done  = tx_valid && !fl_cb && beat[1:0] == 2'd3;
     wire        cb_last    = tx_valid && fl_cb && beat == 8'd255;
     wire        can_alloc  = !rq_full && !fill_first && !fill_done && !clr;
-    assign      tx_req     = rq_tp != rq_wp;
-    assign      tx_addr    = rq[rq_tp[2:0]][19:0];
-    assign      tx_beats   = rq[rq_tp[2:0]][20] ? 9'd256 : 9'd4;
+    // The request to the memory is registered, made from the queue's next state (2026-12-20: rq_wp and rq_tp headed
+    // the system clock's longest paths, through the DDR3 arbiter to the bus): the same request in the same clock as
+    // rq_tp != rq_wp and rq[rq_tp] gave, an entry written this clock into an empty queue included.
+    reg         tx_req_q, tx_cb_q;
+    reg  [19:0] tx_addr_q;
+    assign      tx_req     = tx_req_q;
+    assign      tx_addr    = tx_addr_q;
+    assign      tx_beats   = tx_cb_q ? 9'd256 : 9'd4;
     assign      fetching   = rq_wp != rq_rp;
 
     wire        d_req;              // the back asks for a line
@@ -236,6 +242,11 @@ module aw2d_tex #(
     wire        alloc    = d_grant || f_grant;
     wire        cb_grant = cb_start && !rq_full && !alloc;
     wire [17:0] al       = d_req ? d_line : f_line;
+    wire        rq_push  = alloc || cb_grant;
+    wire [20:0] rq_new   = alloc ? {1'b0, al, 2'b00} : {1'b1, w_addr[19:0]};
+    wire  [3:0] rq_wp_n  = rq_push ? rq_wp + 4'd1 : rq_wp;
+    wire  [3:0] rq_tp_n  = (tx_req_q && tx_ack) ? rq_tp + 4'd1 : rq_tp;
+    wire [20:0] rq_nx    = (rq_push && rq_tp_n == rq_wp) ? rq_new : rq[rq_tp_n[2:0]];
 
     // A line's first beat marks its place in the cache as pending for it again, and its last beat as valid. A line
     // asked for and then pushed out by a later request for the same place still arrives: between its last beat and
@@ -248,15 +259,19 @@ module aw2d_tex #(
     always_ff @(posedge clk) begin
         if (rst) begin
             clr <= 1'b1; clr_i <= 10'd0; rq_wp <= 4'd0; rq_tp <= 4'd0; rq_rp <= 4'd0; beat <= 8'd0;
+            tx_req_q <= 1'b0;
         end else begin
+            tx_req_q  <= rq_tp_n != rq_wp_n;
+            tx_addr_q <= rq_nx[19:0];
+            tx_cb_q   <= rq_nx[20];
             if (flush) begin clr <= 1'b1; clr_i <= 10'd0; end
             else if (clr) begin
                 clr_i <= clr_i + 10'd1;
                 if (clr_i == 10'd1023) clr <= 1'b0;
             end
-            if (alloc)         begin rq[rq_wp[2:0]] <= {1'b0, al, 2'b00};    rq_wp <= rq_wp + 4'd1; end
-            else if (cb_grant) begin rq[rq_wp[2:0]] <= {1'b1, w_addr[19:0]}; rq_wp <= rq_wp + 4'd1; end
-            if (tx_req && tx_ack) rq_tp <= rq_tp + 4'd1;
+            if (rq_push) rq[rq_wp[2:0]] <= rq_new;
+            rq_wp <= rq_wp_n;
+            rq_tp <= rq_tp_n;
             if (tx_valid) begin
                 beat <= beat + 8'd1;
                 if (fill_done || cb_last) begin beat <= 8'd0; rq_rp <= rq_rp + 4'd1; end
@@ -270,28 +285,47 @@ module aw2d_tex #(
     reg  [15:0] cb_ok;
     reg         cb_loading;
     reg   [3:0] cb_next, cb_cur, cb_ld;
-    assign      w_addr = cb_need ? c_addr : cb_hint_addr;
+    // The lookup in two registered steps (2026-12-20: the sixteen compares were on the system clock's longest paths,
+    // from cb_need_q to the request queue and to the walker's start): the address asked for (c_addr while cb_look,
+    // else the hint's) is kept in ck_a, compared with the tags in the next clock, and the answer (w_hit_q, for ck_q)
+    // used in the one after. The answer is for the tags as they are then: a codebook whose last beat is arriving
+    // counts as there, and the slot a load about to be granted takes does not. The core asks from the settle's first
+    // clock, so cb_ready comes in the same clock as before; a load's grant comes a clock or two later than it did.
+    reg  [20:0] ck_a, ck_q;
+    reg         ck_v, ck_v_q, ck_c, ck_c_q;     // ck_a holds an address; from c_addr
+    reg         w_hit_q;
+    reg   [3:0] w_slot_q;
     reg         w_hit;
     reg   [3:0] w_slot;
-    always_comb begin
-        w_hit  = 1'b0;
-        w_slot = 4'd0;
-        for (int i = 0; i < 16; i = i + 1)
-            if (cb_ok[i] && cb_tag[i] == w_addr) begin w_hit = 1'b1; w_slot = i[3:0]; end
-    end
-    assign      cb_ready = cb_need && w_hit;
-    assign      cb_start = (cb_need || cb_hint) && !w_hit && !cb_loading && !clr;
+    assign      w_addr   = ck_q;
+    assign      cb_ready = cb_need && ck_c_q && w_hit_q;
+    assign      cb_start = ck_v_q && !w_hit_q && !cb_loading && !clr;
     wire  [3:0] victim   = cb_next == cb_cur ? cb_next + 4'd1 : cb_next;
+    always_comb begin
+        w_hit  = cb_last && cb_tag[cb_ld] == ck_a;
+        w_slot = cb_ld;
+        for (int i = 0; i < 16; i = i + 1)
+            if (cb_ok[i] && cb_tag[i] == ck_a && !(cb_start && i[3:0] == victim)) begin w_hit = 1'b1; w_slot = i[3:0]; end
+    end
     always_ff @(posedge clk) begin
+        ck_a      <= cb_look ? c_addr : cb_hint_addr;
+        ck_v    <= cb_look || cb_hint;
+        ck_c    <= cb_look;
+        ck_q    <= ck_a;
+        ck_v_q  <= ck_v;
+        ck_c_q  <= ck_c;
+        w_hit_q <= w_hit;
+        w_slot_q <= w_slot;
         if (rst || flush) begin
             cb_ok <= 16'd0; cb_loading <= 1'b0; cb_next <= 4'd0; cb_cur <= 4'd0;
+            ck_v <= 1'b0; ck_v_q <= 1'b0; ck_c <= 1'b0; ck_c_q <= 1'b0; w_hit_q <= 1'b0;
         end else begin
             if (cb_grant) begin
                 cb_tag[victim] <= w_addr; cb_ok[victim] <= 1'b0; cb_ld <= victim; cb_loading <= 1'b1;
                 cb_next <= victim + 4'd1;
             end
             if (cb_last) begin cb_ok[cb_ld] <= 1'b1; cb_loading <= 1'b0; end
-            if (cb_ready) cb_cur <= w_slot;
+            if (cb_ready) cb_cur <= w_slot_q;
         end
     end
 
@@ -370,8 +404,11 @@ module aw2d_tex #(
     (* ramstyle = "M10K, no_rw_check" *) reg [SBW-1:0] sbm [0:7];
     reg  [SBW-1:0] sbq, sb8;
     reg      [2:0] sb_wp = 3'd0;
-    reg            bk2, bk3, bk4, bk5;              // the side band's bank bit (sb[SBW-1]) kept in registers to B5: the
-                                                    // back's settings are chosen by it in B2, B4 and B5
+    // the back's settings for the pixel in B2, B4 and B5, chosen by the side band's bank bit (sb[SBW-1]) as it enters
+    // B2 and carried in registers (2026-12-20: chosen in each stage by a kept bank bit before, the core's bk_ctl was
+    // on the system clock's longest paths into c6; a bank's settings do not change while a pixel of it is between the
+    // buffer before the texture unit and stage 9)
+    reg     [10:0] kc2, kc3, kc4, kc5;
     always_ff @(posedge clk) if (!rst && ben) begin
         sbm[sb_wp] <= q1[SBW-1:0];
         sbq <= sbm[sb_wp + 3'd3];
@@ -383,9 +420,6 @@ module aw2d_tex #(
     end endgenerate
 
     // the back's settings, by the bank of the pixel in B2, B4 and B5
-    wire [10:0] kc2 = bk2 ? k_cfg1 : k_cfg0;
-    wire [10:0] kc4 = bk4 ? k_cfg1 : k_cfg0;
-    wire [10:0] kc5 = bk5 ? k_cfg1 : k_cfg0;
     wire        ispal2 = kc2[2:0] == 3'd5 || kc2[2:0] == 3'd6;
     wire        pal4_4 = kc4[2:0] == 3'd5;
     wire        ispal5 = kc5[2:0] == 3'd5 || kc5[2:0] == 3'd6;
@@ -562,18 +596,18 @@ module aw2d_tex #(
                 v2 <= v1; t2 <= v1 && q1[SBW + 120]; got <= 4'd0;
                 for (int i = 0; i < 4; i = i + 1) a2[i] <= a1[i];
                 nib2 <= q1[SBW + 92 +: 4]; quad2 <= q1[SBW + 96 +: 8];
-                fv2 <= q1[SBW + 104 +: 8]; fu2 <= q1[SBW + 112 +: 8]; bk2 <= q1[SBW-1];
+                fv2 <= q1[SBW + 104 +: 8]; fu2 <= q1[SBW + 112 +: 8]; kc2 <= q1[SBW-1] ? k_cfg1 : k_cfg0;
                 // B2 -> B3
-                v3 <= v2; t3 <= t2; nib3 <= nib2; quad3 <= quad2; fu3 <= fu2; fv3 <= fv2; bk3 <= bk2;
+                v3 <= v2; t3 <= t2; nib3 <= nib2; quad3 <= quad2; fu3 <= fu2; fv3 <= fv2; kc3 <= kc2;
                 for (int i = 0; i < 4; i = i + 1) begin
                     d3[i]  <= ispal2 ? {8'd0, ba[i]} : wa[i];
                     cba[i] <= {cb_cur, cbc[i]};
                 end
                 // B3 -> B4
-                v4 <= v3; t4 <= t3; nib4 <= nib3; quad4 <= quad3; fu4 <= fu3; fv4 <= fv3; bk4 <= bk3;
+                v4 <= v3; t4 <= t3; nib4 <= nib3; quad4 <= quad3; fu4 <= fu3; fv4 <= fv3; kc4 <= kc3;
                 for (int i = 0; i < 4; i = i + 1) d4[i] <= d3[i];
                 // B4 -> B5
-                v5 <= v4; t5 <= t4; fu5 <= fu4; fv5 <= fv4; bk5 <= bk4;
+                v5 <= v4; t5 <= t4; fu5 <= fu4; fv5 <= fv4; kc5 <= kc4;
                 for (int i = 0; i < 4; i = i + 1) d5[i] <= t4d[i];
                 // B5 -> B6
                 v6 <= v5; fu6 <= fu5; fv6 <= fv5;
