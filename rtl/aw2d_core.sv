@@ -314,10 +314,16 @@ module aw2d_core #(
     // passes 8 or 4 such pixels in one step (the edges' values 3 and 7 pixels on are kept as steps of their own).
     reg signed [28:0] ddx3 [6:8];
     reg signed [28:0] ddx7 [6:8];
+    // 2026-12-20: and 15 and 31 pixels on (33 bits: no wrap), for the line's early end
+    reg signed [30:0] ddx15 [6:8], ddx31 [6:8];
+    wire signed [32:0] e15_6 = {cur[6][31], cur[6]} + {{2{ddx15[6][30]}}, ddx15[6]}, e31_6 = {cur[6][31], cur[6]} + {{2{ddx31[6][30]}}, ddx31[6]};
+    wire signed [32:0] e15_7 = {cur[7][31], cur[7]} + {{2{ddx15[7][30]}}, ddx15[7]}, e31_7 = {cur[7][31], cur[7]} + {{2{ddx31[7][30]}}, ddx31[7]};
+    wire signed [32:0] e15_8 = {cur[8][31], cur[8]} + {{2{ddx15[8][30]}}, ddx15[8]}, e31_8 = {cur[8][31], cur[8]} + {{2{ddx31[8][30]}}, ddx31[8]};
     wire signed [31:0] e3_6 = cur[6] + {{3{ddx3[6][28]}}, ddx3[6]}, e7_6 = cur[6] + {{3{ddx7[6][28]}}, ddx7[6]};
     wire signed [31:0] e3_7 = cur[7] + {{3{ddx3[7][28]}}, ddx3[7]}, e7_7 = cur[7] + {{3{ddx7[7][28]}}, ddx7[7]};
     wire signed [31:0] e3_8 = cur[8] + {{3{ddx3[8][28]}}, ddx3[8]}, e7_8 = cur[8] + {{3{ddx7[8][28]}}, ddx7[8]};
     wire  [10:0] wx7 = {1'b0, wx} + 11'd7, wx3 = {1'b0, wx} + 11'd3;
+    wire  [10:0] wx15 = {1'b0, wx} + 11'd15, wx31 = {1'b0, wx} + 11'd31;
     // Early depth check (2026-12-09: Dolphin Blue's first stage walked about 600,000 hidden pixels a field in its
     // heaviest frames, a clock each). A copy of the tile's depths as 16-bit codes (a float's bits 30-15: rounded
     // down), a row of 32 in one word. A run of 8 or 4 pixels from the walker's place is passed in one step when every
@@ -344,10 +350,18 @@ module aw2d_core #(
     wire [10:0]  wx8 = {1'b0, wx} + 11'd8, wx4 = {1'b0, wx} + 11'd4;
     wire         ez8 = ez_v && ez_md && wx8 <= {1'b0, xe} && ez_s8[0];
     wire         ez4 = ez_v && ez_md && wx4 <= {1'b0, xe} && ez_s4[0];
-    wire         eg8 = c_tri && wx7 <= {1'b0, xe} &&
-                       ((cur[6][31] && e7_6[31]) || (cur[7][31] && e7_7[31]) || (cur[8][31] && e7_8[31]));
-    wire         eg4 = c_tri && wx3 <= {1'b0, xe} &&
-                       ((cur[6][31] && e3_6[31]) || (cur[7][31] && e3_7[31]) || (cur[8][31] && e3_8[31]));
+    // an edge below zero here and K pixels on is below zero all the way between (it is linear): the walker skips the
+    // K + 1 pixels (8 or 4) when they are within the line, and the line ends when they (K = 3, 7, 15 or 31) reach past
+    // its end (2026-12-20: about 40% of the lines Dolphin Blue's heaviest fields walked had no pixel inside the tile;
+    // skips of 16 and 32 pixels too would gain another 0.4% but their wider step into every attribute did not fit)
+    wire         gq3  = c_tri && ((cur[6][31] && e3_6[31]) || (cur[7][31] && e3_7[31]) || (cur[8][31] && e3_8[31]));
+    wire         gq7  = c_tri && ((cur[6][31] && e7_6[31]) || (cur[7][31] && e7_7[31]) || (cur[8][31] && e7_8[31]));
+    wire         gq15 = c_tri && ((cur[6][31] && e15_6[32]) || (cur[7][31] && e15_7[32]) || (cur[8][31] && e15_8[32]));
+    wire         gq31 = c_tri && ((cur[6][31] && e31_6[32]) || (cur[7][31] && e31_7[32]) || (cur[8][31] && e31_8[32]));
+    wire         g_end = (gq3 && wx3 >= {1'b0, xe}) || (gq7 && wx7 >= {1'b0, xe}) || (gq15 && wx15 >= {1'b0, xe}) ||
+                         (gq31 && wx31 >= {1'b0, xe});
+    wire         eg8   = gq7 && wx7 < {1'b0, xe};
+    wire         eg4   = gq3 && wx3 < {1'b0, xe};
     wire         skip8 = eg8 || ez8;
     wire         skip4 = !skip8 && (eg4 || ez4);
     // A triangle's line ends at the first pixel past its right side: an edge below zero there whose step in x is below
@@ -358,7 +372,7 @@ module aw2d_core #(
     wire signed [31:0] e1_6 = cur[6] + {{6{ddx[6][25]}}, ddx[6]}, e1_7 = cur[7] + {{6{ddx[7][25]}}, ddx[7]};
     wire signed [31:0] e1_8 = cur[8] + {{6{ddx[8][25]}}, ddx[8]};
     wire         x_out1 = c_tri && covered && ((e1_6[31] && ddx[6][25]) || (e1_7[31] && ddx[7][25]) || (e1_8[31] && ddx[8][25]));
-    wire         line_end = last_x || x_out || x_out1 || (eg8 && wx7 == {1'b0, xe}) || (!eg8 && eg4 && wx3 == {1'b0, xe});
+    wire         line_end = last_x || x_out || x_out1 || g_end;
     wire         w_valid = st == S_WALK && covered && !skip8 && !skip4;
     function automatic [7:0] sat8(input signed [31:0] v);
         begin
@@ -1143,6 +1157,8 @@ module aw2d_core #(
                 if (a >= 6 && a <= 8) begin
                     ddx3[a] <= $signed({{3{s_ddx[a][25]}}, s_ddx[a]}) + $signed({{2{s_ddx[a][25]}}, s_ddx[a], 1'b0});
                     ddx7[a] <= $signed({s_ddx[a], 3'd0}) - $signed({{3{s_ddx[a][25]}}, s_ddx[a]});
+                    ddx15[a] <= $signed({s_ddx[a][25], s_ddx[a], 4'd0}) - $signed({{5{s_ddx[a][25]}}, s_ddx[a]});
+                    ddx31[a] <= $signed({s_ddx[a], 5'd0}) - $signed({{5{s_ddx[a][25]}}, s_ddx[a]});
                 end
             end else if (st == S_WALK && fen) begin
                 if (!line_end) cur[a] <= cur[a] + (skip8 ? $signed({ddx[a], 3'd0}) : skip4 ? $signed({ddx[a][25], ddx[a], 2'd0})
