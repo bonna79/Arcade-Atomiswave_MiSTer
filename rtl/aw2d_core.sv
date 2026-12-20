@@ -181,26 +181,26 @@ module aw2d_core #(
     pf_t         pf;
     reg          pf_run;                    // this tile has records still to fetch
     reg  [10:0]  pf_e;                      // the next of them
-    reg   [1:0]  pf_b;                      // the buffer it goes into
-    reg   [2:0]  n_buf;                     // buffers asked for or full, not unpacked yet
-    reg   [4:0]  rq_len [0:3];              // the beats of each request on its way, by buffer
-    reg   [1:0]  rv_b;                      // the buffer the coming words go into
+    reg   [3:0]  pf_b;                      // the buffer it goes into
+    reg   [4:0]  n_buf;                     // buffers asked for or full, not unpacked yet
+    reg   [4:0]  rq_len [0:15];              // the beats of each request on its way, by buffer
+    reg   [3:0]  rv_b;                      // the buffer the coming words go into
     reg   [4:0]  rv_i;                      // and the beat
-    reg  [63:0]  rbe [0:63];                // {buffer, pair}: beat 2 * pair
-    reg  [63:0]  rbo [0:63];                // and beat 2 * pair + 1
+    reg  [63:0]  rbe [0:255];                // {buffer, pair}: beat 2 * pair
+    reg  [63:0]  rbo [0:255];                // and beat 2 * pair + 1
     reg  [63:0]  rde, rdo;                  // a pair out of the buffer
-    reg   [3:0]  rb_ok;                     // the buffer holds a whole record of rb_len beats
-    reg   [4:0]  rb_len [0:3];
-    reg   [3:0]  h_ok, h_vq;                // the buffered record's texture is known; it is VQ
-    reg  [20:0]  h_addr [0:3];
-    reg   [1:0]  ub;                        // the buffer unpacked next
+    reg  [15:0]  rb_ok;                     // the buffer holds a whole record of rb_len beats
+    reg   [4:0]  rb_len [0:15];
+    reg  [15:0]  h_ok, h_vq;                // the buffered record's texture is known; it is VQ
+    reg  [20:0]  h_addr [0:15];
+    reg   [3:0]  ub;                        // the buffer unpacked next
     reg          su;                        // unpacking
     reg          u_end;                     // the last pair's values land in s_* at this edge
     reg   [3:0]  uc, ubc, u_np;             // the pair read; the pair in rde/rdo; pairs in the record
     reg          uv;                        // rde/rdo hold pair ubc
     reg          nx_ok;                     // the next primitive is unpacked: n_* and s_* hold it
-    reg   [2:0]  n_rq;                      // requests asked for whose words are not all back
-    wire         rv_on = n_rq != 3'd0;
+    reg   [4:0]  n_rq;                      // requests asked for whose words are not all back
+    wire         rv_on = n_rq != 5'd0;
     always_ff @(posedge clk) begin
         if (rv_on && lm_valid) begin
             if (rv_i[0]) rbo[{rv_b, rv_i[4:1]}] <= lm_data;
@@ -818,9 +818,9 @@ module aw2d_core #(
     // The list memory's port: the record fetch (pf) and the front take turns, whole requests each (their words come
     // back in order, to whoever asked: rv_on, the front's F_HDRW and F_LISTW). The records first: the front asks only
     // when no record request is on its way or about to be made; the record fetch waits while the front's is.
-    wire         pf_want = pf_run && n_buf != 3'd4;
+    wire         pf_want = pf_run && n_buf != 5'd16;
     wire         f_lmbusy = fs == F_HDRW || fs == F_LISTW;
-    wire         f_lmok  = pf == P_IDLE && n_rq == 3'd0 && !pf_want && !lm_req;
+    wire         f_lmok  = pf == P_IDLE && n_rq == 5'd0 && !pf_want && !lm_req;
     wire         d_has   = st != S_IDLE && st != S_NEXT;    // the drawing has a tile
     // the front tile's place (11'h7FF: none yet): after the drawn tile's entries, or before them, or from 0 when the
     // drawing reads no more entries (pf_run low: all its records asked for)
@@ -888,11 +888,11 @@ module aw2d_core #(
         if (rst) begin
             cb_need_q <= 1'b0;
             st <= S_IDLE; busy <= 1'b0; lm_req <= 1'b0; rbuf <= 1'b0; kb <= 1'b0;
-            pf <= P_IDLE; pf_run <= 1'b0; pf_b <= 2'd0; rv_b <= 2'd0; rv_i <= 5'd0; n_buf <= 3'd0; n_rq <= 3'd0;
-            rb_ok <= 4'd0; h_ok <= 4'd0;
-            ub <= 2'd0; su <= 1'b0; u_end <= 1'b0; uv <= 1'b0; nx_ok <= 1'b0;
+            pf <= P_IDLE; pf_run <= 1'b0; pf_b <= 4'd0; rv_b <= 4'd0; rv_i <= 5'd0; n_buf <= 5'd0; n_rq <= 5'd0;
+            rb_ok <= 16'd0; h_ok <= 16'd0;
+            ub <= 4'd0; su <= 1'b0; u_end <= 1'b0; uv <= 1'b0; nx_ok <= 1'b0;
         end else begin
-        // the fetch of the records, in order, into the four buffers in turn: a request as soon as a buffer is free and
+        // the fetch of the records, in order, into the 16 buffers in turn (2026-12-20: more buffers, measured: Dolphin heavy fields -4..-7%): a request as soon as a buffer is free and
         // the last request was taken (P_RECV: its words may still be on their way)
         case (pf)
             P_IDLE: if (pf_want && !f_lmbusy) pf <= P_ENT;
@@ -904,7 +904,7 @@ module aw2d_core #(
                 pf <= P_RECV;
             end
             P_RECV: if (lm_ack) begin
-                lm_req <= 1'b0; pf_b <= pf_b + 2'd1; pf <= P_IDLE;
+                lm_req <= 1'b0; pf_b <= pf_b + 4'd1; pf <= P_IDLE;
                 pf_e <= pf_e + 11'd1;
                 if (pf_e + 11'd1 == n_all) pf_run <= 1'b0;
             end
@@ -915,11 +915,11 @@ module aw2d_core #(
             if (rv_i == 5'd0) h_vq[rv_b] <= lm_data[1] && lm_data[35];
             if (rv_i == 5'd1) begin h_addr[rv_b] <= lm_data[20:0]; h_ok[rv_b] <= 1'b1; end
             if (rv_i + 5'd1 == rq_len[rv_b]) begin
-                rb_ok[rv_b] <= 1'b1; rb_len[rv_b] <= rq_len[rv_b]; rv_b <= rv_b + 2'd1; rv_i <= 5'd0;
+                rb_ok[rv_b] <= 1'b1; rb_len[rv_b] <= rq_len[rv_b]; rv_b <= rv_b + 4'd1; rv_i <= 5'd0;
             end
         end
-        n_rq  <= n_rq + {2'd0, pf == P_RECV && lm_ack} - {2'd0, rv_on && lm_valid && rv_i + 5'd1 == rq_len[rv_b]};
-        n_buf <= n_buf + {2'd0, pf == P_RECV && lm_ack} - {2'd0, su && uv && ubc + 4'd1 == u_np};
+        n_rq  <= n_rq + {4'd0, pf == P_RECV && lm_ack} - {4'd0, rv_on && lm_valid && rv_i + 5'd1 == rq_len[rv_b]};
+        n_buf <= n_buf + {4'd0, pf == P_RECV && lm_ack} - {4'd0, su && uv && ubc + 4'd1 == u_np};
         // the next primitive unpacked from buffer ub, a pair of beats a clock: beats 0 and 1, then 2 and 3, then an
         // attribute a pair (its first value and step in x, its step in y), whose first value at (xs, ys) is worked
         // out in two more clocks (mA, mB, then a_start into s_cur, ld)
@@ -959,7 +959,7 @@ module aw2d_core #(
                 endcase
                 if (ubc + 4'd1 == u_np) begin
                     su <= 1'b0; uv <= 1'b0; u_end <= 1'b1;
-                    rb_ok[ub] <= 1'b0; h_ok[ub] <= 1'b0; ub <= ub + 2'd1;    // the buffer is free: a record after it
+                    rb_ok[ub] <= 1'b0; h_ok[ub] <= 1'b0; ub <= ub + 4'd1;    // the buffer is free: a record after it
                 end
             end
         end
