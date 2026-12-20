@@ -245,8 +245,16 @@ module aw2d_tex #(
     wire        rq_push  = alloc || cb_grant;
     wire [20:0] rq_new   = alloc ? {1'b0, al, 2'b00} : {1'b1, w_addr[19:0]};
     wire  [3:0] rq_wp_n  = rq_push ? rq_wp + 4'd1 : rq_wp;
-    wire  [3:0] rq_tp_n  = (tx_req_q && tx_ack) ? rq_tp + 4'd1 : rq_tp;
-    wire [20:0] rq_nx    = (rq_push && rq_tp_n == rq_wp) ? rq_new : rq[rq_tp_n[2:0]];
+    wire        rq_pop   = tx_req_q && tx_ack;
+    wire  [3:0] rq_tp1   = rq_tp + 4'd1;
+    wire  [3:0] rq_tp_n  = rq_pop ? rq_tp1 : rq_tp;
+    // the next to ask for, made both ways (the one asked for now taken or not) and chosen by tx_ack last: the
+    // acknowledge comes late, out of the DDR3 arbiter's grant
+    wire [20:0] rq_nx0   = (rq_push && rq_tp == rq_wp)  ? rq_new : rq[rq_tp[2:0]];
+    wire [20:0] rq_nx1   = (rq_push && rq_tp1 == rq_wp) ? rq_new : rq[rq_tp1[2:0]];
+    wire [20:0] rq_nx    = rq_pop ? rq_nx1 : rq_nx0;
+    wire        rq_ne0   = rq_tp != rq_wp_n;
+    wire        rq_ne1   = rq_tp1 != rq_wp_n;
 
     // A line's first beat marks its place in the cache as pending for it again, and its last beat as valid. A line
     // asked for and then pushed out by a later request for the same place still arrives: between its last beat and
@@ -261,7 +269,7 @@ module aw2d_tex #(
             clr <= 1'b1; clr_i <= 10'd0; rq_wp <= 4'd0; rq_tp <= 4'd0; rq_rp <= 4'd0; beat <= 8'd0;
             tx_req_q <= 1'b0;
         end else begin
-            tx_req_q  <= rq_tp_n != rq_wp_n;
+            tx_req_q  <= rq_pop ? rq_ne1 : rq_ne0;
             tx_addr_q <= rq_nx[19:0];
             tx_cb_q   <= rq_nx[20];
             if (flush) begin clr <= 1'b1; clr_i <= 10'd0; end
