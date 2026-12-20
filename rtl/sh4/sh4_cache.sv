@@ -547,9 +547,11 @@ assign  PIPE_L_BUS.rsp_ifault     = 1'b0;
 assign  PIPE_I_BUS.rsp_valid      = rsp_i_act;
 assign  PIPE_I_BUS.rsp_fetch      = 1'b1;
 assign  PIPE_I_BUS.rsp_rdata      = 32'd0;
-assign  PIPE_I_BUS.rsp_rdata_hit  = 32'd0;
-assign  PIPE_I_BUS.rsp_rdata_miss = 32'd0;
-assign  PIPE_I_BUS.rsp_hit_d      = 1'b0;
+//Fetch split feed (like the D side's): the live line halfwords and the held ones, with the hit select, so the pipe's
+//GPR read-address arms decode both in parallel and the tag compare only picks at the end.
+assign  PIPE_I_BUS.rsp_rdata_hit  = {res_i_inst, res_i_sib};
+assign  PIPE_I_BUS.rsp_rdata_miss = {rsp_inst, rsp_sib};
+assign  PIPE_I_BUS.rsp_hit_d      = hit_rsp_i;
 assign  PIPE_I_BUS.rsp_inst       = hit_rsp_i ? res_i_inst : rsp_inst;
 assign  PIPE_I_BUS.rsp_inst_sib   = hit_rsp_i ? res_i_sib : rsp_sib;
 assign  PIPE_I_BUS.rsp_pair       = hit_rsp_i ? !ibram_addr[1] : (rsp_valid_i && rsp_pair_q);
@@ -562,7 +564,15 @@ wire            cons_i = rsp_i_act && PIPE_I_BUS.rsp_ready;
 wire            redo        = redo_d || redo_i;
 wire            fill_got    = fill_cnt != 3'd0;        //the missed longword is answered: no fetch before that
 wire            d_req_ready = runa && !cap_act && !disp_q && !i_pend && !redo && !flush_req && !rsp_valid_d && z_ok;
-wire            i_req_ready = runa && !cap_act && (!ibg || fill_got) && !disp_q && !i_pend && !redo && !flush_req && !rsp_valid_i && z_ok;
+//No held-response term (was !rsp_valid_i): the pipeline asks for a fetch only with no response outstanding or as it
+//consumes it (int_pipe early_i_req_raw_valid: !fetch_pending || if_accept), so a held response leaving this edge frees
+//the port for the next fetch in the same clock (dual issue: the ahead fetch held behind the pair slot no longer costs
+//its successor/predicted target a clock), without the pipeline's consume cone (rsp_ready) on this ready. Sim-checked.
+wire            i_req_ready = runa && !cap_act && (!ibg || fill_got) && !disp_q && !i_pend && !redo && !flush_req && z_ok;
+// synthesis translate_off
+always @(posedge i_CLK) if(cen && i_req_valid && rsp_valid_i && !PIPE_I_BUS.rsp_ready)
+    $fatal(1, "sh4_cache: a fetch asked for while a held fetch response stays");
+// synthesis translate_on
 assign  PIPE_L_BUS.req_ready = d_req_ready;
 assign  PIPE_I_BUS.req_ready = i_req_ready;
 
@@ -833,10 +843,12 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         ////////  Registered-response retirement and live-response holding (HS3's)
         if(cons_i && rsp_valid_i) rsp_valid_i <= 1'b0;
         if(cons_d && rsp_valid_d) rsp_valid_d <= 1'b0;
-        if(hit_rsp_i && !cons_i) begin
+        if(hit_rsp_i) begin                     //data: no consume term on its enable (rsp_valid_i qualifies it)
             rsp_inst    <= res_i_inst;
             rsp_sib     <= res_i_sib;
             rsp_pair_q  <= !ibram_addr[1];
+        end
+        if(hit_rsp_i && !cons_i) begin
             rsp_fault_i <= 1'b0;
             rsp_valid_i <= 1'b1;
         end
