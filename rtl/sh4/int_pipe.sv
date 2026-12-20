@@ -3526,10 +3526,11 @@ wire            bp_p1_ok  = bq_first && !br_spec && !bp_p1_bad;
 wire            bp_bogus  = i_req_fire && !br_spec && !arm_v && ((bp_byp && bp_p1_bad) ||
                             (bp_byp2 && (pd_fetch_sib.is_dbr || i_rsp_fault || !L_IBUS.rsp_pair)));   //F turned out no F
 wire            bp_fire   = i_req_fire && !br_spec && bp_sel && !bp_bogus;
-`ifdef AW_NO_FOLD
-localparam bit  FOLD = 1'b0;   //(bench A/B builds)
-`else
+`ifdef AW_FOLD
 localparam bit  FOLD = 1'b1;
+`else
+localparam bit  FOLD = 1'b0;   //2026-12-20: the fold is off (no board-visible gain for its room); the fetch ahead and
+                               //the 115.7 fetch chain fixes stay
 `endif
 //The response folds its sibling (see "DUAL ISSUE, FOLD"): no prediction attached to either half, not a slot.
 wire            fold_rsp     = FOLD && L_IBUS.rsp_pair && !i_rsp_fault && !bq_first && (!bq_second || fold_dbr(i_rsp_inst)) &&
