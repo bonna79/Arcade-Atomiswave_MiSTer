@@ -8,7 +8,8 @@
 // 1; all in one row: a row is 512 halfwords and the accesses are aligned), then PRECHARGE (past tRAS, a clock after
 // the last READ, T_WR after the last WRITE) and T_RP to the next ACTIVE: 6 clocks from one ACTIVE to the next for one
 // or two halfwords read, 8 for four (7 and 9 written). A halfword read is in RDCAP + 1 clocks after its READ: a
-// voice's word 6 clocks after its ACTIVE. Halfword h of sound RAM is row h[19:9], column h[8:0].
+// voice's word 7 clocks after its ACTIVE (6 before the output stage, below). Halfword h of sound RAM is row h[19:9],
+// column h[8:0].
 //
 // The clients, in this order when the chip is free:
 //   the voices   (v_*) a byte or the aligned 16-bit word at byte address v_addr; v_req is held until v_ack (which it
@@ -35,7 +36,8 @@
 // initialisation and the refresh are sdram_main.sv's (the main RAM experiment, run on the board at 81 MHz).
 `default_nettype none
 module aica_sdram #(
-	parameter int RDCAP     = 3,
+	parameter int RDCAP     = 4,        // clocks from a READ on the pins' registers to its data in the pins' input register,
+	                                    // plus one for the output stage below (3 at 81 MHz on the board, 2026-12-21)
 	parameter int T_RCD     = 2,        // clocks (12.3 ns at 81 MHz)
 	parameter int T_RP      = 2,
 	parameter int T_RC      = 6,
@@ -89,6 +91,23 @@ module aica_sdram #(
 );
 	localparam logic [3:0] C_NOP = 4'b0111, C_ACT = 4'b0011, C_RD = 4'b0101, C_WR = 4'b0100, C_PRE = 4'b0010,
 	                       C_REF = 4'b0001, C_MRS = 4'b0000;
+	// The output stage (2026-12-21): the command, address, bank and write data are registered here (q_*) and a clock
+	// later in the pins' registers (sd_*: the framework puts them in the I/O cells, FAST_OUTPUT_REGISTER). Before,
+	// the choice of what starts (the voices' kept-pair compare, go_v/go_a/go_p, the row mux) ended in the pins'
+	// registers across the chip: 4.5 to 4.7 ns of the 81 MHz period were the route alone (rd_addr / k_hw -> sd_a,
+	// -0.36 to -0.56 ns in 5 seeds of 13 of c9b1ccc). Everything on the pins comes a clock later, together, so the
+	// chip sees the same sequence; a read's data come a clock later to dq_r, hence RDCAP 3 -> 4 (an access is a
+	// clock longer for its client: a voice's word 7 clocks after its ACTIVE instead of 6).
+	logic [12:0] q_a;
+	logic [1:0]  q_ba;
+	logic [3:0]  q_cmd;
+	logic [15:0] q_dq_o;
+	logic        q_dq_oe;
+	always_ff @(posedge clk)
+	begin
+		sd_cmd <= q_cmd; sd_a <= q_a; sd_ba <= q_ba; sd_dq_o <= q_dq_o; sd_dq_oe <= q_dq_oe;
+		if (rst) begin sd_cmd <= C_NOP; sd_a <= '0; sd_ba <= '0; sd_dq_oe <= 1'b0; end
+	end
 	// single-location writes, CAS latency 2, sequential, burst length 1
 	localparam logic [12:0] MODE = 13'b000_1_00_010_0_000;
 	localparam logic [1:0] W_V = 2'd0, W_A = 2'd1, W_P = 2'd2;
@@ -187,10 +206,10 @@ module aica_sdram #(
 	always_ff @(posedge clk)
 	begin
 		// defaults: a NOP, the data pins released
-		sd_cmd <= C_NOP;
-		sd_a <= '0;
-		sd_ba <= '0;
-		sd_dq_oe <= 1'b0;
+		q_cmd <= C_NOP;
+		q_a <= '0;
+		q_ba <= '0;
+		q_dq_oe <= 1'b0;
 		v_ack <= 1'b0;
 		a_ack <= 1'b0;
 		p_rvalid <= '0;
@@ -263,26 +282,26 @@ module aica_sdram #(
 
 		case (st)
 			S_RST:      // the chip's power-up wait, NOPs
-				if (wc == 15'd0) begin sd_cmd <= C_PRE; sd_a[10] <= 1'b1; wc <= 15'(T_RP - 1); st <= S_IPRE; end
+				if (wc == 15'd0) begin q_cmd <= C_PRE; q_a[10] <= 1'b1; wc <= 15'(T_RP - 1); st <= S_IPRE; end
 			S_IPRE:
-				if (wc == 15'd0) begin sd_cmd <= C_REF; wc <= 15'(T_RFC - 1); irefs <= 4'd7; st <= S_IREF; end
+				if (wc == 15'd0) begin q_cmd <= C_REF; wc <= 15'(T_RFC - 1); irefs <= 4'd7; st <= S_IREF; end
 			S_IREF:
 				if (wc == 15'd0)
 				begin
-					if (irefs != 4'd0) begin sd_cmd <= C_REF; wc <= 15'(T_RFC - 1); irefs <= irefs - 4'd1; end
-					else begin sd_cmd <= C_MRS; sd_a <= MODE; wc <= 15'(T_MRD - 1); st <= S_IMRS; end
+					if (irefs != 4'd0) begin q_cmd <= C_REF; wc <= 15'(T_RFC - 1); irefs <= irefs - 4'd1; end
+					else begin q_cmd <= C_MRS; q_a <= MODE; wc <= 15'(T_MRD - 1); st <= S_IMRS; end
 				end
 			S_IMRS:
 				if (wc == 15'd0) begin ready <= 1'b1; ref_due <= 1'b0; ref_c <= 10'(REF_INT - 1); st <= S_IDLE; end
 			S_IDLE:     // no row is open here, and the last PRECHARGE's T_RP is over
 				if (ref_due)
 				begin
-					sd_cmd <= C_REF; ref_due <= 1'b0; wc <= 15'(T_RFC - 1); st <= S_RFW;
+					q_cmd <= C_REF; ref_due <= 1'b0; wc <= 15'(T_RFC - 1); st <= S_RFW;
 				end
 				else if (go_v || go_a || go_p)
 				begin
-					sd_cmd <= C_ACT;
-					sd_a <= {2'b00, s_hw[19:9]};
+					q_cmd <= C_ACT;
+					q_a <= {2'b00, s_hw[19:9]};
 					x_col <= s_hw[8:0];
 					x_n <= s_n; x_i <= 3'd0; x_write <= s_write;
 					c <= 4'd1; c_pre <= pre_at(s_n, s_write); c_end <= end_at(s_n, s_write);
@@ -318,15 +337,15 @@ module aica_sdram #(
 				c <= c + 4'd1;
 				if (c >= 4'(T_RCD) && x_i != x_n)
 				begin
-					sd_cmd <= x_write ? C_WR : C_RD;
-					sd_a[8:0] <= x_col;
+					q_cmd <= x_write ? C_WR : C_RD;
+					q_a[8:0] <= x_col;
 					x_col <= x_col + 9'd1;
 					x_i <= x_i + 3'd1;
 					if (x_write)
 					begin
-						sd_dq_o <= wsh[15:0];
-						sd_dq_oe <= 1'b1;
-						sd_a[12:11] <= ~wsm[1:0];
+						q_dq_o <= wsh[15:0];
+						q_dq_oe <= 1'b1;
+						q_a[12:11] <= ~wsm[1:0];
 						wsh <= {16'd0, wsh[63:16]};
 						wsm <= {2'd0, wsm[7:2]};
 					end
@@ -338,7 +357,7 @@ module aica_sdram #(
 						tk_who[0] <= x_who;
 					end
 				end
-				if (c == c_pre) sd_cmd <= C_PRE;                // (bank 0 alone: A10 low)
+				if (c == c_pre) q_cmd <= C_PRE;                // (bank 0 alone: A10 low)
 				if (c + 4'd1 == c_end) st <= S_IDLE;
 			end
 			S_RFW:
@@ -349,8 +368,8 @@ module aica_sdram #(
 		if (rst)
 		begin
 			st <= S_RST; wc <= 15'(INIT_WAIT); ready <= 1'b0; ref_due <= 1'b0; ref_c <= 10'(REF_INT - 1);
-			sd_dq_oe <= 1'b0; tk_v <= '0; p_rvalid <= '0; v_ack <= 1'b0; a_ack <= 1'b0;
-			bt_act <= 1'b0; wb_v <= 1'b0; hold <= '0; sd_cmd <= C_NOP; sd_a <= '0; v_fly <= 1'b0; a_fly <= 1'b0;
+			q_dq_oe <= 1'b0; tk_v <= '0; p_rvalid <= '0; v_ack <= 1'b0; a_ack <= 1'b0;
+			bt_act <= 1'b0; wb_v <= 1'b0; hold <= '0; q_cmd <= C_NOP; q_a <= '0; v_fly <= 1'b0; a_fly <= 1'b0;
 			k_v <= 2'b00; k_pend <= 1'b0;
 		end
 	end
