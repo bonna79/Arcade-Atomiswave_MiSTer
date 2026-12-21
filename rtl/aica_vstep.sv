@@ -141,7 +141,7 @@ module aica_vstep (
             end else begin
                 logic [28:0] sf;
                 sf = {19'd0, frac} + (inc >> 10);
-                n = sf[20:10]; n_frac <= sf[9:0];
+                n <= sf[20:10]; n_frac <= sf[9:0];      // (nonblocking: Verilator 5 mis-simulated the blocking form)
                 st <= (sf[20:10] == 11'd0) ? T_DONE : T_STEP;
             end
             T_STEP: begin          // one whole sample on: the loop and end rules
