@@ -171,14 +171,13 @@ module aw2d_ddrarb #(
 		ddr_be = o_be;
 		// each master's busy from its own bit of the choice (above): a read goes to master i when i is the one chosen
 		// and nothing holds reads; the uw hold spares the scan-out alone, and the choice of any other master says the
-		// scan-out is not asking, so for them it is !uw. The write terms say do_wr and do_wb with the master's own
-		// request in place of the chosen one's (the same thing when the master is the one chosen): a master that never
-		// writes (its m_we tied low) then has no write term at all, and no request of the others in its busy but the
-		// ones ahead of it (and a rdhi master's, as its read goes ahead).
+		// scan-out is not asking, so for them it is !uw. The write terms carry the master's own m_we beside the
+		// chosen one's (the same signal when the master is the one chosen): a master that never writes (its m_we tied
+		// low) then has no write term at all, and no request of the others in its busy but the ones ahead of it (and
+		// a rdhi master's, as its read goes ahead).
 		for (int i = 0; i < N; i++)
 			m_busy[i] = !((go_rd && rd_oh[i] && (i == 0 || !uw)) ||
-			              (free && (ast == A_IDLE) && !do_rd && wsel_r == MW'(i) && m_we[i] && (!of_ne || wovr[i])) ||
-			              (free && (ast == A_WR) && own == MW'(i) && (m_we[i] || flush[i])));
+			              (do_wr && wsel_r == MW'(i) && m_we[i]) || (do_wb && own == MW'(i) && (m_we[i] || flush[i])));
 		w_take = do_wr || do_wb;
 		w_own = N'(1) << wown;
 
@@ -229,7 +228,7 @@ module aw2d_ddrarb #(
 		// read commands (booked as they go into the register: the port gives their data in order, after it takes them)
 		if (do_rd)
 		begin
-			of_own[of_wp[2:0]] <= N'(1) << rsel;
+			of_own[of_wp[2:0]] <= rd_oh;              // (= 1 << rsel: one-hot while do_rd)
 			of_n[of_wp[2:0]] <= m_burst[rsel];
 			of_wp <= of_wp + 4'd1;
 		end
@@ -270,7 +269,7 @@ module aw2d_ddrarb #(
 			of_ne <= (wp_n != rp_n);
 			of_full <= (wp_n[2:0] == rp_n[2:0]) && (wp_n[3] != rp_n[3]);
 			// the head after this clock: the entry booked now if it is that one, else the one stored there
-			h_own <= (do_rd && (of_wp[2:0] == rp_n[2:0])) ? N'(1) << rsel : of_own[rp_n[2:0]];
+			h_own <= (do_rd && (of_wp[2:0] == rp_n[2:0])) ? rd_oh : of_own[rp_n[2:0]];
 		end
 		if (rst)
 		begin
