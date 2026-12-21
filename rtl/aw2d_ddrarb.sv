@@ -128,6 +128,10 @@ module aw2d_ddrarb #(
 	logic [63:0] s_din;
 	logic        free;                  // a command or a beat is accepted this clock (the skid is empty)
 	logic        o_go;                  // the command register is empty or the port takes it this clock
+	logic [AW-1:0] c_addr;              // the command chosen (2026-12-21, below): the one choice of master for the command
+	logic [7:0]  c_burst;               // register, the skid, the read FIFO's beat count and the write burst's length alike
+	logic [63:0] c_din;
+	logic [N-1:0] b_more;               // per master: its burst is more than one beat (chosen by wsel_r a bit, not the burst)
 	assign free = !s_v;
 	assign o_go = !(o_rd || o_we) || !ddr_busy;
 	logic [MW-1:0] wown;                  // the write's master (a burst's owner, else the one asking)
@@ -162,6 +166,13 @@ module aw2d_ddrarb #(
 		do_wb = free && (ast == A_WR) && (m_we[own] || flush[own]);
 		sel = do_rd ? rsel : (ast == A_WR) ? own : wsel_r;
 		wown = (ast == A_WR) ? own : wsel_r;
+		// One choice of master each for the address, the burst and the data (2026-12-21): the same muxes fed the
+		// command register and the skid as one expression each, but the read FIFO's beat count had a mux of its own by
+		// rsel and the write burst's length one by wsel_r (8 bits by 15 masters each, ~80 ALM together). While do_rd,
+		// sel is rsel; while do_wr (ast idle, no read), sel is wsel_r: c_burst is the same value where those were used.
+		// The burst's length compare stays on the registers' choice (wsel_r), a bit per master, off the sel path.
+		c_addr = m_addr[sel]; c_burst = m_burst[sel]; c_din = m_wdata[wown];
+		for (int i = 0; i < N; i++) b_more[i] = (m_burst[i] != 8'd1);
 
 		ddr_rd = o_rd;
 		ddr_we = o_we;
@@ -220,21 +231,21 @@ module aw2d_ddrarb #(
 				else
 				begin
 					o_rd <= do_rd; o_we <= do_wr || do_wb;
-					o_addr <= m_addr[sel]; o_burst <= m_burst[sel]; o_din <= m_wdata[wown]; o_be <= c_be;
+					o_addr <= c_addr; o_burst <= c_burst; o_din <= c_din; o_be <= c_be;
 				end
 			end
 			else if (do_rd || do_wr || do_wb)
 			begin
 				s_v <= 1'b1;
 				s_rd <= do_rd; s_we <= do_wr || do_wb;
-				s_addr <= m_addr[sel]; s_burst <= m_burst[sel]; s_din <= m_wdata[wown]; s_be <= c_be;
+				s_addr <= c_addr; s_burst <= c_burst; s_din <= c_din; s_be <= c_be;
 			end
 		end
 		// read commands (booked as they go into the register: the port gives their data in order, after it takes them)
 		if (do_rd)
 		begin
 			of_own[of_wp[2:0]] <= rd_oh;              // (= 1 << rsel: one-hot while do_rd)
-			of_n[of_wp[2:0]] <= m_burst[rsel];
+			of_n[of_wp[2:0]] <= c_burst;              // (= m_burst[rsel] while do_rd)
 			of_wp <= of_wp + 4'd1;
 		end
 		// read data
@@ -248,20 +259,21 @@ module aw2d_ddrarb #(
 			else
 				rcnt <= rcnt + 8'd1;
 		end
-		// write bursts
+		// write bursts: wcnt is one more than the beats left (the burst's length as chosen, straight from the shared mux
+		// into the register: no subtraction behind the choice of master), so the last beat goes at 2
 		case (ast)
 			A_IDLE:
-				if (do_wr && m_burst[wsel_r] != 8'd1)
+				if (do_wr && b_more[wsel_r])
 				begin
 					own <= wsel_r;
-					wcnt <= m_burst[wsel_r] - 8'd1;
+					wcnt <= c_burst;                   // (= m_burst[wsel_r] while do_wr)
 					ast <= A_WR;
 				end
 			A_WR:
 				if (do_wb)
 				begin
 					wcnt <= wcnt - 8'd1;
-					if (wcnt == 8'd1)
+					if (wcnt == 8'd2)
 						ast <= A_IDLE;
 				end
 			default: ast <= A_IDLE;
