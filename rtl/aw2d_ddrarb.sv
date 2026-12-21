@@ -81,8 +81,8 @@ module aw2d_ddrarb #(
 	// from its own bit: before, every master's request went through the choice (a chain over all N requests), into a
 	// binary select and its decode, into the busy of all (the tile core's texture request flag took the G2 DMA's
 	// and the frame copy's state through it: -0.13 to -0.31 ns at 81 MHz in 6 seeds of 13, 2026-12-21). A read-only
-	// master's busy now depends on the requests of the masters ahead of it alone. The same choice as before, clock
-	// for clock.
+	// master's busy now depends on the requests of the masters ahead of it, a rdhi master's, and registers. The same
+	// choice as before, clock for clock.
 	always_comb
 	begin
 		logic taken, htaken, lo;
@@ -171,10 +171,14 @@ module aw2d_ddrarb #(
 		ddr_be = o_be;
 		// each master's busy from its own bit of the choice (above): a read goes to master i when i is the one chosen
 		// and nothing holds reads; the uw hold spares the scan-out alone, and the choice of any other master says the
-		// scan-out is not asking, so for them it is !uw
+		// scan-out is not asking, so for them it is !uw. The write terms say do_wr and do_wb with the master's own
+		// request in place of the chosen one's (the same thing when the master is the one chosen): a master that never
+		// writes (its m_we tied low) then has no write term at all, and no request of the others in its busy but the
+		// ones ahead of it (and a rdhi master's, as its read goes ahead).
 		for (int i = 0; i < N; i++)
 			m_busy[i] = !((go_rd && rd_oh[i] && (i == 0 || !uw)) ||
-			              (do_wr && wsel_r == MW'(i)) || (do_wb && own == MW'(i)));
+			              (free && (ast == A_IDLE) && !do_rd && wsel_r == MW'(i) && m_we[i] && (!of_ne || wovr[i])) ||
+			              (free && (ast == A_WR) && own == MW'(i) && (m_we[i] || flush[i])));
 		w_take = do_wr || do_wb;
 		w_own = N'(1) << wown;
 
