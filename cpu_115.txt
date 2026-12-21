@@ -1,0 +1,102 @@
+== 7_slow_1100mv_100c: 11483 failing endpoints, worst -4.198 ns, TNS -17136.3 ns
+  3172 u_core|u_int_pipe|u_fpr
+  2115 u_core|u_int_pipe
+  1036 u_core|u_int_pipe|u_fpu
+  965 u_core|g_cache.u_cache|u_ic_data
+  632 u_core|g_cache.u_cache
+  519 u_periph
+  439 u_core|u_int_pipe|u_fdiv
+  287 u_core|u_int_pipe|u_mac_dsp
+  266 u_core|u_int_pipe|u_dpu
+  258 u_core|g_cache.u_cache|u_oc_do
+  251 u_core|g_cache.u_cache|u_oc_de
+  191 
+  186 u_d1e|g_w32.g_lane[0].u_ram|auto_generated
+  172 tags_rtl_0|auto_generated
+  159 u_d1o|g_w32.g_lane[0].u_ram|auto_generated
+  128 u_periph|st_rtl_0|auto_generated
+  122 u_d0e|g_w32.g_lane[0].u_ram|auto_generated
+  106 u_core|u_ctrl_reg
+  99 u_d0o|g_w32.g_lane[0].u_ram|auto_generated
+  68 u_core|u_int_pipe|u_gpr_bram
+  50 u_core|u_exc_handler
+  42 u_core|u_int_pipe|u_ma_seq
+  34 u_core|g_cache.u_cache|u_ic_tag
+  32 u_core|u_int_pipe|rdir_q_rtl_0
+  30 u_core|g_cache.u_cache|u_ic_v
+  17 u_core|g_cache.u_cache|u_ics_v
+  16 u_core|g_cache.u_cache|u_oc_vu
+  13 u_core|g_cache.u_cache|u_oc_tag
+  11 u_ans
+  10 u_core|g_cache.u_cache|u_ics_tag
+  10 u_d0o
+  9 u_d0e
+  8 u_d1o
+  7 u_d1e
+  6 u_core|g_cache.u_cache|utlb_a_mem_rtl_0
+  6 u_core|g_cache.u_cache|utlb_d_mem_rtl_0
+  6 u_core|g_cache.u_cache|sq_remap_rtl_0
+  5 u_ans|m_rtl_0|auto_generated
+  worst paths (slack, data delay, from -> to):
+  -4.198 12.209 int_pipe:u_int_pipe|idex.src_a_id[0] -> int_pipe:u_int_pipe|r_t_agu
+  -4.196 12.202 int_pipe:u_int_pipe|idex.src_a_id[0] -> int_pipe:u_int_pipe|r_t
+  -4.169 12.152 ctrl_reg:u_ctrl_reg|o_SPC[3] -> int_pipe:u_int_pipe|ifid_ptgt[30]
+  -4.164 12.154 ctrl_reg:u_ctrl_reg|o_SPC[3] -> int_pipe:u_int_pipe|ifid_ptgt[30]~DUPLICATE
+  -4.163 12.146 ctrl_reg:u_ctrl_reg|o_SPC[3] -> int_pipe:u_int_pipe|ifid_ptgt[28]
+  -4.162 12.147 ctrl_reg:u_ctrl_reg|o_SPC[3] -> int_pipe:u_int_pipe|ifid_ptgt[27]
+  -4.158 12.148 ctrl_reg:u_ctrl_reg|o_SPC[3] -> int_pipe:u_int_pipe|ifid_ptgt[28]~DUPLICATE
+  -4.156 12.145 ctrl_reg:u_ctrl_reg|o_SPC[3] -> int_pipe:u_int_pipe|ifid_ptgt[27]~DUPLICATE
+== 7_slow_1100mv_-40c: 10593 failing endpoints, worst -4.493 ns, TNS -15292.2 ns
+  2751 u_core|u_int_pipe|u_fpr
+  2077 u_core|u_int_pipe
+  1051 u_core|u_int_pipe|u_fpu
+  948 u_core|g_cache.u_cache|u_ic_data
+  592 u_core|g_cache.u_cache
+  509 u_periph
+  467 u_core|u_int_pipe|u_fdiv
+  255 u_core|g_cache.u_cache|u_oc_do
+  248 u_core|g_cache.u_cache|u_oc_de
+  248 u_core|u_int_pipe|u_dpu
+  197 u_core|u_int_pipe|u_mac_dsp
+  180 
+  172 tags_rtl_0|auto_generated
+  128 u_periph|st_rtl_0|auto_generated
+  114 u_d1e|g_w32.g_lane[0].u_ram|auto_generated
+  107 u_d1o|g_w32.g_lane[0].u_ram|auto_generated
+  72 u_d0e|g_w32.g_lane[0].u_ram|auto_generated
+  65 u_core|u_int_pipe|u_gpr_bram
+  64 u_d0o|g_w32.g_lane[0].u_ram|auto_generated
+  56 u_core|u_ctrl_reg
+  44 u_core|u_exc_handler
+  42 u_core|u_int_pipe|u_ma_seq
+  32 u_core|u_int_pipe|rdir_q_rtl_0
+  30 u_core|g_cache.u_cache|u_ic_v
+  28 u_core|g_cache.u_cache|u_ic_tag
+  16 u_core|g_cache.u_cache|u_ics_v
+  15 u_core|g_cache.u_cache|u_oc_vu
+  11 u_ans
+  10 u_core|g_cache.u_cache|u_oc_tag
+  10 u_d0o
+  9 u_d0e
+  8 u_d1o
+  7 u_core|g_cache.u_cache|u_ics_tag
+  7 u_d1e
+  6 u_core|g_cache.u_cache|utlb_a_mem_rtl_0
+  6 u_core|g_cache.u_cache|utlb_d_mem_rtl_0
+  6 u_core|g_cache.u_cache|sq_remap_rtl_0
+  5 u_ans|m_rtl_0|auto_generated
+  worst paths (slack, data delay, from -> to):
+  -4.493 12.857 int_pipe:u_int_pipe|fwd_lane_b[0] -> int_pipe:u_int_pipe|r_t_agu
+  -4.491 12.847 int_pipe:u_int_pipe|fwd_lane_b[0] -> int_pipe:u_int_pipe|r_t
+  -4.102 12.102 ctrl_reg:u_ctrl_reg|o_SPC[3] -> int_pipe:u_int_pipe|ifid_ptgt[30]
+  -4.096 12.096 ctrl_reg:u_ctrl_reg|o_SPC[3] -> int_pipe:u_int_pipe|ifid_ptgt[28]
+  -4.095 12.103 ctrl_reg:u_ctrl_reg|o_SPC[3] -> int_pipe:u_int_pipe|ifid_ptgt[30]~DUPLICATE
+  -4.092 12.097 ctrl_reg:u_ctrl_reg|o_SPC[3] -> int_pipe:u_int_pipe|ifid.pc[7]
+  -4.092 12.093 ctrl_reg:u_ctrl_reg|o_SPC[3] -> int_pipe:u_int_pipe|ifid_ptgt[27]
+  -4.089 12.097 ctrl_reg:u_ctrl_reg|o_SPC[3] -> int_pipe:u_int_pipe|ifid_ptgt[28]~DUPLICATE
+== MIN_fast_1100mv_100c: 0 failing endpoints, worst 999.000 ns, TNS 0.0 ns
+== MIN_fast_1100mv_-40c: 0 failing endpoints, worst 999.000 ns, TNS 0.0 ns
+== 101 MHz 7_slow_1100mv_100c: 6696 failing endpoints, worst -2.963 ns, TNS -5905.4 ns
+== 101 MHz 7_slow_1100mv_-40c: 6058 failing endpoints, worst -3.258 ns, TNS -4962.9 ns
+== 101 MHz MIN_fast_1100mv_100c: 0 failing endpoints, worst 999.000 ns, TNS 0.0 ns
+== 101 MHz MIN_fast_1100mv_-40c: 0 failing endpoints, worst 999.000 ns, TNS 0.0 ns
