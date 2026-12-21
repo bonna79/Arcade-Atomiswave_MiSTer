@@ -154,10 +154,9 @@ module aica_voices (
     logic [15:0] g_lsa, g_lea;
     logic        g_lpctl, g_lpslnk, g_kyonb, g_voff, g_fegon;
     logic [17:0] g_rate;
-    logic [31:0] g_att, g_d1, g_d2, g_rr;
+    logic [31:0] g_aegr, g_fegr;
     logic [9:0]  g_decay2, g_attl, g_attr, g_attd;
     logic signed [12:0] g_q;
-    logic [31:0] g_fegr [0:3];
     logic [12:0] g_flv [0:4];
     logic [3:0]  g_isel;
     logic        lfo_step;
@@ -174,14 +173,11 @@ module aica_voices (
     logic r_kyonb;
     logic r_voff;
     logic [17:0] r_rate;
-    logic [31:0] r_att;
-    logic [31:0] r_d1;
-    logic [31:0] r_d2;
-    logic [31:0] r_rr;
+    logic [31:0] r_aegr;
+    logic [31:0] r_fegr;
     logic [9:0] r_decay2;
     logic r_fegon;
     logic signed [12:0] r_q;
-    logic [31:0] r_fegr [0:3];
     logic [12:0] r_flv [0:4];
     logic [9:0] r_attl;
     logic [9:0] r_attr;
@@ -190,12 +186,16 @@ module aica_voices (
     aica_vregs u_regs (
         .r(rl), .lfo_cnt(lcnt), .lfo_st(lst), .lfo_reload(lfo_now_rel), .lfo_step(lfo_step),
         .n_lfo_cnt(r_lcnt), .n_lfo_st(r_lst), .alfo(r_alfo), .plfo(r_plfo), .fmt(r_fmt), .sa(r_sa), .lsa(r_lsa), .lea(r_lea),
-        .lpctl(r_lpctl), .lpslnk(r_lpslnk), .kyonb(r_kyonb), .voff(r_voff), .rate(r_rate), .att_rate(r_att), .d1_rate(r_d1),
-        .d2_rate(r_d2), .rr_rate(r_rr), .decay2(r_decay2), .feg_on(r_fegon), .q(r_q), .feg_rate(r_fegr), .flv(r_flv),
+        .lpctl(r_lpctl), .lpslnk(r_lpslnk), .kyonb(r_kyonb), .voff(r_voff), .rate(r_rate), .aeg_state(aegs), .aeg_rate(r_aegr),
+        .feg_state(fegs), .feg_rate(r_fegr), .decay2(r_decay2), .feg_on(r_fegon), .q(r_q), .flv(r_flv),
         .att_l(r_attl), .att_r(r_attr), .att_d(r_attd), .isel(r_isel)
     );
     // registered: from a voice's registers and LFO state to the step and arithmetic was 6 ns too long at 81 MHz;
-    // the sequencer waits a clock after each change of the decoder's inputs (Q_REGS, Q_LFOW, Q_LSTEP2)
+    // the sequencer waits a clock after each change of the decoder's inputs (Q_REGS, Q_LFOW, Q_LSTEP2). The envelopes'
+    // rates (g_aegr, g_fegr) are picked by their states before the tables (2026-12-21, room: two tables, not eight, and
+    // two registers, not eight): the states last change in Q_KEY or Q_KON, two clocks or more before the arithmetic
+    // starts in Q_DPW, and next at the end of Q_DPW, after its last use of them (aica_vdp's V_ENV), so the arithmetic
+    // sees the rates of its own states, as it did from the eight registered rates and a choice after them
     always_ff @(posedge clk) begin
         g_lcnt <= r_lcnt;
         g_lst <= r_lst;
@@ -210,14 +210,11 @@ module aica_voices (
         g_kyonb <= r_kyonb;
         g_voff <= r_voff;
         g_rate <= r_rate;
-        g_att <= r_att;
-        g_d1 <= r_d1;
-        g_d2 <= r_d2;
-        g_rr <= r_rr;
+        g_aegr <= r_aegr;
+        g_fegr <= r_fegr;
         g_decay2 <= r_decay2;
         g_fegon <= r_fegon;
         g_q <= r_q;
-        g_fegr <= r_fegr;
         g_flv <= r_flv;
         g_attl <= r_attl;
         g_attr <= r_attr;
@@ -236,7 +233,6 @@ module aica_voices (
     logic signed [19:0] d_p1, d_p2;
     logic [1:0]  d_aegs, d_fegs;
     logic [28:0] d_fegv;
-    wire  [31:0] aeg_rate = (aegs == 2'd0) ? g_att : (aegs == 2'd1) ? g_d1 : (aegs == 2'd2) ? g_d2 : g_rr;
     // The filter envelope's target: FLV1 .. FLV4 in attack, decay 1, decay 2 and release, as voice.h's fegStep has it.
     // The index was a 2-bit sum, so in release (3 + 1) it wrapped to FLV0 and FLV4 went unused (2026-12-17, the owner
     // approved the fix)
@@ -244,8 +240,8 @@ module aica_voices (
     aica_vdp u_dp (
         .clk(clk), .rst(rst), .start(d_start), .s0(s0), .s1(s1), .fp(frac), .feg_on(g_fegon), .feg_val(fegv), .q(g_q),
         .prev1(p1), .prev2(p2), .fsave(fs), .voff(g_voff), .alfo(g_alfo), .aeg_val(aegv), .att_l(g_attl), .att_r(g_attr),
-        .att_d(g_attd), .aeg_state(aegs), .aeg_rate(aeg_rate), .decay2(g_decay2), .lpslnk(g_lpslnk), .feg_state(fegs),
-        .feg_rate(g_fegr[fegs]), .feg_tgt(feg_tgt),
+        .att_d(g_attd), .aeg_state(aegs), .aeg_rate(g_aegr), .decay2(g_decay2), .lpslnk(g_lpslnk), .feg_state(fegs),
+        .feg_rate(g_fegr), .feg_tgt(feg_tgt),
         .done(d_done), .o_l(d_ol), .o_r(d_or), .o_d(d_od), .n_prev1(d_p1), .n_prev2(d_p2), .n_fsave(d_fs),
         .n_aeg_val(d_aegv), .n_aeg_state(d_aegs), .n_release(d_rel), .n_disable(d_dis), .n_feg_val(d_fegv),
         .n_feg_state(d_fegs)

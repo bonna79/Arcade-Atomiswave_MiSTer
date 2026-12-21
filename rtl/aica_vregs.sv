@@ -23,11 +23,14 @@ module aica_vregs (
     output logic [15:0] lsa, lea,
     output logic        lpctl, lpslnk, kyonb, voff,
     output logic [17:0] rate,
-    output logic [31:0] att_rate, d1_rate, d2_rate, rr_rate,
+    // the envelopes' rates: the one of each envelope's state (aeg_state, feg_state: attack, decay 1, decay 2, release).
+    // The state picks the 5-bit register field, then one effective-rate step and one table serve each envelope, not
+    // one of each for the eight fields (2026-12-21, room: the caller keeps only the two rates it uses)
+    input  logic [1:0]  aeg_state, feg_state,
+    output logic [31:0] aeg_rate, feg_rate,
     output logic [9:0]  decay2,
     output logic        feg_on,
     output logic signed [12:0] q,
-    output logic [31:0] feg_rate [0:3],  // attack, decay 1, decay 2, release
     output logic [12:0] flv [0:4],
     output logic [9:0]  att_l, att_r, att_d,
     output logic [3:0]  isel
@@ -84,19 +87,24 @@ module aica_vregs (
         lpctl  = r[0][9]; lpslnk = r[5][14]; kyonb = r[0][14]; voff = r[10][6];
         rate   = {7'd0, 1'b1, fns};
         if (oct[3]) rate = rate >> (5'd16 - {1'b0, oct}); else rate = rate << oct;
-        att_rate = aeg_att(eff(r[4][4:0]));
-        d1_rate  = aeg_dsr(eff(r[4][10:6]));
-        d2_rate  = aeg_dsr(eff(r[4][15:11]));
-        rr_rate  = aeg_dsr(eff(r[5][4:0]));
+        begin
+            logic [4:0] ar, fr;         // AR, D1R, D2R, RR; FAR, FD1R, FD2R, FRR
+            logic [5:0] ae;
+            case (aeg_state)
+                2'd0: ar = r[4][4:0]; 2'd1: ar = r[4][10:6]; 2'd2: ar = r[4][15:11]; default: ar = r[5][4:0];
+            endcase
+            case (feg_state)
+                2'd0: fr = r[16][12:8]; 2'd1: fr = r[16][4:0]; 2'd2: fr = r[17][12:8]; default: fr = r[17][4:0];
+            endcase
+            ae = eff(ar);
+            aeg_rate = (aeg_state == 2'd0) ? aeg_att(ae) : aeg_dsr(ae);
+            feg_rate = aeg_dsr(eff(fr));
+        end
         decay2   = {r[5][9:5], 5'd0};
         for (int i = 0; i < 5; i++) flv[i] = r[11 + i][12:0];
         feg_on = !lpoff && (flv[0] < 13'h1ff8 || flv[1] < 13'h1ff8 || flv[2] < 13'h1ff8 || flv[3] < 13'h1ff8 ||
                             flv[4] < 13'h1ff8 || qreg != 5'd4);
         q = qtab(qreg);
-        feg_rate[0] = aeg_dsr(eff(r[16][12:8]));    // FAR
-        feg_rate[1] = aeg_dsr(eff(r[16][4:0]));     // FD1R
-        feg_rate[2] = aeg_dsr(eff(r[17][12:8]));    // FD2R
-        feg_rate[3] = aeg_dsr(eff(r[17][4:0]));     // FRR
         begin
             logic [9:0] full, pan;
             full = (voff ? 10'd0 : {2'd0, tl}) + {2'd0, send(r[9][11:8])};
