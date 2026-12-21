@@ -47,21 +47,27 @@ int main(int argc, char **argv)
         fegOn += v.fegActive;
         bool ok = top->fmt == (uint32_t)v.fmt && top->sa == v.SA && top->lsa == v.LSA && top->lea == v.LEA
             && top->lpctl == v.LPCTL() && top->lpslnk == v.LPSLNK() && top->voff == v.VOFF() && top->rate == v.update_rate
-            && top->att_rate == v.attackRate && top->d1_rate == v.d1Rate && top->d2_rate == v.d2Rate && top->rr_rate == v.relRate
             && top->decay2 == v.decay2Value && top->feg_on == v.fegActive && top->att_l == (uint32_t)v.DLAtt
             && top->att_r == (uint32_t)v.DRAtt && top->att_d == (uint32_t)v.DSPAtt && top->isel == (uint32_t)v.ISEL
             && top->n_lfo_cnt == v.lfoCounter && top->n_lfo_st == v.lfoState && top->alfo == (uint32_t)v.alfo
             && top->plfo == (uint32_t)v.plfoStep;
-        if (v.fegActive) {
-            ok = ok && ((int32_t)(top->q << 19) >> 19) == v.q;
-            for (int j = 0; j < 4; j++) ok = ok && top->feg_rate[j] == v.fegRate[j];
-        }
+        if (v.fegActive) ok = ok && ((int32_t)(top->q << 19) >> 19) == v.q;
         for (int j = 0; j < 5; j++) ok = ok && top->flv[j] == (uint32_t)v.FLV(j);
+        // the envelopes' rates: the one of each state (the RTL picks the field by the state, then one table each)
+        const uint32_t aegRates[4] = { v.attackRate, v.d1Rate, v.d2Rate, v.relRate };
+        for (int j = 0; j < 4; j++) {
+            top->aeg_state = j; top->feg_state = j;
+            top->eval();
+            ok = ok && top->aeg_rate == aegRates[j];
+            if (v.fegActive) ok = ok && top->feg_rate == v.fegRate[j];
+        }
+        top->aeg_state = 0; top->feg_state = 0;
+        top->eval();
         if (!ok) {
             if (bad < 5)
-                printf("voice %ld: fmt %u/%d sa %06x/%06x rate %u/%u att %u/%u d1 %u/%u feg %d/%d atts %u %u %u / %d %d %d "
+                printf("voice %ld: fmt %u/%d sa %06x/%06x rate %u/%u att %u/%u feg %d/%d atts %u %u %u / %d %d %d "
                        "lfo %u %u %u %u / %u %u %d %d\n", k, top->fmt, v.fmt, top->sa, v.SA, top->rate, v.update_rate,
-                       top->att_rate, v.attackRate, top->d1_rate, v.d1Rate, top->feg_on, v.fegActive, top->att_l, top->att_r,
+                       top->aeg_rate, v.attackRate, top->feg_on, v.fegActive, top->att_l, top->att_r,
                        top->att_d, v.DLAtt, v.DRAtt, v.DSPAtt, top->n_lfo_cnt, top->n_lfo_st, top->alfo, top->plfo,
                        v.lfoCounter, v.lfoState, v.alfo, v.plfoStep);
             bad++;
