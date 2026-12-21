@@ -642,6 +642,9 @@ module holly_pvr
 	                                    // Pong-Pong's background 00FFFFFF, its effects blended by the destination's alpha
 	                                    // came out black near the walls)
 	logic [21:0] rdcnt;                 // render done: clocks to go
+	logic        rd_sub;                // the clock after a pending STARTRENDER is taken: its wait comes off rdcnt
+	logic [21:0] pel_s;                 // that wait
+	wire  [22:0] rd_diff = {1'b0, rdcnt} - {1'b0, pel_s} - 23'd1;
 	logic        rd_run;
 	logic        sr_pend;               // a STARTRENDER waiting for the last to be done
 	logic        fw;                    // the STARTRENDER being taken waits for its lists to be finished
@@ -719,7 +722,13 @@ module holly_pvr
 		snap_req_q <= snap_req;
 		if (rd_run)
 		begin
-			if (rdcnt == 22'd0) begin
+			// The clock after a pending STARTRENDER is taken: the clocks it has waited come off the delay here
+			// (rd_sub: rdcnt holds the delay, pel_s the wait), as max(d - pel, 0) - 1 would have been. Nothing can
+			// end the render on that clock (rd_hold was just set; tst is T_FIN), so rdcnt == 0 there is not looked
+			// at. Before 2026-12-21 the compare and the subtraction were in the clock of the taking, behind the
+			// buffer's key compare and the delay's choice: the system clock's worst path on seed 6 (-0.30 ns).
+			if (rd_sub) rdcnt <= rd_diff[22] ? 22'd0 : rd_diff[21:0];
+			else if (rdcnt == 22'd0) begin
 				if (!snap_merge && (ta_late ? (!snap_req && !snap_req_q && tst == T_IDLE) : rd_hold == 4'd0))
 				begin
 					rd_run <= 1'b0; ev_ta[2:0] <= 3'b111;
@@ -727,6 +736,7 @@ module holly_pvr
 			end
 			else rdcnt <= rdcnt - 22'd1;
 		end
+		rd_sub <= 1'b0;
 		rtt_new <= 1'b0;
 		if (ta_eol)
 			case (ta_eol_list)
@@ -813,7 +823,8 @@ module holly_pvr
 							d = (building && bb == 2'(b)) ? wdel : bufdel[b];
 						end
 					rd_run <= 1'b1;
-					rdcnt <= startrender ? d : (d > pel) ? d - pel : 22'd0;
+					rdcnt <= d;
+					rd_sub <= !startrender; pel_s <= pel;
 					rd_hold <= 4'hF;
 					tst <= T_FIN;
 				end
@@ -913,7 +924,7 @@ module holly_pvr
 		end
 		if (rst)
 		begin
-			tst <= T_IDLE; building <= 1'b0; ready <= '0; taken <= '0; rd_run <= 1'b0; init_wait <= 1'b0; have_pend <= 1'b0; lbf_req <= 1'b0;
+			tst <= T_IDLE; building <= 1'b0; ready <= '0; taken <= '0; rd_run <= 1'b0; rd_sub <= 1'b0; init_wait <= 1'b0; have_pend <= 1'b0; lbf_req <= 1'b0;
 			fw <= 1'b0; rd_hold <= '0; pel <= '0;
 			in_pic <= 1'b0; ahd <= 1'b0; lz <= 1'b0; init2 <= 1'b0; occ <= '0; left <= '0; in_rst <= 1'b0;
 			have_shown <= 1'b0; shown <= 2'd0; sr_pend <= 1'b0; ifin <= 1'b0;
