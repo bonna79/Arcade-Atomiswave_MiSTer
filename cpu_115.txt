@@ -1,0 +1,102 @@
+== 7_slow_1100mv_100c: 11358 failing endpoints, worst -4.664 ns, TNS -17624.9 ns
+  2284 u_core|u_int_pipe|u_fpr
+  2233 u_core|u_int_pipe
+  1034 u_core|u_int_pipe|u_fpu
+  954 u_core|g_cache.u_cache|u_ic_data
+  612 u_core|g_cache.u_cache
+  532 u_periph
+  440 u_core|u_int_pipe|u_mac_dsp
+  397 u_core|u_int_pipe|u_fdiv
+  364 u_periph|st_rtl_0|auto_generated
+  286 u_d1e|g_w32.g_lane[0].u_ram|auto_generated
+  265 u_core|u_int_pipe|u_dpu
+  257 u_core|g_cache.u_cache|u_oc_do
+  252 u_core|g_cache.u_cache|u_oc_de
+  246 
+  225 u_d1o|g_w32.g_lane[0].u_ram|auto_generated
+  198 u_d0o|g_w32.g_lane[0].u_ram|auto_generated
+  172 tags_rtl_0|auto_generated
+  115 u_d0e|g_w32.g_lane[0].u_ram|auto_generated
+  93 u_core|u_ctrl_reg
+  72 u_core|u_int_pipe|u_gpr_bram
+  54 u_core|u_exc_handler
+  41 u_core|u_int_pipe|u_ma_seq
+  38 u_core|g_cache.u_cache|u_ic_tag
+  35 u_core|u_int_pipe|rdir_q_rtl_0
+  35 u_core|g_cache.u_cache|u_ic_v
+  24 u_d0o
+  12 u_core|g_cache.u_cache|u_ics_v
+  12 u_core|g_cache.u_cache|u_oc_vu
+  11 u_ans
+  10 u_d1o
+  10 u_core|g_cache.u_cache|u_oc_tag
+  8 u_d0e
+  8 u_d1e
+  6 u_core|g_cache.u_cache|utlb_a_mem_rtl_0
+  6 u_core|g_cache.u_cache|u_ics_tag
+  6 u_core|g_cache.u_cache|utlb_d_mem_rtl_0
+  6 u_core|g_cache.u_cache|sq_remap_rtl_0
+  5 u_ans|m_rtl_0|auto_generated
+  worst paths (slack, data delay, from -> to):
+  -4.664 12.777 sh4_cache:g_cache.u_cache|state.S_IDLE -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|altdpram:st_rtl_0|dpram_m8o1:auto_generated|lutrama46~OBSERVABLEPORTADATAINREGOUT0
+  -4.618 12.732 sh4_cache:g_cache.u_cache|state.S_IDLE -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|altdpram:st_rtl_0|dpram_m8o1:auto_generated|lutrama52~OBSERVABLEPORTADATAINREGOUT0
+  -4.592 12.706 sh4_cache:g_cache.u_cache|state.S_IDLE -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|altdpram:st_rtl_0|dpram_m8o1:auto_generated|lutrama56~OBSERVABLEPORTADATAINREGOUT0
+  -4.559 12.673 sh4_cache:g_cache.u_cache|state.S_IDLE -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|altdpram:st_rtl_0|dpram_m8o1:auto_generated|lutrama24~OBSERVABLEPORTADATAINREGOUT0
+  -4.532 12.645 sh4_cache:g_cache.u_cache|state.S_IDLE -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|altdpram:st_rtl_0|dpram_m8o1:auto_generated|lutrama17~OBSERVABLEPORTADATAINREGOUT0
+  -4.523 12.637 sh4_cache:g_cache.u_cache|state.S_IDLE -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|altdpram:st_rtl_0|dpram_m8o1:auto_generated|lutrama57~OBSERVABLEPORTADATAINREGOUT0
+  -4.521 12.635 sh4_cache:g_cache.u_cache|state.S_IDLE -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|altdpram:st_rtl_0|dpram_m8o1:auto_generated|lutrama22~OBSERVABLEPORTADATAINREGOUT0
+  -4.511 12.625 sh4_cache:g_cache.u_cache|state.S_IDLE -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|altdpram:st_rtl_0|dpram_m8o1:auto_generated|lutrama25~OBSERVABLEPORTADATAINREGOUT0
+== 7_slow_1100mv_-40c: 10260 failing endpoints, worst -4.438 ns, TNS -15456.4 ns
+  2109 u_core|u_int_pipe
+  1800 u_core|u_int_pipe|u_fpr
+  1047 u_core|u_int_pipe|u_fpu
+  952 u_core|g_cache.u_cache|u_ic_data
+  597 u_core|g_cache.u_cache
+  529 u_periph
+  394 u_core|u_int_pipe|u_fdiv
+  360 u_core|u_int_pipe|u_mac_dsp
+  292 u_periph|st_rtl_0|auto_generated
+  265 u_core|u_int_pipe|u_dpu
+  254 u_core|g_cache.u_cache|u_oc_do
+  245 u_core|g_cache.u_cache|u_oc_de
+  229 
+  224 u_d1e|g_w32.g_lane[0].u_ram|auto_generated
+  172 tags_rtl_0|auto_generated
+  153 u_d1o|g_w32.g_lane[0].u_ram|auto_generated
+  141 u_d0o|g_w32.g_lane[0].u_ram|auto_generated
+  70 u_core|u_int_pipe|u_gpr_bram
+  61 u_core|u_ctrl_reg
+  57 u_d0e|g_w32.g_lane[0].u_ram|auto_generated
+  51 u_core|u_exc_handler
+  41 u_core|u_int_pipe|u_ma_seq
+  35 u_core|u_int_pipe|rdir_q_rtl_0
+  33 u_core|g_cache.u_cache|u_ic_v
+  32 u_core|g_cache.u_cache|u_ic_tag
+  21 u_d0o
+  13 u_core|g_cache.u_cache|u_ics_v
+  11 u_core|g_cache.u_cache|u_oc_vu
+  11 u_ans
+  10 u_d1o
+  10 u_core|g_cache.u_cache|u_oc_tag
+  9 u_d1e
+  7 u_d0e
+  6 u_core|g_cache.u_cache|utlb_a_mem_rtl_0
+  6 u_core|g_cache.u_cache|utlb_d_mem_rtl_0
+  6 u_core|g_cache.u_cache|sq_remap_rtl_0
+  5 u_ans|m_rtl_0|auto_generated
+  2 u_core|g_cache.u_cache|u_ics_tag
+  worst paths (slack, data delay, from -> to):
+  -4.438 12.545 sh4_cache:g_cache.u_cache|state.S_IDLE -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|altdpram:st_rtl_0|dpram_m8o1:auto_generated|lutrama46~OBSERVABLEPORTADATAINREGOUT0
+  -4.387 12.494 sh4_cache:g_cache.u_cache|state.S_IDLE -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|altdpram:st_rtl_0|dpram_m8o1:auto_generated|lutrama52~OBSERVABLEPORTADATAINREGOUT0
+  -4.351 12.458 sh4_cache:g_cache.u_cache|state.S_IDLE -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|altdpram:st_rtl_0|dpram_m8o1:auto_generated|lutrama56~OBSERVABLEPORTADATAINREGOUT0
+  -4.349 12.457 sh4_cache:g_cache.u_cache|state.S_IDLE -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|altdpram:st_rtl_0|dpram_m8o1:auto_generated|lutrama24~OBSERVABLEPORTADATAINREGOUT0
+  -4.309 12.417 sh4_cache:g_cache.u_cache|state.S_IDLE -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|altdpram:st_rtl_0|dpram_m8o1:auto_generated|lutrama22~OBSERVABLEPORTADATAINREGOUT0
+  -4.300 12.407 sh4_cache:g_cache.u_cache|state.S_IDLE -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|altdpram:st_rtl_0|dpram_m8o1:auto_generated|lutrama57~OBSERVABLEPORTADATAINREGOUT0
+  -4.292 12.400 sh4_cache:g_cache.u_cache|state.S_IDLE -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|altdpram:st_rtl_0|dpram_m8o1:auto_generated|lutrama25~OBSERVABLEPORTADATAINREGOUT0
+  -4.275 12.382 sh4_cache:g_cache.u_cache|state.S_IDLE -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|altdpram:st_rtl_0|dpram_m8o1:auto_generated|lutrama17~OBSERVABLEPORTADATAINREGOUT0
+== MIN_fast_1100mv_100c: 0 failing endpoints, worst 999.000 ns, TNS 0.0 ns
+== MIN_fast_1100mv_-40c: 0 failing endpoints, worst 999.000 ns, TNS 0.0 ns
+== 101 MHz 7_slow_1100mv_100c: 6974 failing endpoints, worst -3.429 ns, TNS -6452.5 ns
+== 101 MHz 7_slow_1100mv_-40c: 6145 failing endpoints, worst -3.203 ns, TNS -5166.0 ns
+== 101 MHz MIN_fast_1100mv_100c: 0 failing endpoints, worst 999.000 ns, TNS 0.0 ns
+== 101 MHz MIN_fast_1100mv_-40c: 0 failing endpoints, worst 999.000 ns, TNS 0.0 ns
