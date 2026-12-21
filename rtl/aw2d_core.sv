@@ -316,6 +316,19 @@ module aw2d_core #(
     reg signed [28:0] ddx7 [6:8];
     // 2026-12-20: and 15 and 31 pixels on (33 bits: no wrap), for the line's early end
     reg signed [30:0] ddx15 [6:8], ddx31 [6:8];
+    // The products of the next primitive's steps by 3, 7, 15 and 31 (taken at cp): in multiplier blocks, twelve of
+    // the device's spare ones, not in twelve adders (2026-12-21, room). The factors are registers kept by the fitter
+    // (a constant factor would be turned back into adders); a step is 26 bits, so each product fits its register.
+    (* preserve *) reg signed [6:0] k_3 = 7'sd3, k_7 = 7'sd7, k_15 = 7'sd15, k_31 = 7'sd31;
+    always_ff @(posedge clk) begin k_3 <= 7'sd3; k_7 <= 7'sd7; k_15 <= 7'sd15; k_31 <= 7'sd31; end
+    (* multstyle = "dsp" *) wire signed [32:0] p_3 [6:8], p_7 [6:8], p_15 [6:8], p_31 [6:8];
+    genvar gk;
+    generate for (gk = 6; gk <= 8; gk = gk + 1) begin : g_pk
+        assign p_3[gk]  = s_ddx[gk] * k_3;
+        assign p_7[gk]  = s_ddx[gk] * k_7;
+        assign p_15[gk] = s_ddx[gk] * k_15;
+        assign p_31[gk] = s_ddx[gk] * k_31;
+    end endgenerate
     wire signed [32:0] e15_6 = {cur[6][31], cur[6]} + {{2{ddx15[6][30]}}, ddx15[6]}, e31_6 = {cur[6][31], cur[6]} + {{2{ddx31[6][30]}}, ddx31[6]};
     wire signed [32:0] e15_7 = {cur[7][31], cur[7]} + {{2{ddx15[7][30]}}, ddx15[7]}, e31_7 = {cur[7][31], cur[7]} + {{2{ddx31[7][30]}}, ddx31[7]};
     wire signed [32:0] e15_8 = {cur[8][31], cur[8]} + {{2{ddx15[8][30]}}, ddx15[8]}, e31_8 = {cur[8][31], cur[8]} + {{2{ddx31[8][30]}}, ddx31[8]};
@@ -1164,10 +1177,8 @@ module aw2d_core #(
             if (cp) begin
                 cur[a] <= s_cur[a]; row[a] <= s_cur[a]; ddx[a] <= s_ddx[a]; ddy[a] <= s_ddy[a];
                 if (a >= 6 && a <= 8) begin
-                    ddx3[a] <= $signed({{3{s_ddx[a][25]}}, s_ddx[a]}) + $signed({{2{s_ddx[a][25]}}, s_ddx[a], 1'b0});
-                    ddx7[a] <= $signed({s_ddx[a], 3'd0}) - $signed({{3{s_ddx[a][25]}}, s_ddx[a]});
-                    ddx15[a] <= $signed({s_ddx[a][25], s_ddx[a], 4'd0}) - $signed({{5{s_ddx[a][25]}}, s_ddx[a]});
-                    ddx31[a] <= $signed({s_ddx[a], 5'd0}) - $signed({{5{s_ddx[a][25]}}, s_ddx[a]});
+                    ddx3[a] <= p_3[a][28:0]; ddx7[a] <= p_7[a][28:0];
+                    ddx15[a] <= p_15[a][30:0]; ddx31[a] <= p_31[a][30:0];
                 end
             end else if (st == S_WALK && fen) begin
                 if (!line_end) cur[a] <= cur[a] + (skip8 ? $signed({ddx[a], 3'd0}) : skip4 ? $signed({ddx[a][25], ddx[a], 2'd0})
