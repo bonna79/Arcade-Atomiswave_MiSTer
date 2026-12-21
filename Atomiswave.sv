@@ -152,7 +152,11 @@ pll pll
 
 wire       cpu_clk_busy;
 wire [7:0] cpu_pclk;    // the timers' tick: cpu_pclk / 81 of the CPU's clocks
-reg        hold = 1'b1;
+(* preserve *) reg hold = 1'b1;
+// hold again, in a register of its own for the loader's bus request (aw_sys rst_ld): hold has a fan-out of 1,319 and its
+// routing came first in the system clock's worst path (hold -> nv_own -> m_we[12] -> arbiter -> tex, seed 2 of 55bc5a3,
+// -0.79 ns). preserve on both: Quartus would otherwise merge them back into one.
+(* preserve *) reg hold_ld = 1'b1;
 cpu_clk u_cpuclk (.clk_50(CLK_50M), .sel(status[9:8]), .hold(hold), .clk_cpu(clk_cpu), .busy(cpu_clk_busy),
 	.pclk_num(cpu_pclk));
 
@@ -276,6 +280,7 @@ begin
 	ccb_s <= {ccb_s[0], cpu_clk_busy};
 	hold_n <= hold_why ? 12'hFFF : (hold_n != 12'd0) ? hold_n - 12'd1 : 12'd0;
 	hold <= hold_why | (hold_n != 12'd0) | ccb_s[1];
+	hold_ld <= hold_why | (hold_n != 12'd0) | ccb_s[1];
 end
 
 ///////////////////////   INPUT   ///////////////////////
@@ -365,7 +370,7 @@ wire signed [15:0] audio_l, audio_r;
 `endif
 aw_sys #(.PCLK_NUM(55), .PCLK_DEN(81), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
-	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(~pll_locked), .rst(hold), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
+	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(~pll_locked), .rst(hold), .rst_ld(hold_ld), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
 	.pad(pad), .pad_present(4'b0011), .coin(coin), .gun_aim(gun_aim), .gun_trig(gun_trig), .pad_axis(pad_axis), .hdr_flags(hdr_flags),
 	.p240(status[2]), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(elastic), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
 	.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,

@@ -173,11 +173,16 @@ module aw2d_ddrarb #(
 		// and nothing holds reads; the uw hold spares the scan-out alone, and the choice of any other master says the
 		// scan-out is not asking, so for them it is !uw. The write terms carry the master's own m_we beside the
 		// chosen one's (the same signal when the master is the one chosen): a master that never writes (its m_we tied
-		// low) then has no write term at all, and no request of the others in its busy but the ones ahead of it (and
-		// a rdhi master's, as its read goes ahead).
+		// low) then has no do_wr term at all, and no request of the others in its busy but the ones ahead of it (and
+		// a rdhi master's, as its read goes ahead). The write-burst term is spelt out per master, not through do_wb:
+		// when own is i, do_wb's m_we[own] || flush[own] is m_we[i] || flush[i], the same; but through do_wb every
+		// master's m_we (a 15:1 mux) was in every flushed read-only master's busy, and the system clock's worst path
+		// on seed 2 of 55bc5a3 went hold -> the loader's m_we -> that mux -> do_wb -> the texture unit's queue
+		// (-0.79 ns). Now a read-only master's write-burst term is registers alone (free, ast, own, flush).
 		for (int i = 0; i < N; i++)
 			m_busy[i] = !((go_rd && rd_oh[i] && (i == 0 || !uw)) ||
-			              (do_wr && wsel_r == MW'(i) && m_we[i]) || (do_wb && own == MW'(i) && (m_we[i] || flush[i])));
+			              (do_wr && wsel_r == MW'(i) && m_we[i]) ||
+			              (free && (ast == A_WR) && own == MW'(i) && (m_we[i] || flush[i])));
 		w_take = do_wr || do_wb;
 		w_own = N'(1) << wown;
 

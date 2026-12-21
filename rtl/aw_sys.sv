@@ -30,6 +30,7 @@ module aw_sys
 	input  logic [7:0]  pclk_num,       // (PCLK_RT) changes only while rst holds the machine
 	input  logic        clk,
 	input  logic        rst_mem,        // the DDR3 arbiter (power-on only: the loader writes through it)
+	input  logic        rst_ld,         // = rst, from a register of its own: the loader's bus request (m_rd/m_we[12]) hangs on it
 	input  logic        rst,            // the whole machine, held while the game image loads; after it the image's header
 	                                    // is read (key, cartridge size) and then the machine starts
 	output logic        hdr_ok,         // the header read "AWG1"
@@ -524,7 +525,7 @@ module aw_sys
 	// copy then showed whatever DDR3 held there (the board: a grey and yellow garbage picture; Flycast and the
 	// simulation, whose memories start at zero: black).
 	logic [19:0] vclr;                  // the word being cleared
-	wire         vclr_on = !rst && (hph == 2'd3);
+	wire         vclr_on = !rst_ld && (hph == 2'd3);
 	// A reset while the machine runs (another game loaded, the OSD's reset) catches masters in the middle of bursts: the
 	// arbiter ends those (flush) and says when nothing of theirs is in flight (quiet); only then is the header read and
 	// the machine let go. Without it the port stayed with a master that would never finish: no header, no machine. The
@@ -540,7 +541,7 @@ module aw_sys
 	logic [25:0] nv_m_addr;
 	logic [63:0] nv_m_wdata;
 	logic  [7:0] nv_m_be;
-	wire         nv_own = rst ? !ld_we : (hph == 2'd2);
+	wire         nv_own = rst_ld ? !ld_we : (hph == 2'd2);
 	wire         nv_on = nv_m_rd || nv_m_we;
 	aw_nvram #(.SRAM_BASE(SRAM_BASE)) u_nvram (
 		.clk, .rst(rst_mem), .clr(nv_clr), .dl(nv_dl), .wr(nv_wr), .ul(nv_ul), .addr(nv_addr), .wdata(nv_wdata),
@@ -549,10 +550,10 @@ module aw_sys
 		.m_rdata(m_rdata)
 	);
 	assign sram_wr = m_we[1] && !m_busy[1] && ((m_addr[1] - SRAM_BASE) < 26'd16384);
-	assign m_rd[12] = nv_on ? nv_m_rd : rst ? 1'b0 : (hph == 2'd0 && all_quiet);
-	assign m_we[12] = nv_on ? nv_m_we : rst ? ld_we : vclr_on;
-	assign m_addr[12] = nv_on ? nv_m_addr : rst ? ld_addr : vclr_on ? VRAM_BASE + {6'd0, vclr} : HDR_BASE;
-	assign m_burst[12] = (nv_on || rst || vclr_on) ? 8'd1 : 8'd2;
+	assign m_rd[12] = nv_on ? nv_m_rd : rst_ld ? 1'b0 : (hph == 2'd0 && all_quiet);
+	assign m_we[12] = nv_on ? nv_m_we : rst_ld ? ld_we : vclr_on;
+	assign m_addr[12] = nv_on ? nv_m_addr : rst_ld ? ld_addr : vclr_on ? VRAM_BASE + {6'd0, vclr} : HDR_BASE;
+	assign m_burst[12] = (nv_on || rst_ld || vclr_on) ? 8'd1 : 8'd2;
 	assign m_wdata[12] = nv_on ? nv_m_wdata : vclr_on ? 64'd0 : ld_data;
 	assign m_be[12] = nv_on ? nv_m_be : vclr_on ? 8'hFF : ld_be;
 	assign ld_busy = m_busy[12] || nv_on;
