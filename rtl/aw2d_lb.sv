@@ -88,6 +88,8 @@ module aw2d_lb (
     // last one has been taken (wr_ok: a register, so that the memory's ready reaches lw_valid alone). A record's
     // words go out in any order: an attribute's or an edge's second word first, where nothing else is written.
     wire         wr_ok = !lw_valid;
+    // one barrel shifter for five wide shifts (2026-12-21, room): sh_o, "the shared shifter" below
+    wire signed [60:0] sh_o;
 
     // a 64-byte parameter's second half: a polygon's face colours, a sprite's, one not read, a vertex's float colours
     localparam H_NONE = 3'd0, H_GLOBAL = 3'd1, H_SPRITE = 3'd2, H_SKIP = 3'd3, H_FCOL = 3'd4;
@@ -180,7 +182,7 @@ module aw2d_lb (
     reg  [15:0]  x2_f;                  // the second of two conversions from one word
     reg          x2_settle;
     wire signed [9:0] c_r = 10'sd158 - $signed({5'd0, c1_fb}) - $signed({2'd0, c1_f[30:23]});
-    wire [32:0]  c_sh = {1'b1, c1_f[22:0], 9'd0} >> c_r[5:0];
+    wire [32:0]  c_sh = sh_o[32:0];      // {1'b1, c1_f[22:0], 9'd0} >> c_r[5:0] (the shared shifter, while c1_v)
     reg  [32:0]  c2_t;
     reg          c2_zero, c2_ovf, c2_neg;
     wire [32:0]  c_mag  = {1'b0, c2_t[32:1]} + {32'd0, c2_t[0]};
@@ -470,11 +472,12 @@ module aw2d_lb (
     // One shifter for both (2026-12-17, room): P_M's products by shu_r / shv_r, A_M2..A_M5's by m_sh. Its amount is a
     // register, set a clock ahead from the state the product lands in (P_M at pk: the product of corner pk - 2; A_M1 ->
     // A_M2 and A_M4 -> A_M5 take c1_r's scale, A_M2 -> A_M3 and A_M3 -> A_M4 c2_r's): none of those states waits.
-    reg   [5:0]  mp_sa;
+    // (5 bits: shu_r and shv_r are at most 26, the two bit lengths' 50 less 24; fs_r at most 16)
+    reg   [4:0]  mp_sa;
     always_ff @(posedge clk)
-        mp_sa <= (st == P_M) ? ((pk < 3'd4) ? shu_r : shv_r) :
-                 (st == A_M1 || st == A_M4) ? (c1_r ? {1'b0, fs_r} : 6'd0) : (c2_r ? {1'b0, fs_r} : 6'd0);
-    wire signed [51:0] mp_x = mp >>> mp_sa;
+        mp_sa <= (st == P_M) ? ((pk < 3'd4) ? shu_r[4:0] : shv_r[4:0]) :
+                 (st == A_M1 || st == A_M4) ? (c1_r ? fs_r : 5'd0) : (c2_r ? fs_r : 5'd0);
+    wire signed [51:0] mp_x = sh_o[51:0];   // mp >>> mp_sa (the shared shifter: its input when nothing else is chosen)
     wire signed [51:0] mp_s = mp_x;     // a product landing in P_M, scaled
     wire signed [51:0] mp_f = mp_x;
     reg signed [52:0] acc, nxr, sum_r;
@@ -604,7 +607,7 @@ module aw2d_lb (
     // at 2^25 to 2^27 pixels)
     reg   [4:0]  e_sa;
     always_ff @(posedge clk) e_sa <= 5'd16 + {2'd0, es_r} - (e_cf ? fs_r : 5'd0);
-    wire signed [60:0] e_sh = $signed({sum_r, 8'd0}) >>> e_sa;
+    wire signed [60:0] e_sh = sh_o;         // $signed({sum_r, 8'd0}) >>> e_sa (the shared shifter, G_W0)
     wire  [31:0] e_ref = (e_sh > 61'sd1073741824) ? 32'h40000000 : (e_sh < -61'sd1073741824) ? 32'hC0000000 : e_sh[31:0];
     wire signed [24:0] ex_f = e_cf ? ex >>> fs_r : ex, ey_f = e_cf ? ey >>> fs_r : ey;
     wire signed [25:0] e_x = $signed({ex_f[24], ex_f}) - eox;  // a pixel from a corner: within 25 bits
@@ -729,7 +732,7 @@ module aw2d_lb (
         end
     endfunction
     wire signed [9:0] zk_e = $signed({5'd0, zp_r}) + $signed({2'd0, zexp_r}) - 10'sd27;
-    wire [53:0]  zk_m = {zc_r, 23'd0} >> zp_r;
+    wire [22:0]  zk_m = sh_o[22:0];         // {zc_r, 23'd0} >> zp_r (the shared shifter, B_K1)
     wire signed [39:0] zstx = {{9{ddx_r[25]}}, ddx_r, 5'd0}, zsty = {{9{ddy_r[25]}}, ddy_r, 5'd0};
     always_comb begin
         cwe = 1'b0;
@@ -740,6 +743,39 @@ module aw2d_lb (
             cwd = list_tr ? {n_tr + 11'd1, n_op} : {n_tr, n_op + 11'd1};
         end
     end
+
+    // ------------------------------------------------------------------------------------------------ the shared shifter
+    // One barrel shifter (61 bits, arithmetic, right by 0..31) for five wide shifts the sequencer never needs in the
+    // same clock (2026-12-21, room: each had its own): the multiplier's product (mp_x, P_M and A_M2..A_M5: the input
+    // when nothing else is chosen, its amount mp_sa a register set a clock ahead), a float's mantissa (c_sh, while
+    // c1_v: M_RX, M_X2, M_SETTLE; c_r[5] set is a shift by 32, the top bit alone left, then by c_r[4:0]), an edge's
+    // value (e_sh, G_W0), the tile key's mantissa (zk_m, B_K1) and corner 0's depth mantissa (zf0_x, E_MM; corners 1
+    // and 2 keep their own, as do the far deltas and the first pixel's offsets). Each result is taken from the low
+    // bits: a value sign extended to 61 bits and shifted comes out as the narrow shift did.
+    // The input and the amount are chosen by flip-flops alone, never by a decode of st: a case on st in front of this
+    // mux (b605fb7, the first shared form) missed the system clock by 1.3 to 2.3 ns on st -> the mux -> its consumers.
+    // So G_W0, B_K1 and E_MM each have a flag, set at the clock edge that takes the sequencer into the state (every
+    // site: G_M3 with wr_ok -> G_W0, held while G_W0 waits for wr_ok; B_K0 -> B_K1; E_START without far corners and
+    // E_FD3 -> E_MM; none from disp(), rst and start leave them) and clear otherwise, so that at every clock the flag
+    // is st == X, decided a clock ahead. The five choices are exclusive (c1_v is set in M_RX and M_X2 only, and the
+    // sequencer is in M_RX, M_X2 or M_SETTLE while it holds), so the mux is an and-or with no priority.
+    reg          sh_w0, sh_k1, sh_mm;
+    always_ff @(posedge clk) begin
+        sh_w0 <= !rst && !start && ((st == G_M3 && wr_ok) || (st == G_W0 && !wr_ok));
+        sh_k1 <= !rst && !start && st == B_K0;
+        sh_mm <= !rst && !start && ((st == E_START && !far_go) || st == E_FD3);
+    end
+    wire         sh_mp = !(sh_w0 || sh_k1 || sh_mm || c1_v);
+    wire  [7:0]  zf0_sh = zE_r - ze_r[0];
+    wire [23:0]  zf0_x  = (ze_r[0] == 8'd0 || zf0_sh >= 8'd24) ? 24'd0 : sh_o[23:0];     // zfx(vz[0], ze_r[0], zE_r)
+    wire signed [60:0] sh_i = ({61{sh_w0}} & {sum_r, 8'd0}) |
+                              ({61{sh_k1}} & {7'd0, zc_r, 23'd0}) |
+                              ({61{sh_mm}} & {37'd0, 1'b1, vz[0][22:0]}) |
+                              ({61{c1_v}}  & (c_r[5] ? 61'd1 : {28'd0, 1'b1, c1_f[22:0], 9'd0})) |
+                              ({61{sh_mp}} & {{9{mp[51]}}, mp});
+    wire  [4:0]  sh_a = ({5{sh_w0}} & e_sa) | ({5{sh_k1}} & zp_r) | ({5{sh_mm}} & zf0_sh[4:0]) |
+                        ({5{c1_v}} & c_r[4:0]) | ({5{sh_mp}} & mp_sa);
+    assign sh_o = sh_i >>> sh_a;
 
     // ------------------------------------------------------------------------------------------------ the sequencer
     wire [31:0]  w = ta_data;
@@ -1057,7 +1093,7 @@ module aw2d_lb (
                 yl <= yl01 < vy[2] ? yl01 : vy[2]; yh <= yh01 > vy[2] ? yh01 : vy[2];
                 vl <= vl01 < vv[2] ? vl01 : vv[2]; vh <= vh01 > vv[2] ? vh01 : vv[2];
                 ul <= ul01 < vu[2] ? ul01 : vu[2]; uh <= uh01 > vu[2] ? uh01 : vu[2];
-                zf[0] <= zfx(vz[0], ze_r[0], zE_r); zf[1] <= zfx(vz[1], ze_r[1], zE_r); zf[2] <= zfx(vz[2], ze_r[2], zE_r);
+                zf[0] <= zf0_x; zf[1] <= zfx(vz[1], ze_r[1], zE_r); zf[2] <= zfx(vz[2], ze_r[2], zE_r);
                 st <= E_BOX;
             end
             E_BOX: begin
