@@ -14,7 +14,7 @@
 // for a pipeline that throws the instruction away (an exception or interrupt ahead of it). The unit latches its
 // operands and op in every idle clock and works from the latch: after start it begins a clock later, after go (the
 // operands and op of this operation presented in the clock before as well, the unit idle in both) at once. Clocks from
-// go to done: compares and FTRC 1; mul and float 2; add and sub 4; fmac 4, or 5 when the exponents leave the order open; div 8 (multipliers: below); sqrt 30; from
+// go to done: compares and FTRC 1; mul and float 2; add and sub 3; fmac 3, or 4 when the exponents leave the order open; div 8 (multipliers: below); sqrt 30; from
 // start one more. go is for the scalar operations (FIPR and FTRV take start) and may come with a cancel. The steps after the
 // arithmetic: the leading zeros counted and shifted out in one clock, the rounding in the next (the first two were a
 // clock each, and a clock before them did nothing but for the square root, when this was to close at 90 MHz alone).
@@ -49,6 +49,7 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 	input  logic [127:0] fvn, fvm,      // FIPR / FTRV: FVn (FR n+0 in bits 31:0) and FVm
 	input  logic [511:0] xmtrx,         // FTRV: XF0-XF15 (XF0 in bits 31:0)
 	output logic        busy,
+	output logic        soon,           // done, with its one result in res, in the next clock (unless cancelled)
 	output logic        done /*verilator public_flat_rd*/,
 	output logic [31:0] res /*verilator public_flat_rw*/,   // the float result, or FTRC's integer (the trace bench
 	                                    // puts the trace's value in, as it does in the registers: int_pipe forwards it)
@@ -73,7 +74,7 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 	endfunction
 
 	// ---------------------------------------------------------------- state
-	typedef enum logic [4:0] { S_IDLE, S_START, S_ALIGN, S_ADD, S_SUM, S_NORM, S_LZ, S_SHIFT, S_ROUND, S_DIV, S_DIV2, S_DIV3, S_DIV4, S_DIV5, S_DIV0, S_SQRT, S_DONE,
+	typedef enum logic [4:0] { S_IDLE, S_START, S_ALIGN, S_SUM, S_NORM, S_LZ, S_SHIFT, S_ROUND, S_DIV, S_DIV2, S_DIV3, S_DIV4, S_DIV5, S_DIV0, S_SQRT, S_DONE,
 	                           S_VEC } st_t;
 	st_t         st;
 	logic [3:0]  o;
@@ -96,7 +97,7 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 	// add: the two terms, the larger first
 	logic        xs, ys;
 	logic signed [10:0] xe, ye;
-	logic [50:0] xm, ym, ya;            // ya: ym aligned to xm
+	logic [50:0] xm, ym;
 	// division and square root
 	logic [5:0]  it;
 	logic [23:0] dq;                    // the dividend's significand mb
@@ -127,6 +128,7 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 	end endgenerate
 
 	assign busy = st != S_IDLE;
+	assign soon = (st == S_ROUND && !(DIVU && o == FSRRA && !ph)) || st == S_DONE;
 
 	// division's reciprocal table: addressed in every clock by the divisor an operation starting now has (FSRRA's
 	// second half: by its root, a clock after the rounding), read in the next
@@ -391,16 +393,14 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 				end
 				st <= S_ALIGN;
 			end
-			// align the smaller term (bits shifted out jam into its last bit), then add or subtract
+			// align the smaller term (bits shifted out jam into its last bit) and add or subtract, in one clock (2026-12-22; two before)
 			S_ALIGN: if (!DIVU) begin
 				logic signed [10:0] d;
 				logic [101:0] w;
+				logic [50:0] ya;                // ym aligned to xm
 				d = xe - ye;
 				w = {ym, 51'd0} >> ((d > 11'sd51) ? 7'd51 : 7'(d));
-				ya <= w[101:51] | {50'd0, w[50:0] != 51'd0};
-				st <= S_ADD;
-			end
-			S_ADD: if (!DIVU) begin
+				ya = w[101:51] | {50'd0, w[50:0] != 51'd0};
 				if (ys == xs) rm <= xm + ya;
 				else rm <= xm - ya;
 				rs <= xs; re <= xe;
