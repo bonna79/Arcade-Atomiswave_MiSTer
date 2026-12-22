@@ -341,8 +341,7 @@ module aw2d_core #(
     // registered (ez_a8, ez_a4) for the next clock, if the walker is still on that row and its primitive fails
     // wherever the last one did (ez_v): neither the memory nor the comparisons are in the walker's own one-clock loop
     // (they were, in a first try: 65 MHz). The first clock of a row or of a primitive started after a wait has no
-    // check. A run the check passes ends before the line's last pixel (the line's end stays the edges' and the
-    // walker's). The copy is set to the background's depth while the next tile's header and list are read (the
+    // check. A run the check passes ends before the line's last pixel; ez_end (below) ends a line whose rest fails. The copy is set to the background's depth while the next tile's header and list are read (the
     // walker waits for it).
     reg          ezc_busy, ezc_d;
     reg [ROWB-1:0] ezc_i;
@@ -375,8 +374,16 @@ module aw2d_core #(
     wire signed [31:0] e1_6 = cur[6] + {{6{ddx[6][25]}}, ddx[6]}, e1_7 = cur[7] + {{6{ddx[7][25]}}, ddx[7]};
     wire signed [31:0] e1_8 = cur[8] + {{6{ddx[8][25]}}, ddx[8]};
     wire         x_out1 = c_tri && covered && ((e1_6[31] && ddx[6][25]) || (e1_7[31] && ddx[7][25]) || (e1_8[31] && ddx[8][25]));
-    wire         line_end = last_x || x_out || x_out1 || g_end;
-    wire         w_valid = st == S_WALK && covered && !skip8 && !skip4;
+    // The line also ends where every pixel from the walker's place to its end fails the early depth check
+    // (2026-12-22: runs of 8 and 4 end before the line's last pixel, so the hidden end of a line took the walker a clock
+    // a pixel; Dolphin Blue's heaviest fields -7%). ez_xm: the places past the line's end; ez_ve: ez_ae was made with
+    // the current primitive's.
+    reg  [31:0]  ez_ae, ez_xm;
+    reg          ez_ve;
+    wire [31:0]  ez_se = ez_ae >> wx[4:0];
+    wire         ez_end = ez_ve && ez_v && ez_md && ez_se[0];
+    wire         line_end = last_x || x_out || x_out1 || g_end || ez_end;
+    wire         w_valid = st == S_WALK && covered && !skip8 && !skip4 && !ez_end;
     function automatic [7:0] sat8(input signed [31:0] v);
         begin
             sat8 = v[31] ? 8'd0 : (|v[30:24]) ? 8'hff : v[23:16];
@@ -694,6 +701,16 @@ module aw2d_core #(
     end
     reg  [31:0]   ez_f;
     always_comb for (el = 0; el < 32; el = el + 1) ez_f[el] = ez_zm <= {1'b0, ezq[el]};
+    reg  [31:0]  ez_sf;                     // all from pixel x of the row to the line's end fail
+    always_comb begin
+        ez_sf[31] = ez_f[31] || ez_xm[31];
+        for (int q = 30; q >= 0; q = q - 1) ez_sf[q] = ez_sf[q + 1] && (ez_f[q] || ez_xm[q]);
+    end
+    always_ff @(posedge clk) begin
+        ez_ae <= ez_sf;
+        ez_ve <= !cp;
+        if (cp) ez_xm <= ~(32'hFFFFFFFF >> (5'd31 - s_xe[4:0]));
+    end
     wire [EZB:0]  ez_zn = {1'b0, zcode(n_depth)} + 2'd2;      // the next primitive's
     always_ff @(posedge clk) begin
         for (el = 0; el < 32; el = el + 1) begin
