@@ -332,6 +332,9 @@ module aw2d_lb (
     reg          rect_r, grad_r, bad_r, empty_r, sdet, zg_r;
     reg   [7:0]  zexp_r;
     reg  [31:0]  flat_r, depth_r;
+    reg          znk_r;                  // they saturated once (the scale went up, or saturated still): its pixels' depths
+                                         // may pass its corners' by more than the tile core allows for: an opaque
+                                         // entry's depth is then the nearest there is (never left out)
     reg          zsat_r;                 // its steps saturated (no rescale left): bit 58 of the depth's first word
     reg  [31:0]  zmx_r;                  // a depth plane's nearest corner (beat 1 holds it: the tile core's early depth check)
     reg  [23:0]  ofs_r;
@@ -1040,6 +1043,7 @@ module aw2d_lb (
                 pz_r    <= zg_now && g_tex;
                 shu_r   <= 6'd0; shv_r <= 6'd0;
                 zexp_r  <= zg_now ? zE : 8'd0;
+                znk_r   <= 1'b0;
                 zrs     <= 1'b0;
                 ze_r[0] <= ze0; ze_r[1] <= ze1; ze_r[2] <= ze2; zE_r <= zE;
                 c1_r <= far_go && vfar[1]; c2_r <= far_go && vfar[2]; fs_r <= fs_n;
@@ -1148,9 +1152,10 @@ module aw2d_lb (
                     // a sliver's depth: divided again on a scale one up
                     den <= {den[48:0], 1'b0}; zf[0] <= {1'b0, zf[0][23:1]}; zexp_r <= zexp_r + 8'd1;
                     if (pz_r) begin shu_r <= shu_r - 6'd1; shv_r <= shv_r - 6'd1; end
-                    zrs <= 1'b1; dv_go <= 1'b1;
+                    zrs <= 1'b1; dv_go <= 1'b1; znk_r <= 1'b1;
                 end else begin
                     ddx_r <= dvx_res; ddy_r <= dvy_res; rk <= dk; zsat_r <= dvx_sat || dvy_sat;
+                    if (dk == 3'd6 && (dvx_sat || dvy_sat)) znk_r <= 1'b1;
                     if (pn_v) begin dv_go <= 1'b1; dk <= pn_k; pn_v <= 1'b0; end
                     else dv_inf <= 1'b0;
                     st <= A_D2;
@@ -1234,7 +1239,7 @@ module aw2d_lb (
                 else if (wr_ok) begin
                     lw_valid <= 1'b1;
                     lw_addr  <= ent_base + {4'd0, blk} + (list_tr ? {13'd0, 11'd1535 - n_tr} : {13'd0, n_op});
-                    lw_data  <= {2'd0, op_ord, beats, rec_ptr, kz ? key_r : (zg_r && zsat_r) ? 32'h7f7fffff : beat1[63:32]};
+                    lw_data  <= {2'd0, op_ord, beats, rec_ptr, kz ? key_r : znk_r ? 32'h7f7fffff : beat1[63:32]};
                     st       <= B_NEXT;
                 end
             end

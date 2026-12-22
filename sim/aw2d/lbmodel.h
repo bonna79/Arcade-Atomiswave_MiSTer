@@ -759,7 +759,7 @@ struct LbModel {
         recPtr += (uint32_t)b.size();
         // an opaque entry: its nearest depth, and bit 61 where the game's order counts (aw2d_core.sv sorts them)
         const bool ord = !tr && !((p.zmode == 4 || p.zmode == 6) && !p.nozw);
-        const uint64_t e = (!tr && p.zg ? (p.zsat ? 0x7f7fffffu : p.zmax) : p.depth) | (uint64_t)addr << 32 | (uint64_t)b.size() << 56 | (uint64_t)ord << 61;
+        const uint64_t e = (!tr && p.zg ? (p.zsat || zRescaled ? 0x7f7fffffu : p.zmax) : p.depth) | (uint64_t)addr << 32 | (uint64_t)b.size() << 56 | (uint64_t)ord << 61;
         for (int ty = p.y0 >> 5; ty <= p.y1 >> 5; ty++)
             for (int tx = p.x0 >> 5; tx <= p.x1 >> 5; tx++) {
                 const int t = ty * TW + tx;

@@ -761,6 +761,7 @@ module aw2d_core #(
 
     // the least of the tile's depths (tl_*, see the control): from the first pixel written at each place
     reg           p9_1st;                   // its place had none
+    reg  [EZB-1:0] tl_e;                    // the fetched entry's depth
     wire [EZB-1:0] tl_c = zcode(p9_d[63:32]);
     always_ff @(posedge clk) begin
         if (p9_we && p9_1st) begin
@@ -768,7 +769,8 @@ module aw2d_core #(
             if (tl_c < tl_min) tl_min <= tl_c;
         end
         tl_ok  <= tl_n[TA] && !d_ord;
-        tl_hid <= ({1'b0, zcode(pf_sel ? ent2p_q[31:0] : entp_q[31:0])} + 2'd2) <= {1'b0, tl_min};
+        tl_e   <= zcode(pf_sel ? ent2p_q[31:0] : entp_q[31:0]);      // (pf_e stands since P_IDLE: there in P_ENT)
+        tl_hid <= ({1'b0, tl_e} + 2'd2) <= {1'b0, tl_min};
         if (take || rst) begin tl_n <= '0; tl_min <= '1; tl_ok <= 1'b0; end
     end
 
@@ -975,8 +977,9 @@ module aw2d_core #(
                 else begin
                     pf <= P_IDLE;
                     pf_e  <= pf_nx;
-                    n_end <= n_end - (pf_nx - pf_e);
-                    if (pf_nx == n_all) pf_run <= 1'b0;
+                    // (n_end - (pf_nx - pf_e))
+                    n_end <= n_end + (d_near ? ~n_op : 11'h7FF) + (d_near ? pf_e : 11'd0) + {10'd0, d_near};
+                    if (d_near ? n_op == n_all : pf_e + 11'd1 == n_all) pf_run <= 1'b0;
                 end
             P_REQ: begin
                 lm_req <= 1'b1; lm_addr <= pf_sel ? ent2p_q[55:32] : entp_q[55:32];
@@ -1057,8 +1060,7 @@ module aw2d_core #(
             end
             // draw entry e: wait until it is unpacked (S_REC is no longer used). One with no pixels in this tile's
             // lines is passed over at once.
-            S_ENT: if (e == n_end) st <= S_DRAIN;                            // (the last entries were left out)
-            else if (nx_ok) begin
+            S_ENT: if (nx_ok) begin
                 if (entsw || ovsw) st <= S_WALK;                             // (wx, wy: wx_n, wy_n)
                 else if (!s_empty) st <= S_SWAP;
                 else begin
@@ -1066,7 +1068,7 @@ module aw2d_core #(
                     if (e + 11'd1 == n_end) st <= S_DRAIN;
                     else e <= e + 11'd1;
                 end
-            end
+            end else if (e == n_end) st <= S_DRAIN;                         // (the last entries were left out)
             // the last primitive's pixels through: the new one's settings take over (cp), the walker's in the same clock
             S_SWAP: if (ovsw) st <= S_WALK;
                     else if (cp) begin dcnt <= 4'd0; st <= S_SETTLE; ctl_ok <= 1'b1; end
