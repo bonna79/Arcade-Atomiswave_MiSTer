@@ -315,11 +315,18 @@ module aw2d_tex #(
     assign      cb_nrdy  = nm_q && w_hit_q;
     // the slot replaced: neither bank's (their pixels may still be on their way)
     wire  [3:0] cb_nx1   = cb_next + 4'd1, cb_nx2 = cb_next + 4'd2;
-    // (registered: worked out in the grant's clock, the 16 tags lost their own write enables and took 500 more LUTs.
-    // It is a clock late, so no load starts in the clock after a bank took a slot, cur_nw; after a grant cb_loading
+    // (registered: a shorter way to the grant. It is a clock late, so no load starts in the clock after a bank took a slot, cur_nw; after a grant cb_loading
     // holds the next one off far longer)
     reg   [3:0] victim;
     reg         cur_nw;
+    // each tag its own write enable, spelt out: from cb_tag[victim] <= w_addr Quartus made one enable for all 16 and a
+    // hold mux in front of every bit (500 LUTs)
+    (* keep, direct_enable *) wire [15:0] cb_we;
+    genvar gt;
+    generate for (gt = 0; gt < 16; gt = gt + 1) begin : g_cbt
+        assign cb_we[gt] = cb_grant && !rst && !flush && victim == gt[3:0];
+        always_ff @(posedge clk) if (cb_we[gt]) cb_tag[gt] <= w_addr;
+    end endgenerate
     always_comb begin
         w_hit  = 1'b0;
         w_slot = cb_ld;
@@ -345,7 +352,7 @@ module aw2d_tex #(
             ck_v <= 1'b0; ck_v_q <= 1'b0; ck_c <= 1'b0; ck_c_q <= 1'b0; w_hit_q <= 1'b0;
         end else begin
             if (cb_grant) begin
-                cb_tag[victim] <= w_addr; cb_ok[victim] <= 1'b0; cb_ld <= victim; cb_loading <= 1'b1;
+                cb_ok[victim] <= 1'b0; cb_ld <= victim; cb_loading <= 1'b1;
                 cb_next <= victim + 4'd1;
             end
             if (cb_last) begin cb_ok[cb_ld] <= 1'b1; cb_loading <= 1'b0; end
