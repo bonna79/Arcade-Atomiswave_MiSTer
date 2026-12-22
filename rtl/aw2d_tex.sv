@@ -321,10 +321,10 @@ module aw2d_tex #(
     reg   [3:0] victim;
     reg         cur_nw;
     always_comb begin
-        w_hit  = cb_last && cb_tag[cb_ld] == ck_a;
+        w_hit  = 1'b0;
         w_slot = cb_ld;
         for (int i = 0; i < 16; i = i + 1)
-            if (cb_ok[i] && cb_tag[i] == ck_a && !(cb_start && i[3:0] == victim)) begin w_hit = 1'b1; w_slot = i[3:0]; end
+            if (((cb_ok[i] && !(cb_start && i[3:0] == victim)) || (cb_last && i[3:0] == cb_ld)) && cb_tag[i] == ck_a) begin w_hit = 1'b1; w_slot = i[3:0]; end
     end
     always_ff @(posedge clk) begin
         ck_a      <= cb_look ? c_addr : cb_hint_addr;
