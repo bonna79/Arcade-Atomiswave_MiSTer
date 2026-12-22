@@ -83,6 +83,7 @@ module aw2d_core #(
 );
     localparam ROWB  = (LINE_STEP == 2) ? 4 : 5;    // bits of a row number in the tile buffer
     localparam TA    = 5 + ROWB;                    // tile buffer address bits
+    localparam EZB   = 16;                          // bits of a depth's code (the early depth check, below)
 
     // ------------------------------------------------------------------------------------------------ control
     typedef enum logic [3:0] {
@@ -106,7 +107,17 @@ module aw2d_core #(
     // the entry memories' places are absolute: a tile's entries are [base, base + count) of them, opaque first
     reg  [10:0]  n_op, n_all;               // the drawn tile's entries: its translucent ones' first place, its end
     reg  [10:0]  dbase;                     // its first place
-    reg  [10:0]  e;                         // entry being drawn
+    reg  [10:0]  e;                         // entry being drawn, not counting those left out (below)
+    reg  [10:0]  n_end;                     // where they end: n_all less the entries left out
+    // 2026-12-22: once every place of the tile has a pixel, an opaque entry whose nearest depth is behind the farthest of
+    // them draws nothing: its record is not even read (Dolphin Blue's heaviest fields read about 440,000 words of
+    // opaque records, half of them for such entries). tl_min is the least of the depths' codes written first at each
+    // place, tl_n how many places have one: a later pixel only raises a depth (not in a tile whose opaque entries have
+    // a test that needs the game's order, d_ord). With the entries near to far (d_near) all the rest go at once.
+    reg [TA:0]   tl_n;
+    reg [EZB-1:0] tl_min;
+    reg          tl_ok, tl_hid;             // every place has a pixel; the entry just read is hidden
+    reg          d_ord, d_near;
     reg  [10:0]  f_op, f_all, fbase, fe;    // the front's tile: the same; fe: the entry being loaded
     reg  [10:0]  f_opc, f_cnt;              // its opaque entries and all, from its header
     reg          f_sres;                    // the memory its translucent entries are in once sorted
@@ -193,7 +204,7 @@ module aw2d_core #(
     // unpacked from buffer ub while the current one is walked: an attribute's two beats a clock (even and odd beats in
     // memories of their own), into n_* (what the stages after the walker read) and s_* (the walker's own registers).
     // When the walker is done and the current primitive's pixels are through (S_SWAP), both take over in one clock (cp).
-    typedef enum logic [1:0] { P_IDLE, P_ENT, P_REQ, P_RECV } pf_t;
+    typedef enum logic [2:0] { P_IDLE, P_ENT, P_REQ, P_RECV, P_CHK, P_CHK2 } pf_t;
     pf_t         pf;
     reg          pf_run;                    // this tile has records still to fetch
     reg  [10:0]  pf_e;                      // the next of them
@@ -361,7 +372,6 @@ module aw2d_core #(
     // walker waits for it).
     reg          ezc_busy, ezc_d;
     reg [ROWB-1:0] ezc_i;
-    localparam   EZB = 16;                  // bits of a depth's code
     reg  [EZB:0] ez_zm;                     // the primitive's nearest depth's code, plus two
     reg          ez_md;                     // its test is "greater" or "greater or equal" (and its plane is good)
     reg  [31:0]  ez_a8, ez_a4;              // from pixel x of the row, 8 (4) pixels fail against ez_zm
@@ -749,6 +759,19 @@ module aw2d_core #(
         if (rst) ezc_busy <= 1'b0;
     end
 
+    // the least of the tile's depths (tl_*, see the control): from the first pixel written at each place
+    reg           p9_1st;                   // its place had none
+    wire [EZB-1:0] tl_c = zcode(p9_d[63:32]);
+    always_ff @(posedge clk) begin
+        if (p9_we && p9_1st) begin
+            tl_n <= tl_n + 1'b1;
+            if (tl_c < tl_min) tl_min <= tl_c;
+        end
+        tl_ok  <= tl_n[TA] && !d_ord;
+        tl_hid <= ({1'b0, zcode(pf_sel ? ent2p_q[31:0] : entp_q[31:0])} + 2'd2) <= {1'b0, tl_min};
+        if (take || rst) begin tl_n <= '0; tl_min <= '1; tl_ok <= 1'b0; end
+    end
+
     // stage 9: depth test and blend
     reg           zpass;
     wire [31:0]   pz = s9c[57] ? p8_zf : s9d;
@@ -783,6 +806,7 @@ module aw2d_core #(
     always_ff @(posedge clk) if (ben_lo) begin
         p9_v <= p8_v && zpass;
         p9_a <= p8_a;
+        p9_1st <= !dq[64];
         k9   <= k8;
         // A pixel that adds nothing leaves the colour as it was, so it leaves the depth too (p9_unseen: the source's
         // term zero and the destination's factor whole in every channel: source alpha / inverse source alpha with
@@ -858,6 +882,7 @@ module aw2d_core #(
         ent_ra  = m_ra;
         ent2_ra = m_ra;
     end
+    wire [10:0]  pf_nx  = d_near ? n_op : pf_e + 11'd1;      // past the hidden entries
     wire         pf_sel = (pf_e >= n_op) ? sres : osres;      // the entry being fetched is in the second memory
     // the front's tile taken over by the drawing
     wire         take   = st == S_NEXT && fs == F_RDY;
@@ -944,7 +969,15 @@ module aw2d_core #(
         // the last request was taken (P_RECV: its words may still be on their way)
         case (pf)
             P_IDLE: if (pf_want && !f_lmbusy) pf <= P_ENT;
-            P_ENT:  pf <= P_REQ;                                // the entry is read at this edge (port B)
+            P_ENT:  pf <= (tl_ok && pf_e < n_op) ? P_CHK : P_REQ;       // the entry is read at this edge (port B)
+            P_CHK:  pf <= P_CHK2;                               // its depth against the tile's least (tl_hid)
+            P_CHK2: if (!tl_hid) pf <= P_REQ;
+                else begin
+                    pf <= P_IDLE;
+                    pf_e  <= pf_nx;
+                    n_end <= n_end - (pf_nx - pf_e);
+                    if (pf_nx == n_all) pf_run <= 1'b0;
+                end
             P_REQ: begin
                 lm_req <= 1'b1; lm_addr <= pf_sel ? ent2p_q[55:32] : entp_q[55:32];
                 lm_len <= {3'd0, pf_sel ? ent2p_q[60:56] : entp_q[60:56]};
@@ -1017,19 +1050,20 @@ module aw2d_core #(
             end
             // the front's tile taken over (take): its entries [f's base, f_all), drawn from the first
             S_NEXT: if (fs == F_RDY) begin
-                tx <= ftx; ty <= fty; n_op <= f_op; n_all <= f_all; dbase <= fbase; sres <= f_sres; osres <= f_osres;
+                tx <= ftx; ty <= fty; n_op <= f_op; n_all <= f_all; n_end <= f_all; d_ord <= op_bad; d_near <= !op_uns; dbase <= fbase; sres <= f_sres; osres <= f_osres;
                 e <= fbase; pf_e <= fbase;
                 if (f_all == fbase) st <= S_TEND;
                 else begin st <= S_ENT; pf_run <= 1'b1; end
             end
             // draw entry e: wait until it is unpacked (S_REC is no longer used). One with no pixels in this tile's
             // lines is passed over at once.
-            S_ENT: if (nx_ok) begin
+            S_ENT: if (e == n_end) st <= S_DRAIN;                            // (the last entries were left out)
+            else if (nx_ok) begin
                 if (entsw || ovsw) st <= S_WALK;                             // (wx, wy: wx_n, wy_n)
                 else if (!s_empty) st <= S_SWAP;
                 else begin
                     nx_ok <= 1'b0;
-                    if (e + 11'd1 == n_all) st <= S_DRAIN;
+                    if (e + 11'd1 == n_end) st <= S_DRAIN;
                     else e <= e + 11'd1;
                 end
             end
@@ -1043,7 +1077,7 @@ module aw2d_core #(
                     dcnt <= 4'd0;
                     cb_need_q <= 1'b0;
                     if (!empty) st <= S_WALK;
-                    else if (e + 11'd1 == n_all) st <= S_DRAIN;
+                    else if (e + 11'd1 == n_end) st <= S_DRAIN;
                     else begin e <= e + 11'd1; st <= S_ENT; end
                 end
             end
@@ -1052,7 +1086,7 @@ module aw2d_core #(
                     if (last_y) begin
                         dcnt <= 4'd0;
                         if (fastsw) e <= e + 11'd1;                             // the next one at once
-                        else if (e + 11'd1 == n_all) st <= S_DRAIN;
+                        else if (e + 11'd1 == n_end) st <= S_DRAIN;
                         else begin e <= e + 11'd1; st <= S_ENT; end
                     end
                 end
@@ -1120,7 +1154,7 @@ module aw2d_core #(
             F_SEL: begin
                 mw <= 11'd1; msrc <= 1'b0; tr_need <= 1'b0; sop <= !tr_need;
                 s_lo <= tr_need ? f_op : fbase; s_hi <= tr_need ? f_all : f_op; mi <= tr_need ? f_op : fbase;
-                op_uns <= op_uns && tr_need;
+                if (!tr_need && !op_bad && st != S_NEXT) op_uns <= 1'b0;     // (in order once sorted, or already)
                 fs <= (tr_need || (op_uns && !op_bad && st != S_NEXT)) ? F_MS : F_RDY;
             end
             F_MS: if (!ent_we && !ent2_we) begin     // (a write still on its way may be to the first read)
@@ -1167,7 +1201,7 @@ module aw2d_core #(
         endcase
         // the opaque order only saves the drawing time: when it waits for the tile, as far as the last whole pass came
         if (sop && st == S_NEXT && (fs == F_MS || fs == F_MRD || fs == F_MO)) begin
-            f_osres <= msrc; fs <= F_RDY; ent_we <= 1'b0; ent2_we <= 1'b0;
+            f_osres <= msrc; op_uns <= 1'b1; fs <= F_RDY; ent_we <= 1'b0; ent2_we <= 1'b0;
         end
         // the next primitive's settings take over (the walker's in the attribute registers below)
         if (cp) begin

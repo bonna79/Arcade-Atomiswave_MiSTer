@@ -1234,7 +1234,7 @@ module aw2d_lb (
                 else if (wr_ok) begin
                     lw_valid <= 1'b1;
                     lw_addr  <= ent_base + {4'd0, blk} + (list_tr ? {13'd0, 11'd1535 - n_tr} : {13'd0, n_op});
-                    lw_data  <= {2'd0, op_ord, beats, rec_ptr, kz ? key_r : beat1[63:32]};
+                    lw_data  <= {2'd0, op_ord, beats, rec_ptr, kz ? key_r : (zg_r && zsat_r) ? 32'h7f7fffff : beat1[63:32]};
                     st       <= B_NEXT;
                 end
             end

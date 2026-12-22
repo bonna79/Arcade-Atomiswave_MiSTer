@@ -364,7 +364,7 @@ static void buildLists()
         for (int ty = p.y0 >> 5; ty <= p.y1 >> 5; ty++)
             for (int tx = p.x0 >> 5; tx <= p.x1 >> 5; tx++) {
                 const bool ord = !p.translucent && !((p.zmode == 4 || p.zmode == 6) && !p.nozw);
-                uint64_t e = (!p.translucent && p.zg ? p.zmax : p.depth) | (uint64_t)rec[i].first << 32 | (uint64_t)rec[i].second << 56 | (uint64_t)ord << 61;
+                uint64_t e = (!p.translucent && p.zg ? (p.zsat ? 0x7f7fffffu : p.zmax) : p.depth) | (uint64_t)rec[i].first << 32 | (uint64_t)rec[i].second << 56 | (uint64_t)ord << 61;
                 (p.translucent ? tr : op)[ty * TW + tx].push_back(e);
             }
     }
