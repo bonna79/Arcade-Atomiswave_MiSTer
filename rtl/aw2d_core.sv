@@ -376,12 +376,13 @@ module aw2d_core #(
     wire         x_out1 = c_tri && covered && ((e1_6[31] && ddx[6][25]) || (e1_7[31] && ddx[7][25]) || (e1_8[31] && ddx[8][25]));
     // The line also ends where every pixel from the walker's place to its end fails the early depth check
     // (2026-12-22: runs of 8 and 4 end before the line's last pixel, so the hidden end of a line took the walker a clock
-    // a pixel; Dolphin Blue's heaviest fields -7%). ez_xm: the places past the line's end; ez_ve: ez_ae was made with
-    // the current primitive's.
-    reg  [31:0]  ez_ae, ez_xm;
-    reg          ez_ve;
+    // a pixel; Dolphin Blue's heaviest fields -7%). ez_ae: all from pixel x to the line's end fail; ez_ev: they are the
+    // walker's row's and the current primitive's, and its test has a check (not in the clock after a take-over: made
+    // with the last one's end).
+    reg  [31:0]  ez_ae;
+    reg          ez_ev;
     wire [31:0]  ez_se = ez_ae >> wx[4:0];
-    wire         ez_end = ez_ve && ez_v && ez_md && ez_se[0];
+    wire         ez_end = ez_ev && ez_se[0];
     wire         line_end = last_x || x_out || x_out1 || g_end || ez_end;
     wire         w_valid = st == S_WALK && covered && !skip8 && !skip4 && !ez_end;
     function automatic [7:0] sat8(input signed [31:0] v);
@@ -538,7 +539,7 @@ module aw2d_core #(
     wire [31:0]   p6_z = sb6[32 + TA +: 32];
     wire  [7:0]   p6_ze = sb6[64 + TA +: 8];       // its primitive's depth exponent
     wire          k6    = sb6[SB-1];                 // its bank
-    reg           k7, k8;
+    reg           k7, k8, k9;
     // each stage's settings: its pixel's bank
     wire [63:0]   s7c   = bk_ctl[k6];
     wire [63:0]   s8c   = bk_ctl[k7];
@@ -701,15 +702,19 @@ module aw2d_core #(
     end
     reg  [31:0]   ez_f;
     always_comb for (el = 0; el < 32; el = el + 1) ez_f[el] = ez_zm <= {1'b0, ezq[el]};
-    reg  [31:0]  ez_sf;                     // all from pixel x of the row to the line's end fail
+    // from each place of the row to the line's end (ez_xm: the places past it) all fail: 32 ANDs in two levels
+    wire [31:0]   ez_xm = ~(32'hFFFFFFFF >> (5'd31 - xe[4:0]));
+    wire [66:0]   ez_t  = {35'h7FFFFFFFF, ez_f | ez_xm};
+    reg  [61:0]   ez_s6;
+    reg  [31:0]   ez_sf;
     always_comb begin
-        ez_sf[31] = ez_f[31] || ez_xm[31];
-        for (int q = 30; q >= 0; q = q - 1) ez_sf[q] = ez_sf[q + 1] && (ez_f[q] || ez_xm[q]);
+        for (el = 0; el < 62; el = el + 1) ez_s6[el] = &ez_t[el +: 6];
+        for (el = 0; el < 32; el = el + 1)
+            ez_sf[el] = ez_s6[el] && ez_s6[el + 6] && ez_s6[el + 12] && ez_s6[el + 18] && ez_s6[el + 24] && ez_s6[el + 30];
     end
     always_ff @(posedge clk) begin
         ez_ae <= ez_sf;
-        ez_ve <= !cp;
-        if (cp) ez_xm <= ~(32'hFFFFFFFF >> (5'd31 - s_xe[4:0]));
+        ez_ev <= st == S_WALK && (!fen || !line_end) && ez_md && !ezc_busy && !ezc_d;
     end
     wire [EZB:0]  ez_zn = {1'b0, zcode(n_depth)} + 2'd2;      // the next primitive's
     always_ff @(posedge clk) begin
@@ -762,6 +767,7 @@ module aw2d_core #(
     always_ff @(posedge clk) if (ben_lo) begin
         p9_v <= p8_v && zpass;
         p9_a <= p8_a;
+        k9   <= k8;
         // A pixel that adds nothing leaves the colour as it was, so it leaves the depth too (p9_unseen: the source's
         // term zero and the destination's factor whole in every channel: source alpha / inverse source alpha with
         // alpha 0, an added black, ...): on the chip, which sorts translucent polygons per pixel, such a texel hides
@@ -881,7 +887,9 @@ module aw2d_core #(
     wire         fastsw = st == S_WALK && fen && line_end && last_y && nx_ok && nsame && !s_empty;
     wire         entsw  = st == S_ENT && nx_ok && nsame && !s_empty && !ezc_busy;
     // the stages before the texture unit's queue are empty, and no pixel of the other bank is on its way
-    wire         ov_rdy = !q_any && fb_n == 2'd0 && !tex_fbusy && bk_n[!kb] == 7'd0;
+    // (nor one of it in stage 9, its depth not written yet, 2026-12-22: the new primitive's first row was read from the early
+    // check's copy before a write that puts the depth back, and a pixel that passes was left out)
+    wire         ov_rdy = !q_any && fb_n == 2'd0 && !tex_fbusy && bk_n[!kb] == 7'd0 && !(p9_v && k9 != kb);
     wire         ovsw   = (st == S_ENT || st == S_SWAP) && nx_ok && !s_empty && ctl_ok && !nsame && n_ov && ov_rdy &&
                           !ezc_busy;
     wire         cp     = (st == S_SWAP && nx_ok && !dr_pend) || fastsw || entsw || ovsw;
