@@ -2125,20 +2125,32 @@ assign          ma_mv_hold = exma.valid && exma.fpu_op == FOP_INT && fpu_wbmv(ex
                               (bgd_busy && mv_names(exma.inst, bgd_dst[3:0], 1'b0, mv_pairs)));
 //A single result written in this clock holds nothing (12-06's speed set): the reader reads the file a clock on at the
 //soonest, or writes its register later.
-wire            fpu_bg_hz = !id_wbmv && ((bgf_busy && fbg_names(ifid.pd, ifid.inst, id_sz, bgf_dst[3:0], bgf_dst[5]) && !st_fwd_f && !st_soon_f &&
-                                          !(bgf_wr && !bgf_dst[5])) ||
-                            (bgd_busy && fbg_names(ifid.pd, ifid.inst, id_sz, bgd_dst[3:0], 1'b0) && !st_fwd_d && !st_soon_d && !bgd_wr) ||
-                            (idex.valid && idex.fpu_op == FOP_ARITH &&
-                             ((fbg_any && idex.fpu_dst[5:4] == 2'b11) ||
-                              fbg_names(ifid.pd, ifid.inst, id_sz, idex.fpu_dst[3:0], 1'b0))) ||
-                            (exma.valid && exma.fpu_op == FOP_ARITH &&
-                             ((fbg_any && exma.fpu_dst[5:4] == 2'b11) ||
-                              fbg_names(ifid.pd, ifid.inst, id_sz, exma.fpu_dst[3:0], 1'b0))));
+//(worked out for SZ 0 and SZ 1, id_sz choosing last: it was in series before the compares, 2026-12-22. The store's own
+//register, s, as {st_fbank, st_fidx} above)
+wire    [1:0]   bg_hz_sz /* synthesis keep */;
+generate
+for(genvar z = 0; z < 2; z++) begin : g_bghz
+    wire            sz = z != 0;
+    wire    [4:0]   s  = sz ? {fpscr_r[21] ^ ifid.inst[4], ifid.inst[7:5], ifid.inst[3:0] == 4'hB ? !split_q : split_q}
+                            : {fpscr_r[21], ifid.inst[7:4]};
+    wire            sf = st_store && !bgf_dst[5] && s == bgf_dst[4:0] && (bgf_rdy_r || (fpu_soon && bgf_busy && !bgf_armed));
+    wire            sd = st_store && s == bgd_dst && (bgd_rdy_r || (div_soon && bgd_busy && !bgd_armed));
+    assign bg_hz_sz[z] = (bgf_busy && fbg_names(ifid.pd, ifid.inst, sz, bgf_dst[3:0], bgf_dst[5]) && !sf && !(bgf_wr && !bgf_dst[5])) ||
+                         (bgd_busy && fbg_names(ifid.pd, ifid.inst, sz, bgd_dst[3:0], 1'b0) && !sd && !bgd_wr) ||
+                         (idex.valid && idex.fpu_op == FOP_ARITH &&
+                          ((fbg_any && idex.fpu_dst[5:4] == 2'b11) ||
+                           fbg_names(ifid.pd, ifid.inst, sz, idex.fpu_dst[3:0], 1'b0))) ||
+                         (exma.valid && exma.fpu_op == FOP_ARITH &&
+                          ((fbg_any && exma.fpu_dst[5:4] == 2'b11) ||
+                           fbg_names(ifid.pd, ifid.inst, sz, exma.fpu_dst[3:0], 1'b0)));
+end
+endgenerate
+wire            fpu_bg_hz = !id_wbmv && (id_sz ? bg_hz_sz[1] : bg_hz_sz[0]);
 
 //SH-4 port: the FPU value interlock (2026-12-05: register-exact; it was any FPU packet). A packet in EX, MA or WB
 //that writes what the ID reader reads (pd.frd_pairs, pd.frd_ul): an FR pair (fpu_dst [3:1], either bank), FTRV's
 //four (two pairs), FPUL; an FPSCR writer (LDS FPSCR, FSCHG, FRCHG: the mode and the bank) holds every reader,
-//except FSCHG the F-coded ones (id_sz has it already). Every FPU packet carries its destination in fpu_dst, the WB moves (FOP_INT) too; FCMP's names its FRn (a reader of
+//but FSCHG does not hold an F-coded one (id_sz has it already). Every FPU packet carries its destination in fpu_dst, the WB moves (FOP_INT) too; FCMP's names its FRn (a reader of
 //it waits for the FCMP, needlessly: rare). The readers' masks are predecoded, the destinations registered.
 function automatic logic fpu_writes_read(input logic v, input fpu_op_t op, input logic [5:0] d,
                                          input logic [7:0] rp, input logic rul);
@@ -2152,7 +2164,7 @@ wire            fpu_val_hz =
     (ifid.pd.fpu_rd_ma && (fpu_writes_read(idex.valid && !(id_fop && idex.fschg), idex.fpu_op, idex.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ||
                            (fpu_writes_read(exma.valid && !(id_fop && exma.fschg), exma.fpu_op, exma.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) &&
                             !(exma_wbfwd && !ifid.pd.frd_vec))));
-//A load or WB move in MA (an FR, not FPSCR) does not hold a scalar arithmetic reader (2026-12-05): its word
+//A load or WB move in MA (an FR; for FPUL only a load, below) does not hold a scalar arithmetic reader (2026-12-05): its word
 //reaches the units' operand latch from WB (wbf_*, fpu_opnd), while the reader is in EX, or in MA (no go then:
 //ex_stale). FIPR and FTRV read the registers in MA themselves, so they still wait.
 //Nor does a word for FPUL (LDS, 2026-12-22): FLOAT takes it from WB the same way (fpul_u).
@@ -2226,9 +2238,9 @@ always_comb begin
         //write of what it reads (fpu_val_hz); arithmetic, which reads in MA, for those in EX and MA
         //(one in WB has committed by then); an FMOV memory form waits for older FPSCR writes (but FSCHG: id_sz).
         fpu_val_hz,
-        ifid.pd.fpu_mode && (fpu_writes_fpscr(idex.valid && !idex.fschg, idex.fpu_op, idex.fpu_dst, idex.inst) ||
-                             fpu_writes_fpscr(exma.valid && !exma.fschg, exma.fpu_op, exma.fpu_dst, exma.inst) ||
-                             fpu_writes_fpscr(mawb.valid && !mawb.fschg, mawb.fpu_op, mawb.fpu_dst, mawb.inst)),
+        ifid.pd.fpu_mode && (fpu_writes_fpscr(idex.valid && !idex.fschg, idex.fpu_op, idex.fpu_dst) ||
+                             fpu_writes_fpscr(exma.valid && !exma.fschg, exma.fpu_op, exma.fpu_dst) ||
+                             fpu_writes_fpscr(mawb.valid && !mawb.fschg, mawb.fpu_op, mawb.fpu_dst)),
         //SH-4 port: an FPU result in the background (bgf_busy, bgf_dst), or arithmetic in EX or MA that
         //will be: a move naming its register waits (fields compared by register pair and either bank: an
         //SZ = 1 move names a pair, XD the other bank).
@@ -2286,9 +2298,9 @@ wire    [6:0]   dbg_hz_terms = {
     source_matches_load(ifid.pd.a_used, hz_a_id, idex.valid && idex.mem_op == MEM_LOAD, idex.gpr0_we, idex.gpr0_dst) ||
     source_matches_load(ifid.pd.b_used, hz_b_id, idex.valid && idex.mem_op == MEM_LOAD, idex.gpr0_we, idex.gpr0_dst) ||
     source_matches_load(ifid.pd.st_used, hz_st_id, idex.valid && idex.mem_op == MEM_LOAD, idex.gpr0_we, idex.gpr0_dst),
-    ifid.pd.fpu_mode && (fpu_writes_fpscr(idex.valid && !idex.fschg, idex.fpu_op, idex.fpu_dst, idex.inst) ||
-                         fpu_writes_fpscr(exma.valid && !exma.fschg, exma.fpu_op, exma.fpu_dst, exma.inst) ||
-                         fpu_writes_fpscr(mawb.valid && !mawb.fschg, mawb.fpu_op, mawb.fpu_dst, mawb.inst)),
+    ifid.pd.fpu_mode && (fpu_writes_fpscr(idex.valid && !idex.fschg, idex.fpu_op, idex.fpu_dst) ||
+                         fpu_writes_fpscr(exma.valid && !exma.fschg, exma.fpu_op, exma.fpu_dst) ||
+                         fpu_writes_fpscr(mawb.valid && !mawb.fschg, mawb.fpu_op, mawb.fpu_dst)),
     fpu_val_hz || fpu_bg_hz,
     id_uses_mac_state && ((idex.valid && idex.mac_cmd != MAC_NONE) || (exma.valid && exma.mac_cmd != MAC_NONE) ||
                           (mawb.valid && mawb.mac_cmd != MAC_NONE) || mac_armed || (mac_dsp_busy && !mac_dsp_fwd)),

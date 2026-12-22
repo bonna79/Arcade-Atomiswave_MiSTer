@@ -188,11 +188,10 @@ localparam logic [5:0] FPU_DST_FPSCR = 6'b10_0001;
 function automatic logic fpu_writes_fpscr(
     input logic         valid,
     input fpu_op_t      op,
-    input logic [5:0]   dst,
-    input logic [15:0]  inst
+    input logic [5:0]   dst
 );
-    fpu_writes_fpscr = valid && ((op == FOP_DATA && dst == FPU_DST_FPSCR) ||
-                                 (op == FOP_INT && (inst == 16'hF3FD || inst == 16'hFBFD)));
+    //(by the destination alone: of the FOP_INT packets only FSCHG and FRCHG have it, so no opcode is compared, 2026-12-22)
+    fpu_writes_fpscr = valid && (op == FOP_DATA || op == FOP_INT) && dst == FPU_DST_FPSCR;
 endfunction
 
 //Unified D-side bus request descriptor. One builder drives the single D bus port;
