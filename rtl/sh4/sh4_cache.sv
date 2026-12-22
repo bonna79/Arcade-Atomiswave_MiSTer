@@ -1023,7 +1023,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 if(acc_d_nx) begin
                     if(live_pref) begin
                         if(!live_cacheable_d) begin         //non-cacheable cache-block op: nothing to do
-                            rsp_rdata   <= 32'd0;
+                            //(no data either: a zero here put the live address on every bit of rsp_rdata, 2026-12-22)
                             rsp_fault_d <= 1'b0;
                             rsp_valid_d <= 1'b1;
                         end
@@ -1101,7 +1101,6 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 if(acc_d_q && !bram_pref && bram_p4 && !bram_is_arr && bram_write && bram_is_qacr0) qacr0 <= bram_wdata_q[4:2];
                 if(acc_d_q && !bram_pref && bram_p4 && !bram_is_arr && bram_write && bram_is_qacr1) qacr1 <= bram_wdata_q[4:2];
                 if(acc_d_nx && live_pref && !live_cacheable_d) begin     //(S_IDLE's live site)
-                    rsp_rdata   <= 32'd0;
                     rsp_fault_d <= 1'b0;
                     rsp_valid_d <= 1'b1;
                 end
@@ -1284,7 +1283,6 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             if(acc_d_q && !bram_pref && bram_p4 && !bram_is_arr && bram_write && bram_is_qacr1) qacr1 <= bram_wdata_q[4:2];
         end
         if(dbg && acc_d_nx && live_pref && !live_cacheable_d) begin     //(S_IDLE's live site)
-            rsp_rdata   <= 32'd0;
             rsp_fault_d <= 1'b0;
             rsp_valid_d <= 1'b1;
         end
