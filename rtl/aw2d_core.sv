@@ -19,7 +19,8 @@
 //                              block of 1536 entries. Opaque entries are stored upwards from the block's start,
 //                              translucent ones downwards from its end, so a list builder can add to either as the
 //                              polygons arrive; a tile has at most 1535 entries (read in bursts of up to 128).
-//   entry:                     [31:0] depth (float bits, positive), [55:32] record address, [60:56] record beats
+//   entry:                     [31:0] depth (float bits, positive; an opaque one's: its nearest), [55:32] record address,
+//                              [60:56] record beats, [61] opaque: its tile's opaque entries are drawn in the game's order
 //   record:
 //     beat 0  [0] triangle  [1] textured  [2] colour gradients  [3] offset colour  [4] use alpha  [5] ignore texture
 //             alpha  [8:6] source factor  [11:9] destination factor  [12] no depth write  [15:13] depth test
@@ -93,7 +94,7 @@ module aw2d_core #(
     // front (fs) runs a tile ahead of the drawing (st), in its own part of the entry memories (fbase, below), and hands
     // the tile over (S_NEXT) when the drawing is done with the last one.
     typedef enum logic [3:0] {
-        F_IDLE, F_HDR, F_HDRW, F_PLACE, F_LIST, F_LISTW, F_MS, F_MRD, F_MO, F_RDY
+        F_IDLE, F_HDR, F_HDRW, F_PLACE, F_LIST, F_LISTW, F_MS, F_MRD, F_MO, F_RDY, F_SEL
     } fstate_t;
     fstate_t     fs;
     reg   [4:0]  tx;                        // tile column 0..19
@@ -154,12 +155,24 @@ module aw2d_core #(
     reg   [1:0]  md;                        // S_MRD: 0 run 1's head, then run 2's; 1 run 2's; 2 run 1's next; 3 run 2's next
     reg  [60:0]  ha, hb;
     wire [60:0]  mq    = msrc ? ent2_q : ent_q;
-    wire         takeA = (ma_ < mae) && (mb_ >= mbe || !(hb[31:0] < ha[31:0]));
-    wire [10:0]  m_cnt = f_all - f_op;
+    // 2026-12-22: the opaque entries are sorted too, near to far by their nearest depth, so that the early depth check
+    // passes over what lies behind (Dolphin Blue's heaviest fields draw each place's opaque surfaces 4.5 times over):
+    // after the translucent ones and only while the drawing still has the tile before (when it waits, the last whole
+    // pass's order is as good: each pass leaves a stable, better one). The picture is the same: the tests are "greater"
+    // or "greater or equal" with the depth written (else [61]), and polygons with the same nearest depth (the same
+    // polygon drawn again, flat pictures at one depth) keep the game's order.
+    // The range being sorted: the translucent entries far to near, then the opaque ones near to far (sop)
+    reg  [10:0]  s_lo, s_hi;
+    reg          sop, tr_need;            // (tr_need: the translucent ones are still to be sorted)
+    reg          f_osres, osres;            // the memory the opaque entries are in, as f_sres and sres
+    reg  [31:0]  lasto;
+    reg          op_uns, op_bad;            // the opaque entries are not in order; one has a test that needs the game's order
+    wire         takeA = (ma_ < mae) && (mb_ >= mbe || !(sop ? hb[31:0] > ha[31:0] : hb[31:0] < ha[31:0]));
+    wire [10:0]  m_cnt = s_hi - s_lo;
     wire [11:0]  mi_w  = {1'b0, mi} + {1'b0, mw};
     wire [11:0]  mi_2w = {1'b0, mi} + {mw, 1'b0};
-    wire [10:0]  m_e1  = (mi_w  > {1'b0, f_all}) ? f_all : mi_w[10:0];
-    wire [10:0]  m_e2  = (mi_2w > {1'b0, f_all}) ? f_all : mi_2w[10:0];
+    wire [10:0]  m_e1  = (mi_w  > {1'b0, s_hi}) ? s_hi : mi_w[10:0];
+    wire [10:0]  m_e2  = (mi_2w > {1'b0, s_hi}) ? s_hi : mi_2w[10:0];
     reg  [10:0]  m_ra;                      // the address the sort reads
     always_comb begin
         m_ra = mi;
@@ -842,7 +855,7 @@ module aw2d_core #(
         ent_ra  = m_ra;
         ent2_ra = m_ra;
     end
-    wire         pf_sel = sres && pf_e >= n_op;      // the entry being fetched is in the second memory
+    wire         pf_sel = (pf_e >= n_op) ? sres : osres;      // the entry being fetched is in the second memory
     // the front's tile taken over by the drawing
     wire         take   = st == S_NEXT && fs == F_RDY;
     // The list memory's port: the record fetch (pf) and the front take turns, whole requests each (their words come
@@ -1001,7 +1014,7 @@ module aw2d_core #(
             end
             // the front's tile taken over (take): its entries [f's base, f_all), drawn from the first
             S_NEXT: if (fs == F_RDY) begin
-                tx <= ftx; ty <= fty; n_op <= f_op; n_all <= f_all; dbase <= fbase; sres <= f_sres;
+                tx <= ftx; ty <= fty; n_op <= f_op; n_all <= f_all; dbase <= fbase; sres <= f_sres; osres <= f_osres;
                 e <= fbase; pf_e <= fbase;
                 if (f_all == fbase) st <= S_TEND;
                 else begin st <= S_ENT; pf_run <= 1'b1; end
@@ -1065,7 +1078,7 @@ module aw2d_core #(
                     f_opc    <= lm_data[10:0];
                     f_cnt    <= (n_sum > 12'd1535) ? 11'd1535 : n_sum[10:0];
                     tr_uns   <= 1'b0;
-                    f_sres   <= 1'b0;
+                    f_sres   <= 1'b0; f_osres <= 1'b0; op_uns <= 1'b0; op_bad <= 1'b0; lasto <= 32'hFFFFFFFF;
                     tr_ptr   <= lm_data[55:32] + 24'd1536 - {13'd0, lm_data[26:16]};
                     la       <= (lm_data[10:0] == 11'd0) ? lm_data[55:32] + 24'd1536 - {13'd0, lm_data[26:16]} : lm_data[55:32];
                     if (n_sum == 12'd0) begin f_op <= fbase; f_all <= fbase; fs <= F_RDY; end
@@ -1087,18 +1100,25 @@ module aw2d_core #(
                 if (lm_valid) begin
                     ent_we <= 1'b1; ent_wd <= lm_data[60:0];
                     if (fe >= f_op) begin lastk <= lm_data[31:0]; if (tr_last_uns) tr_uns <= 1'b1; end
+                    if (fe < f_op) begin lasto <= lm_data[31:0]; if (lm_data[31:0] > lasto) op_uns <= 1'b1; if (lm_data[61]) op_bad <= 1'b1; end
                     ent_wa <= (fe < f_op) ? fe : f_all + f_op - 11'd1 - fe;
                     fe <= fe + 11'd1;
                     la <= (fe + 11'd1 == f_op) ? tr_ptr : la + 24'd1;
                     ck <= ck - 8'd1;
                     if (ck == 8'd1) fs <= F_LIST;
                     if (fe + 11'd1 == f_all) begin
-                        mw   <= 11'd1; mi <= f_op; msrc <= 1'b0; f_sres <= 1'b0;
-                        fs <= (f_op + 11'd1 < f_all && (tr_uns || tr_last_uns) && !presort) ? F_MS : F_RDY;
+                        fs <= F_SEL;
+                        tr_need <= f_op + 11'd1 < f_all && (tr_uns || tr_last_uns) && !presort;
                     end
                 end
             end
             // sort: a pair of runs from mi (run 1 up to mae, run 2 up to mbe), their heads asked for
+            F_SEL: begin
+                mw <= 11'd1; msrc <= 1'b0; tr_need <= 1'b0; sop <= !tr_need;
+                s_lo <= tr_need ? f_op : fbase; s_hi <= tr_need ? f_all : f_op; mi <= tr_need ? f_op : fbase;
+                op_uns <= op_uns && tr_need;
+                fs <= (tr_need || (op_uns && !op_bad && st != S_NEXT)) ? F_MS : F_RDY;
+            end
             F_MS: if (!ent_we && !ent2_we) begin     // (a write still on its way may be to the first read)
                 ma_ <= mi; mae <= m_e1; mb_ <= m_e1; mbe <= m_e2; mo <= mi; md <= 2'd0; fs <= F_MRD;
             end
@@ -1119,10 +1139,13 @@ module aw2d_core #(
                 else begin mb_ <= mb_ + 11'd1; md <= 2'd3; end
                 fs <= F_MRD;
                 if (mo + 11'd1 == mbe) begin
-                    if (mi_2w < {1'b0, f_all}) begin mi <= mi_2w[10:0]; fs <= F_MS; end
+                    if (mi_2w < {1'b0, s_hi}) begin mi <= mi_2w[10:0]; fs <= F_MS; end
                     else begin
-                        msrc <= !msrc; mw <= {mw[9:0], 1'b0}; mi <= f_op;
-                        if ({mw, 1'b0} >= {1'b0, m_cnt}) begin f_sres <= !msrc; fs <= F_RDY; end
+                        msrc <= !msrc; mw <= {mw[9:0], 1'b0}; mi <= s_lo;
+                        if ({mw, 1'b0} >= {1'b0, m_cnt}) begin
+                            if (sop) f_osres <= !msrc; else f_sres <= !msrc;
+                            fs <= sop ? F_RDY : F_SEL;
+                        end
                         else fs <= F_MS;
                     end
                 end
@@ -1138,6 +1161,10 @@ module aw2d_core #(
             end
             default: fs <= F_IDLE;
         endcase
+        // the opaque order only saves the drawing time: when it waits for the tile, as far as the last whole pass came
+        if (sop && st == S_NEXT && (fs == F_MS || fs == F_MRD || fs == F_MO)) begin
+            f_osres <= msrc; fs <= F_RDY; ent_we <= 1'b0; ent2_we <= 1'b0;
+        end
         // the next primitive's settings take over (the walker's in the attribute registers below)
         if (cp) begin
             ctl <= n_ctl; tex_addr <= n_tex_addr; depth <= n_depth; ofs_rgb <= n_ofs_rgb;

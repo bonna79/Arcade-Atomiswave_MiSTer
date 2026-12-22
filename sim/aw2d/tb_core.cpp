@@ -208,6 +208,7 @@ static void makeTextures()
         a += 0x4000 + (rnd() & 0xfff);      // far enough apart, and at varying cache alignments
     }
 }
+static bool sortOp;
 static Prim makePrim(int n)
 {
     Prim p{};
@@ -224,6 +225,7 @@ static Prim makePrim(int n)
     p.src = blends[b][0]; p.dst = blends[b][1];
     static const int zm[] = { 6, 6, 6, 6, 6, 6, 7, 4, 3, 5 };
     p.zmode = zm[rndi(0, 9)];
+    if (sortOp && !p.translucent) { p.zmode = 6; p.nozw = false; }     // -sortop: every tile's opaque entries are sorted
     static const int sh[] = { 3, 3, 3, 3, 3, 3, 1, 1, 0, 2 };
     p.shade = sh[rndi(0, 9)];
     const Tex& t = texs[rndi(0, (int)texs.size() - 1)];
@@ -361,7 +363,8 @@ static void buildLists()
         const Prim& p = prims[i];
         for (int ty = p.y0 >> 5; ty <= p.y1 >> 5; ty++)
             for (int tx = p.x0 >> 5; tx <= p.x1 >> 5; tx++) {
-                uint64_t e = p.depth | (uint64_t)rec[i].first << 32 | (uint64_t)rec[i].second << 56;
+                const bool ord = !p.translucent && !((p.zmode == 4 || p.zmode == 6) && !p.nozw);
+                uint64_t e = (!p.translucent && p.zg ? p.zmax : p.depth) | (uint64_t)rec[i].first << 32 | (uint64_t)rec[i].second << 56 | (uint64_t)ord << 61;
                 (p.translucent ? tr : op)[ty * TW + tx].push_back(e);
             }
     }
@@ -891,6 +894,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-ta")) useTa = true;
         else if (!strcmp(argv[i], "-smallcull")) smallCull = true;
         else if (!strcmp(argv[i], "-p240")) p240 = true;
+        else if (!strcmp(argv[i], "-sortop")) sortOp = true;
         else if (!strcmp(argv[i], "-lists")) lists = argv[++i];
         else if (!strcmp(argv[i], "-probe")) sscanf(argv[++i], "%d,%d", &probeX, &probeY);
     }

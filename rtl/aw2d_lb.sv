@@ -658,6 +658,8 @@ module aw2d_lb (
                           14'd0, tsp_r[7:6], isp_r[31:29], isp_r[26],
                           list_tr ? tsp_r[28:26] : 3'd0, list_tr ? tsp_r[31:29] : 3'd1,
                           tsp_r[19], tsp_r[20], g_tex && g_ofs, grad_r, g_tex, !rect_r};
+    // an opaque polygon whose depth test or missing depth write needs the game's order (its entries' bit 61)
+    wire         op_ord = !list_tr && !((isp_r[31:29] == 3'd4 || isp_r[31:29] == 3'd6) && !isp_r[26]);
     wire [63:0]  beat1 = {zg_r ? zmx_r : depth_r, vspan_r, tex_addr};
     wire [63:0]  beat2 = {2'd0, ofs_r, y1p, y0p, x1p, x0p};
 
@@ -1232,7 +1234,7 @@ module aw2d_lb (
                 else if (wr_ok) begin
                     lw_valid <= 1'b1;
                     lw_addr  <= ent_base + {4'd0, blk} + (list_tr ? {13'd0, 11'd1535 - n_tr} : {13'd0, n_op});
-                    lw_data  <= {3'd0, beats, rec_ptr, kz ? key_r : depth_r};
+                    lw_data  <= {2'd0, op_ord, beats, rec_ptr, kz ? key_r : zg_r ? zmx_r : depth_r};
                     st       <= B_NEXT;
                 end
             end
