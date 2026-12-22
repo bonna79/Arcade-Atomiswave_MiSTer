@@ -8,12 +8,12 @@ R=$S/../../rtl
 B=${BDIR:-~/build_aw/aw}
 mkdir -p $B
 if [ -z "$NOBUILD" ]; then
-SH4="$(ls $R/sh4/*_pkg.sv) $R/sh4_fpu.sv $R/sh4_fvec.sv $R/sh4_dpu.sv $(ls $R/sh4/*.sv | grep -v _pkg.sv | tr '\n' ' ')"
+SH4="$(ls $R/sh4/*_pkg.sv) $R/sh4_fpu.sv $R/sh4_fvec.sv $R/sh4_dpu.sv $R/sh4_fsca.sv $(ls $R/sh4/*.sv | grep -v _pkg.sv | tr '\n' ' ')"
 cp $R/fsca_quarter.hex $B/
 verilator --cc --exe --build -j ${VJ:-0} -O3 --sv ${VDEFS:-} --timescale 1ns/1ps -Wno-fatal -Wno-lint -Wno-style -Wno-WIDTH \
 	$S/../sh4/hs3/verilator_waivers.vlt -I$R --top-module tb_aw_top -Mdir $B/obj \
 	-CFLAGS -I$S/../common -CFLAGS -O2 -CFLAGS -std=c++17 $(case "$VDEFS" in *AW_MAIN_SDRAM*) echo -CFLAGS -DAW_MAIN_SDRAM;; *AW_SND_SDRAM*) echo -CFLAGS -DAW_SND_SDRAM;; esac) \
-	$R/aw_pkg.sv $SH4 $R/afifo.sv $R/sh4_l2.sv $R/cpu_bridge.sv $R/aw_bus.sv $R/fsca_unit.sv \
+	$R/aw_pkg.sv $SH4 $R/afifo.sv $R/sh4_l2.sv $R/cpu_bridge.sv $R/aw_bus.sv \
 	$R/holly_sb.sv $R/holly_ch2.sv $R/holly_maple.sv $R/holly_g2dma.sv $R/aw_cart.sv $R/aw_io.sv \
 	$R/bg_bias.sv $R/holly_pvr.sv $R/ta_fifo.sv $R/vram_snap.sv $R/dbg_log.sv $R/aw2d_lb.sv $R/aw2d_wcomb.sv $R/aw2d_core.sv $R/aw2d_tex.sv $R/aw2d_fbw.sv $R/aw2d_rttw.sv $R/aw2d_scanout.sv \
 	$R/bram_be.sv $R/aica_wcache.sv $R/aica_top.sv $R/aica_arm.sv $R/aica_intc.sv $R/aica_voices.sv $R/aica_vdp.sv $R/aica_vstep.sv $R/aica_vregs.sv \

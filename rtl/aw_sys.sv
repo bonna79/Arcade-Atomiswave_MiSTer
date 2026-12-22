@@ -8,7 +8,7 @@
 // aw_sys.sv: the Atomiswave for the 2D core, everything but the MiSTer framework: the SH-4 (rtl/sh4/sh4_cpu.sv) on its own
 // clock behind cpu_bridge.sv, and on the system clock its bus (aw_bus.sv), Holly's system block, DMA engines and
 // interrupts (holly_sb, holly_ch2, holly_maple, holly_g2dma), the cartridge board (aw_cart), the I/O registers (aw_io),
-// the PowerVR2 with the 2D renderer (holly_pvr), the AICA (aica_top) and FSCA's table (fsca_unit), all memories in DDR3
+// the PowerVR2 with the 2D renderer (holly_pvr), the AICA (aica_top), all memories in DDR3
 // (aw_pkg.sv's map) through one arbiter.
 //
 // DDR3 masters, highest priority first: 0 scan-out, 1 the CPU, 2 the AICA, 3 frame-buffer writes, 4 texture reads,
@@ -478,8 +478,9 @@ module aw_sys
 		.dbg(aica_dbg)
 	);
 
-	// FSCA
-	fsca_unit u_fsca (.clk, .rst(rst_core), .req(r_req[6]), .addr(r_addr), .ack(ack[6]), .rdata(rd[6]));
+	// area 6: FSCA's table is beside the CPU (sh4_fsca.sv); what still comes here (a write) is answered and does nothing
+	assign rd[6] = 32'd0;
+	always_ff @(posedge clk) ack[6] <= r_req[6] && !rst_core;
 
 	// ---------------------------------------------------------------- DMA engines
 	holly_ch2 #(.MAIN_BASE(MAIN_BASE), .VRAM_BASE(VRAM_BASE)) u_ch2 (

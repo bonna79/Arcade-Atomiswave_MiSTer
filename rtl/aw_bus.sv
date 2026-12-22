@@ -19,7 +19,7 @@
 //           0x10800000-0x10FFFFFF  the YUV converter (written words dropped)
 //           0x11000000-0x11FFFFFF  video memory over the texture path, 64 or 32 bits wide by SB_LMMODE0 (0x13...:
 //                                  SB_LMMODE1; 0x12... mirrors 0x10...)
-//   area 6  0x18000000-0x1BFFFFFF  FSCA's sine table (dev 6; rtl/sh4/int_pipe.sv FSCA_BASE)
+//   area 6  0x18000000-0x1BFFFFFF  FSCA's sine table (dev 6): its reads end at sh4_fsca.sv, beside the CPU
 // Anything else reads 0 and ignores writes. Register devices (dev 0-6) share r_*: r_req is held until the device
 // answers with r_ack (and r_rdata, the longword at r_addr & ~3, for a read). Every answer to the CPU is the aligned
 // longword with its bytes in their lanes; writes carry their strobes.

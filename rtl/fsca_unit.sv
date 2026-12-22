@@ -4,6 +4,8 @@
 // linear step between entries, rounded to nearest. Within about 2^-21 of the sine (the chip's own FSCA is within
 // about 2^-22; Flycast's measured table is not shipped). sin(0x8000 + j) = -sin(j), so sin(0x8000) is -0, as the chip's
 // table has it. A register device of aw_bus.sv: a read strobe, the answer six clocks later.
+// Not in the core since 2026-12-23: sh4_fsca.sv does this beside the CPU. The benches keep it (tb_bus.cpp's register
+// device, and what sh4_fsca.sv is compared with: sim/sh4/run_fsca.sh).
 `default_nettype none
 module fsca_unit (
 	input  logic        clk,

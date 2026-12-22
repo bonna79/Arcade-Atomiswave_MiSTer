@@ -127,7 +127,7 @@ where Flycast follows it) in its own bench, then put together in `rtl/aw_sys.sv`
 | Block | RTL | Checked by |
 |---|---|---|
 | The SH-4 on its own clock, its bus crossing into the system's | `cpu_bridge.sv`, `afifo.sv` | `sim/sys/tb_bus.cpp`: random singles and lines, writes posted, at nine clock ratios (the CPU at a third to three times the system's clock) |
-| The address map: DDR3 areas, register devices, the TA FIFO, FSCA's table | `aw_bus.sv`, `fsca_unit.sv` | the same bench; FSCA within 2^-20 of the sine |
+| The address map: DDR3 areas, register devices, the TA FIFO, FSCA's table | `aw_bus.sv`, `sh4_fsca.sv` (beside the CPU) | the same bench; FSCA within 2^-20 of the sine, every angle (`sim/sh4/run_fsca.sh`) |
 | Holly's registers and interrupts | `holly_sb.sv` | `sim/holly/tb_holly_sb.cpp` (37 checks) |
 | CH2 DMA into the TA FIFO or video memory (64- and 32-bit paths) | `holly_ch2.sv` | `tb_ch2.cpp` (303 checks) |
 | The cartridge board (MAME's decryption, EPR/MPR offsets, PIO) and its G1 DMA | `aw_cart.sv` | `tb_cart.cpp`: Flycast's code ported, 8 random images, 1,590 DMAs |

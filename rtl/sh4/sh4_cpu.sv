@@ -6,8 +6,8 @@
 
     The cache is the core's one bus master and keeps one transaction outstanding (it waits for each response), so the
     router is a remembered choice: P4 addresses (bits 31:29 = 111; the cache passes on only the peripheral registers)
-    go to sh4_periph, everything else - areas 0-7 through P0-P3 - out on I_BUS; the response comes back from where the
-    request went. Holly's interrupt level comes in on i_IRL, through the peripherals' INTC; no NMI.
+    go to sh4_periph, single reads of area 6 (FSCA's sine table) to sh4_fsca, everything else - areas 0-7 through
+    P0-P3 - out on I_BUS; the response comes back from where the request went. Holly's interrupt level comes in on i_IRL, through the peripherals' INTC; no NMI.
 */
 
 module sh4_cpu #(
@@ -163,16 +163,31 @@ sh4_periph u_periph (
 ////
 
 wire            sel_per = CORE_BUS.req_addr[31:29] == 3'b111;
-logic           to_per_q;           //the outstanding transaction went to the peripherals
+wire            sel_fsc = !sel_per && CORE_BUS.req_addr[28:26] == 3'd6 && !CORE_BUS.req_write && !CORE_BUS.req_burst;
+wire            sel_loc = sel_per || sel_fsc;
+logic           to_per_q;           //the outstanding transaction went to the peripherals or to the sine table
+logic           fsc_busy, fsc_valid;
+logic   [31:0]  fsc_rdata;          
+
+sh4_fsca u_fsca (
+    .clk                    (i_CLK                                  ),
+    .rst_n                  (i_RST_n                                ),
+    .req                    (i_CEN && CORE_BUS.req_valid && sel_fsc && !fsc_busy),
+    .i                      (CORE_BUS.req_addr[17:2]                ),
+    .busy                   (fsc_busy                               ),
+    .valid                  (fsc_valid                              ),
+    .rdata                  (fsc_rdata                              ),
+    .take                   (to_per_q && CORE_BUS.rsp_ready         )
+);
 
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) to_per_q <= 1'b0;
-    else if(i_CEN && CORE_BUS.req_valid && CORE_BUS.req_ready) to_per_q <= sel_per;
+    else if(i_CEN && CORE_BUS.req_valid && CORE_BUS.req_ready) to_per_q <= sel_loc;
 end
 
 assign  PER_BUS.req_valid    = CORE_BUS.req_valid && sel_per;
-assign  I_BUS.req_valid      = CORE_BUS.req_valid && !sel_per;
-assign  CORE_BUS.req_ready   = sel_per ? PER_BUS.req_ready : I_BUS.req_ready;
+assign  I_BUS.req_valid      = CORE_BUS.req_valid && !sel_loc;
+assign  CORE_BUS.req_ready   = sel_loc ? (PER_BUS.req_ready && !fsc_busy) : I_BUS.req_ready;
 
 assign  PER_BUS.req_write    = CORE_BUS.req_write;   assign  I_BUS.req_write    = CORE_BUS.req_write;
 assign  PER_BUS.req_size     = CORE_BUS.req_size;    assign  I_BUS.req_size     = CORE_BUS.req_size;
@@ -186,8 +201,8 @@ assign  PER_BUS.req_dack_ch  = 1'b0;                 assign  I_BUS.req_dack_ch  
 assign  PER_BUS.req_saddr    = 1'b0;                 assign  I_BUS.req_saddr    = CORE_BUS.req_saddr;
 assign  PER_BUS.req_pairs    = 1'b0;                 assign  I_BUS.req_pairs    = CORE_BUS.req_pairs;
 
-assign  CORE_BUS.rsp_valid   = to_per_q ? PER_BUS.rsp_valid : I_BUS.rsp_valid;
-assign  CORE_BUS.rsp_rdata   = to_per_q ? PER_BUS.rsp_rdata : I_BUS.rsp_rdata;
+assign  CORE_BUS.rsp_valid   = to_per_q ? (PER_BUS.rsp_valid || fsc_valid) : I_BUS.rsp_valid;
+assign  CORE_BUS.rsp_rdata   = to_per_q ? (fsc_valid ? fsc_rdata : PER_BUS.rsp_rdata) : I_BUS.rsp_rdata;
 assign  CORE_BUS.rsp_fault   = to_per_q ? PER_BUS.rsp_fault : I_BUS.rsp_fault;
 assign  CORE_BUS.rsp_two     = !to_per_q && I_BUS.rsp_two;
 assign  CORE_BUS.rsp_rdata2  = I_BUS.rsp_rdata2;
