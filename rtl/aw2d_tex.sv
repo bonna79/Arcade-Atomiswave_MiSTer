@@ -309,12 +309,17 @@ module aw2d_tex #(
     reg   [3:0] w_slot;
     assign      w_addr   = ck_q;
     assign      cb_ready = cb_need && ck_c_q && w_hit_q;
-    assign      cb_start = ck_v_q && !w_hit_q && !cb_loading && !clr;
-    assign      cb_nrdy  = ck_v_q && !ck_c_q && w_hit_q && ck_q == cb_naddr;
+    assign      cb_start = ck_v_q && !w_hit_q && !cb_loading && !clr && !cur_nw;
+    // (cb_naddr is steady from the clock before the core uses cb_nrdy, so it is compared a step ahead)
+    reg         nm_q;               // ck_q came from the hint and is cb_naddr
+    assign      cb_nrdy  = nm_q && w_hit_q;
     // the slot replaced: neither bank's (their pixels may still be on their way)
     wire  [3:0] cb_nx1   = cb_next + 4'd1, cb_nx2 = cb_next + 4'd2;
-    wire  [3:0] victim   = (cb_next != cb_cur[0] && cb_next != cb_cur[1]) ? cb_next :
-                           (cb_nx1  != cb_cur[0] && cb_nx1  != cb_cur[1]) ? cb_nx1 : cb_nx2;
+    // (registered: worked out in the grant's clock, the 16 tags lost their own write enables and took 500 more LUTs.
+    // It is a clock late, so no load starts in the clock after a bank took a slot, cur_nw; after a grant cb_loading
+    // holds the next one off far longer)
+    reg   [3:0] victim;
+    reg         cur_nw;
     always_comb begin
         w_hit  = cb_last && cb_tag[cb_ld] == ck_a;
         w_slot = cb_ld;
@@ -326,12 +331,17 @@ module aw2d_tex #(
         ck_v    <= cb_look || cb_hint;
         ck_c    <= cb_look;
         ck_q    <= ck_a;
+        nm_q    <= ck_v && !ck_c && ck_a == cb_naddr;
+        cur_nw  <= cb_ready || cb_ntake;
+        victim  <= (cb_next != cb_cur[0] && cb_next != cb_cur[1]) ? cb_next :
+                   (cb_nx1  != cb_cur[0] && cb_nx1  != cb_cur[1]) ? cb_nx1 : cb_nx2;
         ck_v_q  <= ck_v;
         ck_c_q  <= ck_c;
         w_hit_q <= w_hit;
         w_slot_q <= w_slot;
         if (rst || flush) begin
             cb_ok <= 16'd0; cb_loading <= 1'b0; cb_next <= 4'd0; cb_cur[0] <= 4'd0; cb_cur[1] <= 4'd0;
+            victim <= 4'd1; cur_nw <= 1'b0;
             ck_v <= 1'b0; ck_v_q <= 1'b0; ck_c <= 1'b0; ck_c_q <= 1'b0; w_hit_q <= 1'b0;
         end else begin
             if (cb_grant) begin
