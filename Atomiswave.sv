@@ -91,8 +91,9 @@ wire        fs_int = (ar == 2'd1) && (scale_sel != 3'd0) && (HDMI_WIDTH != 12'd0
 // Aspect ratio and Scale lines and video_freak, and the scandoubler (31 kHz VGA). The HDMI build keeps them.
 localparam CONF_STR = {
 	"Atomiswave;;",
-	"O[3],480i fields,Normal,Swapped;",
-	"O[6],480i flicker filter,On,Off;",
+	"O[2],Video,480i,240p;",
+	"D1O[3],480i fields,Normal,Swapped;",
+	"D1O[6],480i flicker filter,On,Off;",
 	"O[14],Flip screen,Off,On;",
 `ifndef MISTER_DEBUG_NOHDMI
 	"O[4],HDMI deinterlace,Weave,Bob;",
