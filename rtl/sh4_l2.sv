@@ -19,6 +19,9 @@
 //     stream walking down (a backward copy: Isuka's memmove, 8,400 DDR3 reads a field in its demo fight, each waiting
 //     for the last's seven lines above it): the eight lines that end at it are read (the first line's set's tags read
 //     first, S_DTAG), all behind the CPU's back, and the CPU's line, the last, is answered from here when they are in;
+//   - reading on: a line read that is found, with the line after it not here, has the eight lines from that one on read,
+//     all behind the CPU's back (its set's tags are read in the found line's lookup clock, the request goes out while
+//     the line is given). A walk up through memory then waits at most for the rest of a read under way;
 //   - the seven lines arrive behind the CPU's back (bk_act): once the CPU has its line, its next reads of main RAM
 //     are looked up and answered while the rest come in (56 answers, most of a DDR3 read's time again). Such a read
 //     changes nothing here (not even which way is replaced next); one that is not found, or is in the set the
@@ -92,7 +95,9 @@ module sh4_l2 #(
 	logic        nkill;                 // a token emptied the next line's set while its tags were read ahead
 	logic [28:0] f_addr;                // the bridge's request address (a fill reading down starts below the CPU's line)
 	logic [18:0] lb0, lb1;              // the first lines of the last two fills read ahead (0: none)
-	logic        dkill;                 // reading down: a token emptied the first line's set while its tags were read
+	logic [1:0]  pst;                   // reading on: 1 the next line's set's tags are out of their RAM, 2 they are in ptq
+	logic [18:0] ptq;
+	logic [18:0] p_line;                // ... the next line
 
 	logic        sw_on;
 	logic [10:0] sw_i;
@@ -170,6 +175,7 @@ module sh4_l2 #(
 	wire  [2:0]  f_word = (fk[5:3] == 3'd0) ? b_word + fk[2:0] : fk[2:0];
 	wire         go_ahead = r_burst && !off && (r_addr[23:5] <= 19'(19'h80000 - AL));
 	wire  [18:0] r_line = r_addr[23:5];
+	wire         go_on = r_burst && !off && !bk_act && (r_addr[23:5] < 19'(19'h80000 - AL));     // (a line found)
 	wire         go_down = r_burst && !off && (r_line >= 19'(AL - 1)) &&
 	                       ((lb0 != 19'd0 && r_line == lb0 - 19'd1) || (lb1 != 19'd0 && r_line == lb1 - 19'd1));
 	wire  [10:0] tok_set = tok_idx[10:0];
@@ -237,13 +243,15 @@ module sh4_l2 #(
 		t_we = fsm_tw;
 		tok_take = 1'b0;
 		if (sw_on) begin t_we = 1'b1; t_wa = sw_i; t_wd = 19'd0; tok_take = tok_valid; end
-		else if (!fsm_tw && tok_valid) begin tok_take = 1'b1; t_we = !tok_all; t_wa = tok_set; t_wd = 19'd0; end
+		// (a token waits while tags are read here to be written back later: a lookup, reading down, reading on)
+		else if (!fsm_tw && tok_valid && st != S_LOOK && st != S_DTAG && st != S_DGO && pst == 2'd0) begin tok_take = 1'b1; t_we = !tok_all; t_wa = tok_set; t_wd = 19'd0; end
 		// the tags read: the request's set as it is taken (or looked up again); else, during a fill of eight lines,
 		// the next line's set
 		if (rd_front) t_ra = C.req_addr[15:5];
 		else if (st == S_RELOOK) t_ra = r_set;
 		else if (st == S_DTAG) t_ra = b_base[10:0];
 		else if (rx && ahead) t_ra = n_line[10:0];
+		else if (st == S_LOOK) t_ra = r_set + 11'd1;
 		else t_ra = r_set;
 		// the data read: the longword asked for as the request is taken, then the next to give. Both next longwords
 		// (the CPU takes the one given this clock, or not) are formed before h_took, which only picks one: h_took comes
@@ -374,6 +382,8 @@ module sh4_l2 #(
 				else if (hit)
 				begin
 					hw <= hway;
+					if (go_on) pst <= 2'd1;
+					p_line <= r_line + 19'd1;
 					hn <= 4'(h_took);
 					st <= (r_burst || !h_took) ? S_HIT : S_IDLE;
 				end
@@ -382,7 +392,6 @@ module sh4_l2 #(
 					// reading down: the first line's set's tags first
 					st <= S_DTAG;
 					b_base <= r_line - 19'(AL - 1); b_word <= 3'd0;
-					dkill <= 1'b0;
 				end
 				else
 				begin
@@ -402,23 +411,37 @@ module sh4_l2 #(
 			begin
 				hn <= hn + 4'(h_took);
 				if (h_took && hn == (r_pairs ? 4'd3 : r_burst ? 4'd7 : 4'd0)) st <= S_IDLE;
+				// reading on (a line takes four clocks at least: this is over before the next request)
+				ptq <= t_q;
+				if (pst == 2'd1) pst <= 2'd2;
+				if (pst == 2'd2)
+				begin
+					logic [1:0] ph;
+					ph = t_hit(ptq, p_line[18:11]);
+					pst <= 2'd0;
+					if (!ph[1])
+					begin
+						f_valid <= 1'b1; f_burst <= 1'b1; f_addr <= {r_addr[28:24], p_line, 5'd0}; r_size <= 2'd3;
+						n <= 7'(8 * AL); filling <= 1'b1; sfill <= 1'b0; fk <= 6'd0; taint <= 1'b0; nkill <= 1'b0; nt_ok <= 1'b0;
+						ahead <= 1'b1; bk_act <= 1'b1;
+						b_base <= p_line; b_word <= 3'd0;
+						way <= t_vic(ptq); tw <= t_drop(ptq, t_vic(ptq));
+					end
+				end
 			end
 			S_RSP: ;                            // (the answers: below)
 			S_WAITB: if (!bk_act) st <= S_RELOOK;
 			S_DTAG:
 			begin
-				if (tok_one && tok_set == b_base[10:0]) dkill <= 1'b1;
 				st <= S_DGO;
 			end
 			S_DGO:
 			begin
 				// the eight lines ending at the CPU's, all behind its back; it waits (S_WAITB) and looks its line up again
-				logic [18:0] dx;
 				logic [1:0]  dh;
-				dx = (dkill || (tok_one && tok_set == b_base[10:0])) ? 19'd0 : t_q;
-				dh = t_hit(dx, b_base[18:11]);
-				way <= dh[1] ? dh[0] : t_vic(dx);
-				tw <= dh[1] ? dx : t_drop(dx, t_vic(dx));
+				dh = t_hit(t_q, b_base[18:11]);
+				way <= dh[1] ? dh[0] : t_vic(t_q);
+				tw <= dh[1] ? t_q : t_drop(t_q, t_vic(t_q));
 				f_valid <= 1'b1; f_burst <= 1'b1; f_addr <= {r_addr[28:24], b_base, 5'd0}; r_size <= 2'd3;
 				n <= 7'(8 * AL); filling <= 1'b1; sfill <= 1'b0; fk <= 6'd0; taint <= 1'b0; nkill <= 1'b0; nt_ok <= 1'b0;
 				ahead <= 1'b1; bk_act <= 1'b1;
@@ -463,12 +486,12 @@ module sh4_l2 #(
 		if (!cpu_rst_n)
 		begin
 			if (rxf) begin sw_on <= 1'b1; sw_i <= 11'd0; end                        // lines half written: all out
-			st <= S_IDLE; f_valid <= 1'b0; o_valid <= 1'b0; wb <= 3'd0; u_pend <= 1'b0; filling <= 1'b0; ahead <= 1'b0;
+			st <= S_IDLE; pst <= 2'd0; f_valid <= 1'b0; o_valid <= 1'b0; wb <= 3'd0; u_pend <= 1'b0; filling <= 1'b0; ahead <= 1'b0;
 			bk_act <= 1'b0;
 		end
 		if (rst)
 		begin
-			st <= S_IDLE; f_valid <= 1'b0; o_valid <= 1'b0; wb <= 3'd0; u_pend <= 1'b0; filling <= 1'b0; ahead <= 1'b0;
+			st <= S_IDLE; pst <= 2'd0; f_valid <= 1'b0; o_valid <= 1'b0; wb <= 3'd0; u_pend <= 1'b0; filling <= 1'b0; ahead <= 1'b0;
 			sw_on <= 1'b1; sw_i <= 11'd0; taint <= 1'b0; kill <= 1'b0; dis_q <= 1'b0; sfill <= 1'b0;
 			bk_act <= 1'b0; nt_ok <= 1'b0; tconf <= 1'b0; lb0 <= 19'd0; lb1 <= 19'd0;
 		end

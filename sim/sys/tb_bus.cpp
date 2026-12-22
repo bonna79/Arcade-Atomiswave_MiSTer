@@ -308,6 +308,38 @@ int main(int argc, char **argv)
 				for (int j = 0; j < 8; j++) cpuClock();
 			}
 		}
+		if (l2mode && rnd() % 24 == 0)
+		{
+			// reading on and down against another master's write: the cache reads a set's tags before it writes them
+			// back with a new line's, so a token for the other line of that set must not fall in between. w: that line,
+			// here and written by the other; x: the line whose read makes the cache read on (x is here, x + 1 is not) or
+			// down (the line after x was the last fill's first)
+			auto rdLine = [&](u32 la) {
+				putReq(false, 2, true, la, 0, 0);
+				for (int j = 0; j < 8; j++) { const u32 d = getRsp(); checkRead(la + 4 * j, d, modelRead(la + 4 * j), "line by a write"); }
+			};
+			auto wait = [&](int c) { for (int j = 0; j < c; j++) cpuClock(); };
+			const bool down = rnd() & 1;
+			const u32 x = 0x8C000000 | ((rnd() % 0x70000 + 16) << 5);
+			const u32 w = (down ? x - 7 * 32 : x + 32) ^ ((1 + rnd() % 7) << 16);
+			if (!down)
+			{
+				for (int j = 0; j < 8; j++) { const u32 d = rnd(); modelWrite(x + 4 * j, d, 0xf); putReq(true, 2, true, x + 4 * j, d, 0xf); }
+				getRsp();
+			}
+			rdLine(w); wait(200);
+			if (down) { rdLine(x + 32); wait(200); }
+			u64 wb; int wd;
+			where(w, wb, wd);
+			pokeAt = wb & ~7ull; pokeRun = 0; pokeIn = rnd() % 10;
+			wait(rnd() % 40);
+			rdLine(x);
+			while (pokeIn >= 0) cpuClock();
+			{ const u64 s0 = sysClocks; while (sysClocks < s0 + 4) cpuClock(); }
+			putReq(false, 2, false, 0xA0000000, 0, 0); getRsp();
+			wait(200);
+			rdLine(w);
+		}
 		const bool cacheable = kd == K_DDR || kd == K_ROM || kd == K_TA || kd == K_YUV;
 		const int op = rnd() % 4;
 		nTrans++;
