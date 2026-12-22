@@ -1106,7 +1106,9 @@ module holly_pvr
 	// blank holds back the swap, so a picture ready by then waited a whole field more (Hokuto no Ken's cut scenes on
 	// the board, 2026-12-22: 55 to 85% of a field a parity, every second one ran over). A first parity starts at a
 	// blank and the second takes about as long, so it fits if the first took under half a field (655,360 clocks of
-	// 1,351,350). Else the next blank chooses: the new picture if there is one, or this parity.
+	// 1,351,350). Else the next blank chooses: the new picture if there is one, or this parity. After a drawing of
+	// about a field or more (1,310,720) it starts at once as before: that one ran over the blank already, and waiting
+	// for another left most pictures with one parity (tb_pvr -loop2, Dolphin Blue's heaviest scene with a slow memory).
 	logic       half_long;
 	wire  go_m = !vbl_start && !rendering && !c_start && !built_p240 && have_shown && !have_pend && need != 2'b00
 		&& !half_long && !copy_mode && !snap_busy && !pal_busy && !go_r;                    // between blanks: the parity left over
@@ -1121,7 +1123,7 @@ module holly_pvr
 			if (!c_busy && !c_start && fbw_idle && rw_idle)
 			begin
 				rendering <= 1'b0; rtt_job <= 1'b0;
-				if (!rtt_job) begin rclk_last <= rclk; half_long <= rclk[23:17] >= 7'd5; end
+				if (!rtt_job) begin rclk_last <= rclk; half_long <= rclk[23:17] >= 7'd5 && rclk[23:17] < 7'd10; end
 			end
 		end
 		if (vbl_start && rendering) lates <= lates + 8'd1;   // (wraps: Atomiswave.sv's speed monitor counts its steps)
