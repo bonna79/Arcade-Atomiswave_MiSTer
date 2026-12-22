@@ -151,23 +151,26 @@ module aw2d_core #(
     reg          msrc, sres;                // (sres: the drawn tile's)
     reg          tr_uns;                    // a translucent entry arrived farther than the one before it: not in order
     reg  [31:0]  lastk;                     // (they arrive last first, so in order means each no farther than the last)
-    wire         tr_last_uns = fe > f_op && lm_data[31:0] > lastk;
+    wire         k_gt  = lm_data[31:0] > lastk;         // (either list: farther or nearer than the entry before)
+    wire         tr_last_uns = fe > f_op && k_gt;
     reg   [1:0]  md;                        // S_MRD: 0 run 1's head, then run 2's; 1 run 2's; 2 run 1's next; 3 run 2's next
     reg  [60:0]  ha, hb;
     wire [60:0]  mq    = msrc ? ent2_q : ent_q;
     // 2026-12-22: the opaque entries are sorted too, near to far by their nearest depth, so that the early depth check
     // passes over what lies behind (Dolphin Blue's heaviest fields draw each place's opaque surfaces 4.5 times over):
     // after the translucent ones and only while the drawing still has the tile before (when it waits, the last whole
-    // pass's order is as good: each pass leaves a stable, better one). The picture is the same: the tests are "greater"
-    // or "greater or equal" with the depth written (else [61]), and polygons with the same nearest depth (the same
-    // polygon drawn again, flat pictures at one depth) keep the game's order.
+    // pass's order is as good: each pass leaves a stable, better one). The tests are "greater" or
+    // "greater or equal" with the depth written (else [61]), so the nearest pixel wins in any order; polygons with the
+    // same nearest depth (the same polygon drawn again, flat pictures at one depth) keep the game's order. Only a pixel
+    // where two polygons of different nearest depths have exactly the same depth could change its winner: none in the
+    // 750 game fields of the bench.
     // The range being sorted: the translucent entries far to near, then the opaque ones near to far (sop)
     reg  [10:0]  s_lo, s_hi;
     reg          sop, tr_need;            // (tr_need: the translucent ones are still to be sorted)
     reg          f_osres, osres;            // the memory the opaque entries are in, as f_sres and sres
-    reg  [31:0]  lasto;
     reg          op_uns, op_bad;            // the opaque entries are not in order; one has a test that needs the game's order
-    wire         takeA = (ma_ < mae) && (mb_ >= mbe || !(sop ? hb[31:0] > ha[31:0] : hb[31:0] < ha[31:0]));
+    wire         hb_first = (hb[31:0] ^ {32{sop}}) < (ha[31:0] ^ {32{sop}});     // (sop: hb > ha)
+    wire         takeA = (ma_ < mae) && (mb_ >= mbe || !hb_first);
     wire [10:0]  m_cnt = s_hi - s_lo;
     wire [11:0]  mi_w  = {1'b0, mi} + {1'b0, mw};
     wire [11:0]  mi_2w = {1'b0, mi} + {mw, 1'b0};
@@ -1078,7 +1081,7 @@ module aw2d_core #(
                     f_opc    <= lm_data[10:0];
                     f_cnt    <= (n_sum > 12'd1535) ? 11'd1535 : n_sum[10:0];
                     tr_uns   <= 1'b0;
-                    f_sres   <= 1'b0; f_osres <= 1'b0; op_uns <= 1'b0; op_bad <= 1'b0; lasto <= 32'hFFFFFFFF;
+                    f_sres   <= 1'b0; f_osres <= 1'b0; op_uns <= 1'b0; op_bad <= 1'b0; lastk <= 32'hFFFFFFFF;
                     tr_ptr   <= lm_data[55:32] + 24'd1536 - {13'd0, lm_data[26:16]};
                     la       <= (lm_data[10:0] == 11'd0) ? lm_data[55:32] + 24'd1536 - {13'd0, lm_data[26:16]} : lm_data[55:32];
                     if (n_sum == 12'd0) begin f_op <= fbase; f_all <= fbase; fs <= F_RDY; end
@@ -1099,8 +1102,9 @@ module aw2d_core #(
                 if (lm_ack) lm_req <= 1'b0;
                 if (lm_valid) begin
                     ent_we <= 1'b1; ent_wd <= lm_data[60:0];
-                    if (fe >= f_op) begin lastk <= lm_data[31:0]; if (tr_last_uns) tr_uns <= 1'b1; end
-                    if (fe < f_op) begin lasto <= lm_data[31:0]; if (lm_data[31:0] > lasto) op_uns <= 1'b1; if (lm_data[61]) op_bad <= 1'b1; end
+                    lastk <= lm_data[31:0];
+                    if (tr_last_uns) tr_uns <= 1'b1;
+                    if (fe < f_op) begin if (k_gt) op_uns <= 1'b1; if (lm_data[61]) op_bad <= 1'b1; end
                     ent_wa <= (fe < f_op) ? fe : f_all + f_op - 11'd1 - fe;
                     fe <= fe + 11'd1;
                     la <= (fe + 11'd1 == f_op) ? tr_ptr : la + 24'd1;
