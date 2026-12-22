@@ -2128,8 +2128,9 @@ assign          ma_mv_hold = exma.valid && exma.fpu_op == FOP_INT && fpu_wbmv(ex
 //(worked out for SZ 0 and SZ 1, id_sz choosing last: it was in series before the compares, 2026-12-22. The store's own
 //register, s, as {st_fbank, st_fidx} above)
 wire    [1:0]   bg_hz_sz /* synthesis keep */;
+genvar z;
 generate
-for(genvar z = 0; z < 2; z++) begin : g_bghz
+for(z = 0; z < 2; z = z + 1) begin : g_bghz
     wire            sz = z != 0;
     wire    [4:0]   s  = sz ? {fpscr_r[21] ^ ifid.inst[4], ifid.inst[7:5], ifid.inst[3:0] == 4'hB ? !split_q : split_q}
                             : {fpscr_r[21], ifid.inst[7:4]};
