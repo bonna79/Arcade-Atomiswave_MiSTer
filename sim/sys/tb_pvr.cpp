@@ -4,7 +4,7 @@
 // stream (as the CH2 DMA's, or with -cpu as the CPU's 32-byte blocks), STARTRENDER; then two fields are drawn (480i: both
 // row parities) and the frame buffer is written out and compared with the tile core bench's picture of the same dump.
 // Also checked: the end-of-list and render-done interrupts, and the background colour fetched from video memory against
-// the dump's first vertex. -again: a second picture right behind the first; -loop, -ahead: pictures a field (see below).
+// the dump's first vertex. -again: a second picture right behind the first; -loop, -ahead, -pace: pictures a field (see below).
 // -rtt: then a render to texture (FB_W_SOF1 bit 24): its render done raised, the game's picture still the one shown, and
 // (with -ref) the picture drawn into video memory: 565 whole at 0x400000, rows 2048 bytes apart, then 4444 clipped to
 // 512 x 401, every pixel against the reference picture, those outside the clip untouched; the frame buffer kept.
@@ -224,7 +224,7 @@ int main(int argc, char **argv)
 	const char *ref = nullptr;
 	bool viaCpu = false, p240 = false, again = false, idle = false, palAfter = false, srLate = false, rtt = false;
 	int elasticT = 0;
-	int loopN = 0, loopHalf = 0, aheadN = 0, pipeN = 0;
+	int loopN = 0, loopHalf = 0, aheadN = 0, pipeN = 0, paceN = 0, pacePct = 100;
 	for (int i = 3; i < argc; i++)
 	{
 		if (!strcmp(argv[i], "-ref")) ref = argv[++i];
@@ -236,6 +236,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-loop")) loopN = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-ahead")) aheadN = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-pipe")) pipeN = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "-pace")) { paceN = atoi(argv[++i]); pacePct = atoi(argv[++i]); }
 		else if (!strcmp(argv[i], "-loop2")) { loopN = atoi(argv[++i]); loopHalf = 1; }
 		else if (!strcmp(argv[i], "-cpu")) viaCpu = true;
 		else if (!strcmp(argv[i], "-p240")) p240 = true;
@@ -432,6 +433,40 @@ int main(int argc, char **argv)
 			" no end of list %u, stream stuck %u, late %u; parities drawn %u + %u, their pictures apart up to %u\n", argv[1],
 			pipeN, total, gaps, gapMax, noDone, noEol, slowStream, (t->dbg[3] >> 16) & 0xff, parDrawn[0], parDrawn[1], parApart);
 		return (noDone || noEol || slowStream) ? 1 : 0;
+	}
+	if (paceN)
+	{
+		// -pace n pct: n pictures from a game whose own work on one takes pct% of a field, give or take a quarter, and
+		// which goes on once the last one is shown (its STARTRENDER falls anywhere in the field: Dolphin Blue).
+		// Counted: the fields a picture stays, and the drawings that ran over a blank.
+		reg(true, 0x044, 0x800005);
+		u32 rng = 4711, noDone = 0;
+		auto pic = [] { return t->dbg[0] & 0xff; };
+		auto lateN = [] { return (t->dbg[3] >> 16) & 0xff; };
+		u64 c0 = 0, wait = 0; u32 l0 = 0;
+		for (int f = 0; f < paceN; f++)
+		{
+			const u64 t0 = clocks;
+			const u32 p0 = pic(), d0 = evSeen[2];
+			reg(true, 0x050, (f & 1) ? 0x06A000 : 0x46A000);
+			reg(true, 0x054, ((f & 1) ? 0x06A000 : 0x46A000) + 0x500);
+			reg(true, 0x060, (f & 1) ? 0x46A000 : 0x06A000);
+			reg(true, 0x014, 1);
+			reg(true, 0x144, 0x80000000);
+			stream();
+			while (pic() == p0 && clocks - t0 < 8000000) tick();
+			if (f >= 2) wait += clocks - t0;
+			if (pic() == p0 || evSeen[2] == d0) noDone++;
+			if (f == 1) { c0 = clocks; l0 = lateN(); }
+			rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+			const u64 work = (u64)1351350 * pacePct / 100 * (75 + rng % 51) / 100;
+			while (clocks - t0 < work) tick();
+		}
+		printf("%s: -pace %d pictures at %d%%: %.2f fields a picture, shown %.2f fields after its STARTRENDER, %u ran over a blank, not shown %u;"
+			" the parities' pictures apart up to %u\n", argv[1], paceN, pacePct, (double)(clocks - c0) / 1351350 / (paceN - 2),
+			(double)wait / 1351350 / (paceN - 2),
+			(lateN() - l0) & 0xff, noDone, parApart);
+		return noDone ? 1 : 0;
 	}
 	if (aheadN)
 	{

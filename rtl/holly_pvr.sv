@@ -1080,10 +1080,10 @@ module holly_pvr
 	// A picture is drawn once, as the chip renders it once, then the frame buffer holds it (drawn on every field, a
 	// picture the game leaves up while it loads the next scene's textures came out with those textures). 480i: the
 	// rows of both parities, the coming field's first at the vertical blank; the other parity's follow as soon as
-	// those are done if no new picture waits, else at a later blank. Which parities are still missing is kept: when a
-	// field's drawing ran past a blank, the next start used to be two fields on, the same parity again, and the other
-	// parity's rows kept an old picture for as long as that went on (Metal Slug 6's demo on the board). 240p: two
-	// draws at two blanks (the rows written are shown from the draw after).
+	// those are done if no new picture waits and they fit in the field (half_long), else at a later blank. Which
+	// parities are still missing is kept: when a field's drawing ran past a blank, the next start used to be two fields
+	// on, the same parity again, and the other parity's rows kept an old picture for as long as that went on (Metal
+	// Slug 6's demo on the board). 240p: two draws at two blanks (the rows written are shown from the draw after).
 	// At a blank with both parities to draw, the one whose rows hold the older picture goes first, the coming field's
 	// when they hold the same: a draw longer than a field with a new picture waiting at every blank drew the coming
 	// field's parity every time, and the other parity's rows kept a picture seconds old (Dolphin Blue's demo on the
@@ -1102,8 +1102,14 @@ module holly_pvr
 	wire  go_v = vbl_start && !rendering && need_v != 2'b00 && !copy_mode && !snap_busy && !pal_busy;
 	// a render to texture's parity: between blanks, before a parity left over
 	wire  go_r = !vbl_start && !rendering && !c_start && rtt_need != 2'b00 && !snap_busy && !pal_busy;
+	// The parity left over is drawn between blanks only if it ends before the next one: a drawing that runs over a
+	// blank holds back the swap, so a picture ready by then waited a whole field more (Hokuto no Ken's cut scenes on
+	// the board, 2026-12-22: 55 to 85% of a field a parity, every second one ran over). A first parity starts at a
+	// blank and the second takes about as long, so it fits if the first took under half a field (655,360 clocks of
+	// 1,351,350). Else the next blank chooses: the new picture if there is one, or this parity.
+	logic       half_long;
 	wire  go_m = !vbl_start && !rendering && !c_start && !built_p240 && have_shown && !have_pend && need != 2'b00
-		&& !copy_mode && !snap_busy && !pal_busy && !go_r;                                  // between blanks: the parity left over
+		&& !half_long && !copy_mode && !snap_busy && !pal_busy && !go_r;                    // between blanks: the parity left over
 	assign rtt_held = rtt_need != 2'b00 || rtt_job || rtt_new;
 	logic [3:0] rtts;                   // render to texture parities drawn (debug)
 	always_ff @(posedge clk)
@@ -1112,7 +1118,11 @@ module holly_pvr
 		if (rendering)
 		begin
 			rclk <= rclk + 24'd1;
-			if (!c_busy && !c_start && fbw_idle && rw_idle) begin rendering <= 1'b0; rtt_job <= 1'b0; if (!rtt_job) rclk_last <= rclk; end
+			if (!c_busy && !c_start && fbw_idle && rw_idle)
+			begin
+				rendering <= 1'b0; rtt_job <= 1'b0;
+				if (!rtt_job) begin rclk_last <= rclk; half_long <= rclk[23:17] >= 7'd5; end
+			end
 		end
 		if (vbl_start && rendering) lates <= lates + 8'd1;   // (wraps: Atomiswave.sv's speed monitor counts its steps)
 		if (swap_now) begin need <= 2'b11; pic <= pic + 8'd1; end
@@ -1153,7 +1163,7 @@ module holly_pvr
 		begin
 			rendering <= 1'b0; fields <= '0; lates <= '0; wpar <= 1'b1; dpar <= 1'b0; need <= 2'b00;
 			pic <= 8'd0; dpic[0] <= 8'd0; dpic[1] <= 8'd0;
-			rtt_job <= 1'b0; rtt_need <= 2'b00; rtts <= 4'd0;
+			rtt_job <= 1'b0; rtt_need <= 2'b00; rtts <= 4'd0; half_long <= 1'b0;
 		end
 	end
 
