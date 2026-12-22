@@ -2912,7 +2912,7 @@ always_comb begin
                                 (ex_a[15:8] == ex_b[15:8]) || (ex_a[7:0] == ex_b[7:0]);
         default:     ceu_rest = 1'b0;
     endcase
-    if(arith_t_we && !ar_late) t_ex_rest_c = arith_t_value;
+    if(arith_t_we && !ar_late) t_ex_rest_c = ex_a == 32'd1;     //(only DT's is not late: a - 1 is 0)
     else if(shift_t_we) t_ex_rest_c = shift_t_value;
     else if(ceu_t_we)   t_ex_rest_c = ceu_rest;
     else if(div_t_we)   t_ex_rest_c = div_t_value;
@@ -3003,7 +3003,8 @@ wire            l_is_data_agu = idex_is_data_agu || ma_second_access_agu; //AGU-
 //Early branch target on the AGU (see br_spec): the base leg carries the target base
 //(0 / Rn with lanes / PR / SPC, loaded by ID like a data EA) and the addend gate adds
 //the immediate for the PC-relative and BRAF/BSRF forms. AGU-cluster copy of br_spec.
-wire            br_spec_agu   = (br_mode_agu == 2'd1 ||
+//(EARLY_TGT = 0: a constant 0, said here because its registers are preserved ones and stayed in the address's way, 2026-12-22)
+wire            br_spec_agu   = EARLY_TGT && (br_mode_agu == 2'd1 ||
                                  (br_mode_agu == 2'd2 &&  r_t_agu) ||
                                  (br_mode_agu == 2'd3 && !r_t_agu)) && (!idex_br_dslot_agu || ifid_valid_agu);
 wire            use_base_agu  = l_is_data_agu || br_spec_agu;          //i_USE_BASE: data EA / 2nd access / early target
@@ -3052,7 +3053,7 @@ always_comb begin
     endcase
 end
 wire            l_is_data_idx = idex_is_data_idx || ma_second_access_idx;
-wire            br_spec_idx   = (br_mode_idx == 2'd1 ||
+wire            br_spec_idx   = EARLY_TGT && (br_mode_idx == 2'd1 ||
                                  (br_mode_idx == 2'd2 &&  r_t_idx) ||
                                  (br_mode_idx == 2'd3 && !r_t_idx)) && (!idex_br_dslot_idx || ifid_valid_idx);
 wire            use_base_idx  = l_is_data_idx || br_spec_idx;
@@ -5283,8 +5284,8 @@ end
 //when leaving MA. The newest write wins when several land the same edge: a redirect's resync, then RTE's SSR.T (it
 //deposits at its own EX exit: the manual orders the restore before the delay slot, sw manual 8.2.53 p.241), EX's T,
 //MA's, the drain's.
-//2026-12-05: the choice made in the order the writers' values arrive. An EX magnitude compare's T (t_mag) is chosen
-//last, at the register; before it EX's other T or an FCMP's (t_pre), which come late too; before them the rest (t_base).
+//2026-12-05: the choice made in the order the writers' values arrive: EX's T (t_mag, t_ex_rest) last, at the register;
+//before it the rest (t_base).
 wire            t_rte    = ex_advance && idex.event_rte;
 wire            t_ex_we  = !i_REDIRECT_VALID && !t_rte && ex_advance && alu_t_we && !ar_late;
 wire            t_ar_we  = !i_REDIRECT_VALID && !t_rte && ex_advance && ar_late;
@@ -5313,7 +5314,7 @@ logic           arq_we, arq_t;     //the adder's T due (ar_late), a clock after 
 //fixed at 0 and 1 (rail {mc, acc}), from the early terms, and the two pick the rail in one LUT at the end. Exact
 //whatever else is late: the rail picked is the one made with the true values (Shannon), the same expressions as the
 //originals, which stay for everything else; sim-checked below against them every clock.
-logic   [3:0]   rl_t_pre, rl_t_mag_we, rl_ifid_ld, rl_pair_serve;
+logic   [3:0]   rl_t_base, rl_t_ex_we, rl_ifid_ld, rl_pair_serve;
 genvar g_rl;   //(Quartus 17: a generate region, the genvar outside it)
 generate for(g_rl = 0; g_rl < 4; g_rl = g_rl + 1) begin : g_adv_rail
     localparam MC = (g_rl >= 2), ACC = (g_rl % 2 == 1);    //rail g_rl = {mc, acc} (1-bit compares)
@@ -5338,29 +5339,28 @@ generate for(g_rl = 0; g_rl < 4; g_rl = g_rl + 1) begin : g_adv_rail
     (* keep *) wire pair_serve_r = pair_ready && !i_REDIRECT_VALID && !wb_fault_kill && !redir_eff_r &&
                                    (!ifid.valid || id_consume_r);
     wire t_rte_r   = ex_advance_r && idex.event_rte;
-    wire t_ex_we_r = !i_REDIRECT_VALID && !t_rte_r && ex_advance_r && alu_t_we && !ar_late;
+    (* keep *) wire t_ex_we_r = !i_REDIRECT_VALID && !t_rte_r && ex_advance_r && alu_t_we && !ar_late;
     wire t_ma_we_r = MC && exma.valid && !exma.fault && !wb_fault_pending && ma_result.t_we;
-    wire t_base_r  = i_REDIRECT_VALID ? i_SR[0] : t_rte_r ? i_SSR[0] :
+    (* keep *) wire t_base_r  = i_REDIRECT_VALID ? i_SR[0] : t_rte_r ? i_SSR[0] :
                      (t_ma_we_r && exma.mem_op == MEM_RMW) ? rmw_t :
                      (t_ma_we_r && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst) && ma_pr) ? dpu_t :
                      fcq_we ? fcq_t : arq_we ? arq_t :
                      (!exma.valid && !mawb.valid) ? i_SR[0] : r_t;
-    (* keep *) wire t_pre_r    = t_ex_we_r ? t_ex_rest : t_base_r;
-    (* keep *) wire t_mag_we_r = t_ex_we_r && cmp_mag;
     assign rl_ifid_ld[g_rl]    = ifid_ld_r;
     assign rl_pair_serve[g_rl] = pair_serve_r;
-    assign rl_t_pre[g_rl]      = t_pre_r;
-    assign rl_t_mag_we[g_rl]   = t_mag_we_r;
+    assign rl_t_base[g_rl]     = t_base_r;
+    assign rl_t_ex_we[g_rl]    = t_ex_we_r;
 end endgenerate
 wire    [1:0]   adv_late = {ma_complete, ex_data_req_accept};
 assign  ifid_ld_dat    = rl_ifid_ld[adv_late];
 assign  pair_serve_dat = rl_pair_serve[adv_late];
 assign  ifid_ld_hz     = rl_ifid_ld[adv_late];
 assign  pair_serve_hz  = rl_pair_serve[adv_late];
-//T: the rails pick t_pre and t_mag_we; t_mag (EX's own late compare) stays last, at the register.
-(* keep *) wire t_pre    = rl_t_pre[adv_late];
-(* keep *) wire t_mag_we = rl_t_mag_we[adv_late];
-wire            r_t_d    = t_mag_we ? t_mag : t_pre;
+//T: the rails pick whether EX writes it and what it is if not; both of EX's own values (t_mag, t_ex_rest) come in the
+//register's one gate (2026-12-22: t_ex_rest went through two gates more).
+(* keep *) wire t_base_l = rl_t_base[adv_late];
+(* keep *) wire t_we_l   = rl_t_ex_we[adv_late];
+wire            r_t_d    = t_we_l ? (cmp_mag ? t_mag : t_ex_rest) : t_base_l;
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin
         r_t     <= 1'b0;   //reset matches SR.T = 0
