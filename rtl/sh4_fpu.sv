@@ -98,6 +98,10 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 	logic        xs, ys;
 	logic signed [10:0] xe, ye;
 	logic [50:0] xm, ym;
+	logic [5:0]  sh;                    // xe - ye, 51 at most: registered with them (2026-12-22)
+	function automatic logic [5:0] sat51(input logic signed [10:0] d);
+		sat51 = d > 11'sd51 ? 6'd51 : d[5:0];
+	endfunction
 	// division and square root
 	logic [5:0]  it;
 	logic [23:0] dq;                    // the dividend's significand mb
@@ -271,6 +275,7 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 								xs <= as_; xe <= {3'd0, A.e}; xm <= {1'b0, A.m, 26'd0};
 								ys <= B.s; ye <= {3'd0, B.e}; ym <= {1'b0, B.m, 26'd0};
 							end
+							sh <= B.e >= A.e ? sat51(11'(B.e) - 11'(A.e)) : sat51(11'(A.e) - 11'(B.e));
 							nx = S_ALIGN;
 						end
 						FMUL, FMAC: begin
@@ -305,10 +310,13 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 								if (!B.zero && $signed(11'(B.e)) > $signed(11'(C.e) + 11'(A.e) - 11'sd126)) begin
 									xs <= B.s; xe <= 11'(B.e); xm <= {1'b0, B.m, 26'd0};
 									ys <= ps; ye <= pe; ym <= pm;
+									// (both exponents the product can have, its top bit choosing last)
+									sh <= pr[47] ? sat51(11'(B.e) - (11'(C.e) + 11'(A.e) - 11'sd126)) : sat51(11'(B.e) - (11'(C.e) + 11'(A.e) - 11'sd127));
 									nx = S_ALIGN;
 								end else begin
 									xs <= ps; xe <= pe; xm <= pm;
 									ys <= B.s; ye <= B.zero ? -11'sd512 : 11'(B.e); ym <= {1'b0, B.m, 26'd0};
+									sh <= B.zero ? 6'd51 : pr[47] ? sat51(11'(C.e) + 11'(A.e) - 11'sd126 - 11'(B.e)) : sat51(11'(C.e) + 11'(A.e) - 11'sd127 - 11'(B.e));
 									if (B.zero || $signed(11'(C.e) + 11'(A.e) - 11'sd127) > $signed(11'(B.e))) nx = S_ALIGN;
 									else nx = S_SUM;    // order the two terms first (S_SUM swaps if need be)
 								end
@@ -391,18 +399,21 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 				if (ye > xe || (ye == xe && ym > xm)) begin      // exponents signed: a tiny product's is below 0
 					xs <= ys; xe <= ye; xm <= ym; ys <= xs; ye <= xe; ym <= xm;
 				end
+				sh <= {5'd0, xe[0] ^ ye[0]};        // (here only with exponents equal or one apart)
 				st <= S_ALIGN;
 			end
 			// align the smaller term (bits shifted out jam into its last bit) and add or subtract, in one clock (2026-12-22; two before)
 			S_ALIGN: if (!DIVU) begin
-				logic signed [10:0] d;
-				logic [101:0] w;
-				logic [50:0] ya;                // ym aligned to xm
-				d = xe - ye;
-				w = {ym, 51'd0} >> ((d > 11'sd51) ? 7'd51 : 7'(d));
-				ya = w[101:51] | {50'd0, w[50:0] != 51'd0};
-				if (ys == xs) rm <= xm + ya;
-				else rm <= xm - ya;
+				// xm's bit 0 is always 0 (24 or 48 bits of significand above it), so the sum's is the aligned term's,
+				// and a subtraction borrows from bit 1 just when that is 1: one adder, of the bits above
+				logic [50:0] hi;
+				logic        lost, ya0, sub;
+				hi = ym >> sh;
+				lost = 1'b0;
+				for (int k = 0; k < 51; k++) lost = lost | (ym[k] && 6'(k) < sh);
+				ya0 = hi[0] | lost;
+				sub = ys != xs;
+				rm <= {xm[50:1] + (hi[50:1] ^ {50{sub}}) + 50'(sub && !ya0), ya0};
 				rs <= xs; re <= xe;
 				st <= S_LZ;
 			end

@@ -766,13 +766,8 @@ logic   [31:0]  fpscr_r;        //RM [1:0], flags, enables, cause, DN 18, PR 19,
 //SZ as the instruction in ID will have it (2026-12-22): an FSCHG on its way to WB turns it, and changes nothing else, so
 //the FMOVs behind one do not wait for it (they waited for its commit; Dolphin Blue's vertex loop has two FSCHGs in 30
 //instructions). Whatever drops the FSCHG drops them too. LDS ...,FPSCR and FRCHG are waited for as before.
-function automatic logic is_fschg(input fpu_op_t op, input logic [15:0] i);
-    is_fschg = op == FOP_INT && i == 16'hF3FD;
-endfunction
-wire            ex_fschg = is_fschg(idex.fpu_op, idex.inst);
-wire            ma_fschg = is_fschg(exma.fpu_op, exma.inst);
-wire            wb_fschg_q = is_fschg(mawb.fpu_op, mawb.inst);
-wire            id_sz    = fpscr_r[20] ^ (idex.valid && ex_fschg) ^ (exma.valid && ma_fschg) ^ (mawb.valid && wb_fschg_q);
+//(the packet carries fschg from ID, so that SZ is seven registers here and no opcode compare)
+wire            id_sz    = fpscr_r[20] ^ (idex.valid && idex.fschg) ^ (exma.valid && exma.fschg) ^ (mawb.valid && mawb.fschg);
 wire            id_fop   = ifid.inst[15:12] == 4'hF;            //(not STS FPSCR, which reads SZ itself)
 
 //FPU arithmetic in the background (see "FPU arithmetic" below): one operation whose packet has left MA
@@ -835,11 +830,13 @@ wire            bgd_rdy_r  = bgd_ready || (div_done && bgd_busy && !bgd_armed);
 wire            st_fwd_f   = st_store && bgf_rdy_r && !bgf_dst[5] && {st_fbank, st_fidx} == bgf_dst[4:0];
 wire            st_fwd_d   = st_store && bgd_rdy_r && {st_fbank, st_fidx} == bgd_dst;
 //The store leaves ID a clock sooner still (2026-12-22), as its result is being rounded (the unit's soon): EX takes it from the result
-//register in its first clock there (ex_st_f, ex_st_d; kept in idex.store_value if EX holds it).
+//register in its first clock there.
 logic           fpu_soon, div_soon;
 wire            st_soon_f  = st_store && fpu_soon && bgf_busy && !bgf_armed && !bgf_dst[5] && {st_fbank, st_fidx} == bgf_dst[4:0];
 wire            st_soon_d  = st_store && div_soon && bgd_busy && !bgd_armed && {st_fbank, st_fidx} == bgd_dst;
-logic           ex_st_f, ex_st_d;
+//(ex_st: 0 idex.store_value, 1 fpu_res, 2 div_res, 3 the copy taken in that first clock, st_sh, while EX holds it)
+logic   [1:0]   ex_st;
+logic   [31:0]  st_sh;
 wire    [31:0]  id_fpu_sdata = ifid.inst[15:12] != 4'hF ? (ifid.inst[4] ? fpul_r : fpscr_r) :
                                st_fwd_f ? fpu_res : st_fwd_d ? div_res : fr_st;   //(the st port: {st_fbank, st_fidx})
 
@@ -1904,6 +1901,7 @@ always_comb begin
                             id_decode.illegal = 1'b0;
                             id_decode.fpu_op  = FOP_INT;
                             id_decode.fpu_dst = FPU_DST_FPSCR;
+                            id_decode.fschg   = !ifid.inst[11];
                         end
                         else if(!ifid.inst[8]) begin
                             //FSCA FPUL,DRn: two longword loads from the SH-4's measured table (FSCA_BASE,
@@ -2139,8 +2137,8 @@ wire            fpu_bg_hz = !id_wbmv && ((bgf_busy && fbg_names(ifid.pd, ifid.in
 
 //SH-4 port: the FPU value interlock (2026-12-05: register-exact; it was any FPU packet). A packet in EX, MA or WB
 //that writes what the ID reader reads (pd.frd_pairs, pd.frd_ul): an FR pair (fpu_dst [3:1], either bank), FTRV's
-//four (two pairs), FPUL; an FPSCR writer (LDS FPSCR, FSCHG, FRCHG: the mode and the bank) holds every reader.
-//Every FPU packet carries its destination in fpu_dst, the WB moves (FOP_INT) too; FCMP's names its FRn (a reader of
+//four (two pairs), FPUL; an FPSCR writer (LDS FPSCR, FSCHG, FRCHG: the mode and the bank) holds every reader,
+//except FSCHG the F-coded ones (id_sz has it already). Every FPU packet carries its destination in fpu_dst, the WB moves (FOP_INT) too; FCMP's names its FRn (a reader of
 //it waits for the FCMP, needlessly: rare). The readers' masks are predecoded, the destinations registered.
 function automatic logic fpu_writes_read(input logic v, input fpu_op_t op, input logic [5:0] d,
                                          input logic [7:0] rp, input logic rul);
@@ -2148,13 +2146,13 @@ function automatic logic fpu_writes_read(input logic v, input fpu_op_t op, input
                       (d[5] ? (d[4] ? (rp[{d[1:0], 1'b0}] || rp[{d[1:0], 1'b1}]) : (d[0] || rul)) : rp[d[3:1]]);
 endfunction
 wire            fpu_val_hz =
-    (ifid.pd.fpu_rd && (fpu_writes_read(idex.valid && !(id_fop && ex_fschg), idex.fpu_op, idex.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ||
-                        fpu_writes_read(exma.valid && !(id_fop && ma_fschg), exma.fpu_op, exma.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ||
-                        fpu_writes_read(mawb.valid && !(id_fop && wb_fschg_q), mawb.fpu_op, mawb.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul))) ||
-    (ifid.pd.fpu_rd_ma && (fpu_writes_read(idex.valid && !(id_fop && ex_fschg), idex.fpu_op, idex.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ||
-                           (fpu_writes_read(exma.valid && !(id_fop && ma_fschg), exma.fpu_op, exma.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) &&
+    (ifid.pd.fpu_rd && (fpu_writes_read(idex.valid && !(id_fop && idex.fschg), idex.fpu_op, idex.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ||
+                        fpu_writes_read(exma.valid && !(id_fop && exma.fschg), exma.fpu_op, exma.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ||
+                        fpu_writes_read(mawb.valid && !(id_fop && mawb.fschg), mawb.fpu_op, mawb.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul))) ||
+    (ifid.pd.fpu_rd_ma && (fpu_writes_read(idex.valid && !(id_fop && idex.fschg), idex.fpu_op, idex.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ||
+                           (fpu_writes_read(exma.valid && !(id_fop && exma.fschg), exma.fpu_op, exma.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) &&
                             !(exma_wbfwd && !ifid.pd.frd_vec))));
-//A load or WB move in MA (an FR, not FPUL / FPSCR) does not hold a scalar arithmetic reader (2026-12-05): its word
+//A load or WB move in MA (an FR, not FPSCR) does not hold a scalar arithmetic reader (2026-12-05): its word
 //reaches the units' operand latch from WB (wbf_*, fpu_opnd), while the reader is in EX, or in MA (no go then:
 //ex_stale). FIPR and FTRV read the registers in MA themselves, so they still wait.
 //Nor does a word for FPUL (LDS, 2026-12-22): FLOAT takes it from WB the same way (fpul_u).
@@ -2224,13 +2222,13 @@ always_comb begin
                               (exma.valid && exma.mac_cmd != MAC_NONE) ||
                               (mawb.valid && mawb.mac_cmd != MAC_NONE) ||
                               mac_armed || (mac_dsp_busy && !mac_dsp_fwd)),
-        //SH-4 port: FPU state is read with no forwarding. A reader in ID waits for every older FPU
+        //SH-4 port: FPU state is read with little forwarding (stores of a result: st_fwd_*, st_soon_*). A reader in ID waits for every older FPU
         //write of what it reads (fpu_val_hz); arithmetic, which reads in MA, for those in EX and MA
-        //(one in WB has committed by then); an FMOV memory form waits for older FPSCR writes (SZ, FR).
+        //(one in WB has committed by then); an FMOV memory form waits for older FPSCR writes (but FSCHG: id_sz).
         fpu_val_hz,
-        ifid.pd.fpu_mode && (fpu_writes_fpscr(idex.valid && !ex_fschg, idex.fpu_op, idex.fpu_dst, idex.inst) ||
-                             fpu_writes_fpscr(exma.valid && !ma_fschg, exma.fpu_op, exma.fpu_dst, exma.inst) ||
-                             fpu_writes_fpscr(mawb.valid && !wb_fschg_q, mawb.fpu_op, mawb.fpu_dst, mawb.inst)),
+        ifid.pd.fpu_mode && (fpu_writes_fpscr(idex.valid && !idex.fschg, idex.fpu_op, idex.fpu_dst, idex.inst) ||
+                             fpu_writes_fpscr(exma.valid && !exma.fschg, exma.fpu_op, exma.fpu_dst, exma.inst) ||
+                             fpu_writes_fpscr(mawb.valid && !mawb.fschg, mawb.fpu_op, mawb.fpu_dst, mawb.inst)),
         //SH-4 port: an FPU result in the background (bgf_busy, bgf_dst), or arithmetic in EX or MA that
         //will be: a move naming its register waits (fields compared by register pair and either bank: an
         //SZ = 1 move names a pair, XD the other bank).
@@ -2269,9 +2267,9 @@ end
 //Debug only (tb_trace -stall): the writers an FPU value reader waits for, by stage: the kind (fpu_op) of the packet in
 //EX [1:0], MA [3:2], WB [5:4] that writes what it reads (0: none there), [6] the reader reads in ID (else in MA)
 wire    [6:0]   dbg_fpu_val = {ifid.pd.fpu_rd,
-    fpu_writes_read(mawb.valid && !(id_fop && wb_fschg_q), mawb.fpu_op, mawb.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) && ifid.pd.fpu_rd ? mawb.fpu_op : FOP_NONE,
-    fpu_writes_read(exma.valid && !(id_fop && ma_fschg), exma.fpu_op, exma.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ? exma.fpu_op : FOP_NONE,
-    fpu_writes_read(idex.valid && !(id_fop && ex_fschg), idex.fpu_op, idex.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ? idex.fpu_op : FOP_NONE};
+    fpu_writes_read(mawb.valid && !(id_fop && mawb.fschg), mawb.fpu_op, mawb.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) && ifid.pd.fpu_rd ? mawb.fpu_op : FOP_NONE,
+    fpu_writes_read(exma.valid && !(id_fop && exma.fschg), exma.fpu_op, exma.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ? exma.fpu_op : FOP_NONE,
+    fpu_writes_read(idex.valid && !(id_fop && idex.fschg), idex.fpu_op, idex.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ? idex.fpu_op : FOP_NONE};
 //Debug only (tb_trace -stall): what holds an FPU value reader in ID. [0] what the coarse interlock before 2026-12-05
 //held (any FPU packet in EX, MA or WB for the ID readers, in EX or MA for arithmetic), [1] the exact one (fpu_val_hz),
 //[2] a result in the background (fpu_bg_hz)
@@ -2288,9 +2286,9 @@ wire    [6:0]   dbg_hz_terms = {
     source_matches_load(ifid.pd.a_used, hz_a_id, idex.valid && idex.mem_op == MEM_LOAD, idex.gpr0_we, idex.gpr0_dst) ||
     source_matches_load(ifid.pd.b_used, hz_b_id, idex.valid && idex.mem_op == MEM_LOAD, idex.gpr0_we, idex.gpr0_dst) ||
     source_matches_load(ifid.pd.st_used, hz_st_id, idex.valid && idex.mem_op == MEM_LOAD, idex.gpr0_we, idex.gpr0_dst),
-    ifid.pd.fpu_mode && (fpu_writes_fpscr(idex.valid && !ex_fschg, idex.fpu_op, idex.fpu_dst, idex.inst) ||
-                         fpu_writes_fpscr(exma.valid && !ma_fschg, exma.fpu_op, exma.fpu_dst, exma.inst) ||
-                         fpu_writes_fpscr(mawb.valid && !wb_fschg_q, mawb.fpu_op, mawb.fpu_dst, mawb.inst)),
+    ifid.pd.fpu_mode && (fpu_writes_fpscr(idex.valid && !idex.fschg, idex.fpu_op, idex.fpu_dst, idex.inst) ||
+                         fpu_writes_fpscr(exma.valid && !exma.fschg, exma.fpu_op, exma.fpu_dst, exma.inst) ||
+                         fpu_writes_fpscr(mawb.valid && !mawb.fschg, mawb.fpu_op, mawb.fpu_dst, mawb.inst)),
     fpu_val_hz || fpu_bg_hz,
     id_uses_mac_state && ((idex.valid && idex.mac_cmd != MAC_NONE) || (exma.valid && exma.mac_cmd != MAC_NONE) ||
                           (mawb.valid && mawb.mac_cmd != MAC_NONE) || mac_armed || (mac_dsp_busy && !mac_dsp_fwd)),
@@ -2635,7 +2633,7 @@ always_comb begin
         FWD_EXMA_G0: ex_store = exma.gpr0_data;
         FWD_EXMA_G1: ex_store = exma.gpr1_data;
         FWD_WB:      ex_store = fwd_wb_st;
-        default:     ex_store = ex_st_f ? fpu_res : ex_st_d ? div_res : idex.store_value;
+        default:     ex_store = ex_st[1] ? (ex_st[0] ? st_sh : div_res) : ex_st[0] ? fpu_res : idex.store_value;
     endcase
 end
 
@@ -3255,6 +3253,7 @@ always_comb begin
     ex_result.dbr           = idex.branch_delayed ||    //interrupt-defer marker (pair atomicity)
                               idex.fpu_first;           //SH-4 port: also the first half of a pair FMOV
     ex_result.fpu_first     = idex.fpu_first;
+    ex_result.fschg         = idex.fschg;
     ex_result.fv_m          = idex.inst[3] ? idex.inst[9:8] : idex.inst[7:6];  //FIPR (..1101): FVm; FCMP (..010x): FRm's
     ex_result.nd_taken      = idex.branch_op != BR_NONE && !idex.branch_delayed &&
                               branch_taken;         //commit successor = redirect target
@@ -3326,6 +3325,7 @@ always_comb begin
         ex_result.s_we       = 1'b0;
         ex_result.mq_we      = 2'b00;
         ex_result.fpu_op     = FOP_NONE;
+        ex_result.fschg      = 1'b0;
     end
 end
 
@@ -4027,6 +4027,7 @@ always_comb begin
     ma_result.fpu_op        = exma.fpu_op;
     ma_result.fpu_dst       = exma.fpu_dst;
     ma_result.fpu_first     = exma.fpu_first;
+    ma_result.fschg         = exma.fschg;
     //SH-4 port: FPU arithmetic leaves MA with its result (the done clock completes MA)
     if(exma.fpu_op == FOP_ARITH) begin
         ma_result.gpr0_data = fpu_res;
@@ -4074,6 +4075,7 @@ always_comb begin
         ma_result.gpr0_we     = 1'b0;
         ma_result.gpr1_we     = 1'b0;
         ma_result.fpu_op      = FOP_NONE;
+        ma_result.fschg       = 1'b0;
     end
     //SH-4 port: WB's FPU register writes and move port entry decoded as the packet leaves MA, FR, SZ and PR as WB will
     //have them (fw_fr, fw_sz, fw_pr)
@@ -4196,7 +4198,7 @@ wire            ma_fb = fpscr_r[21];
 //the instruction in EX, which the unit latches in every idle clock and works from. Between EX and its
 //start an arithmetic packet's operands change only by a result written from the background (bgf_wr),
 //forwarded here: it left ID with no older write of its operands in EX or MA (fpu_val_hz), so none is in MA
-//or WB while it is in EX, and none in WB while it waits in MA; FPSCR and FPUL writes are among those (an
+//or WB while it is in EX, and none in WB while it waits in MA; FPSCR writes are among those, and a load's word still in MA is ex_stale's (an
 //operand it does not use may change: sh4_fpu checks the ones it uses). So when the unit was idle
 //and read for this packet in the clock before (fpu_pre), it starts at once (go), a clock sooner than
 //from start; sh4_fpu checks the promise in simulation. FIPR and FTRV still read in MA (fvn, fvm, xmtrx).
@@ -4247,7 +4249,8 @@ always_ff @(posedge i_CLK) begin
 end
 //the operands the units latch from EX may still be a load's or move's in MA (ex_stale): no go from that latch
 wire            ex_stale = !op_ma && exma.valid && exma_wbfwd &&
-                           (exma.fpu_dst[5] || exma.fpu_dst[3:1] == op_ra[3:1] || exma.fpu_dst[3:1] == op_rb[3:1] ||
+                           (exma.fpu_dst[5] ? op_i[7:0] == 8'h2D :                      //(FPUL: FLOAT's operand only)
+                            exma.fpu_dst[3:1] == op_ra[3:1] || exma.fpu_dst[3:1] == op_rb[3:1] ||
                             (op_i[3:0] == 4'hE && exma.fpu_dst[3:1] == 3'd0));
 function automatic logic fcmp_res(input logic [31:0] a, input logic [31:0] b, input logic gt);
     logic an, bn, az, bz;
@@ -4611,6 +4614,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         idex.fpu_op         <= FOP_NONE;
         idex.fpu_dst        <= 6'd0;
         idex.fpu_first      <= 1'b0;
+        idex.fschg          <= 1'b0;
+        ex_st               <= 2'd0;
         idex.event_trapa    <= 1'b0;
         idex.trapa_imm      <= 8'd0;
         idex.event_rte      <= 1'b0;
@@ -4656,6 +4661,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         exma.fpu_op       <= FOP_NONE;
         exma.fpu_dst      <= 6'd0;
         exma.fpu_first    <= 1'b0;
+        exma.fschg          <= 1'b0;
         exma.event_trapa  <= 1'b0;
         exma.trapa_imm    <= 8'd0;
         exma.event_rte    <= 1'b0;
@@ -4683,6 +4689,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         mawb.fpu_op       <= FOP_NONE;
         mawb.fpu_dst      <= 6'd0;
         mawb.fpu_first    <= 1'b0;
+        mawb.fschg          <= 1'b0;
         mawb.event_trapa  <= 1'b0;
         mawb.trapa_imm    <= 8'd0;
         mawb.event_rte    <= 1'b0;
@@ -5006,13 +5013,13 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             //Operand captures on the PER-CLUSTER idex_allow duplicates (identical value,
             //placement-local enables). Written after the main load so they own the field.
             if(idex_allow_opa) idex.src_a_value <= id_src_a_value;
-            ex_st_f <= 1'b0; ex_st_d <= 1'b0;
+            if(ex_st == 2'd1 || ex_st == 2'd2) st_sh <= ex_st[0] ? fpu_res : div_res;
             if(idex_allow_opb) begin
                 idex.src_b_value <= id_src_b_value;
                 idex.store_value <= id_store_value;
-                ex_st_f <= id_issue && st_soon_f; ex_st_d <= id_issue && st_soon_d;
+                ex_st <= st_soon_f ? 2'd1 : st_soon_d ? 2'd2 : 2'd0;    //(a packet that did not issue is not valid)
             end
-            else if(ex_st_f || ex_st_d) idex.store_value <= ex_st_f ? fpu_res : div_res;
+            else if(ex_st != 2'd0) ex_st <= 2'd3;
 
             //AGU base shadow load. agu_base_q is the registered i_AGU_A base (the fetch PC rides the
             //separate i_FETCH_PC mux, so this carries ONLY the data EA base / MAC/RMW 2nd-access addr):

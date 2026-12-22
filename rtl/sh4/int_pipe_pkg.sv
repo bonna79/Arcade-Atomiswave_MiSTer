@@ -345,6 +345,7 @@ typedef struct packed {
     fpu_op_t        fpu_op;         //SH-4 port: FPU-state write at WB
     logic   [5:0]   fpu_dst;
     logic           fpu_first;      //first micro-op of a register-pair FMOV (no interrupt after it)
+    logic           fschg;          //FSCHG: SZ as ID sees it (id_sz)
 
     //Serialized events handled by the future CPU-state controller
     logic           event_trapa;
@@ -414,6 +415,7 @@ typedef struct packed {
     fpu_op_t        fpu_op;         //SH-4 port: FPU-state write at WB (data in gpr0_data)
     logic   [5:0]   fpu_dst;
     logic           fpu_first;
+    logic           fschg;          //FSCHG: SZ as ID sees it (id_sz)
     logic   [1:0]   fv_m;           //the FV the file's fvm port reads in MA: FIPR's FVm, an FCMP's FRm's (int_pipe.sv)
 
     //CPU-state events
@@ -475,6 +477,7 @@ typedef struct packed {
     fpu_op_t        fpu_op;         //SH-4 port: FPU-state write committed here (data in gpr0_data)
     logic   [5:0]   fpu_dst;
     logic           fpu_first;
+    logic           fschg;          //FSCHG: SZ as ID sees it (id_sz)
     //SH-4 port: WB's writes into the FPU register halves, decoded as the packet leaves MA (int_pipe.sv, timing)
     logic           fw_pair;        //FMOV FRm,FRn with SZ = 1
     logic           fw_ie, fw_io;   //a FOP_INT move's even / odd half
