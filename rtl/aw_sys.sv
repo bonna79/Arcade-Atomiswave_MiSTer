@@ -480,7 +480,9 @@ module aw_sys
 
 	// area 6: FSCA's table is beside the CPU (sh4_fsca.sv); what still comes here (a write) is answered and does nothing
 	assign rd[6] = 32'd0;
-	always_ff @(posedge clk) ack[6] <= r_req[6] && !rst_core;
+	logic ack6;
+	always_ff @(posedge clk) ack6 <= r_req[6] && !rst_core;
+	assign ack[6] = ack6;
 
 	// ---------------------------------------------------------------- DMA engines
 	holly_ch2 #(.MAIN_BASE(MAIN_BASE), .VRAM_BASE(VRAM_BASE)) u_ch2 (

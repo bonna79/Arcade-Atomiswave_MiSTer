@@ -177,7 +177,7 @@ sh4_fsca u_fsca (
     .busy                   (fsc_busy                               ),
     .valid                  (fsc_valid                              ),
     .rdata                  (fsc_rdata                              ),
-    .take                   (to_per_q && CORE_BUS.rsp_ready         )
+    .take                   (i_CEN && to_per_q && CORE_BUS.rsp_ready)
 );
 
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
