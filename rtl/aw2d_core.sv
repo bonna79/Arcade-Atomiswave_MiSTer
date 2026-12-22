@@ -541,7 +541,7 @@ module aw2d_core #(
     // (registered: h_addr is a small memory, and the hint heads the codebook tag compare)
     reg           cb_hint;
     reg   [20:0]  cb_hint_addr;
-    wire          cb_look;
+    wire          cb_look, cb_nrdy;
     always_ff @(posedge clk) begin
         cb_hint      <= nx_ok ? n_ctl[1] && n_ctl[35] : h_ok[ub] && h_vq[ub];
         cb_hint_addr <= nx_ok ? n_tex_addr : h_addr[ub];
@@ -556,6 +556,7 @@ module aw2d_core #(
         .k_cfg0({bk_ctl[0][55], bk_ctl[0][35], bk_ctl[0][52:47], bk_ctl[0][34:32]}),
         .k_cfg1({bk_ctl[1][55], bk_ctl[1][35], bk_ctl[1][52:47], bk_ctl[1][34:32]}),
         .cb_need(cb_need), .cb_ready(cb_ready), .cb_hint(cb_hint), .cb_hint_addr(cb_hint_addr), .cb_look(cb_look),
+        .kb(kb), .cb_nrdy(cb_nrdy), .cb_naddr(n_tex_addr), .cb_ntake(ovsw && n_ctl[1] && n_ctl[35]),
         .hold(hold), .o_en(ben), .o_en_lo(ben_lo), .o_valid(p6_v), .o_argb(t_argb), .o_sb(sb6), .busy(tex_busy), .fetching(tex_fetching), .f_busy(tex_fbusy),
         .pal_ctrl(pal_ctrl), .pal_we(pal_we), .pal_waddr(pal_waddr), .pal_wdata(pal_wdata),
         .tx_req(tx_req), .tx_addr(tx_addr), .tx_beats(tx_beats), .tx_ack(tx_ack), .tx_valid(tx_valid), .tx_data(tx_data)
@@ -912,14 +913,15 @@ module aw2d_core #(
     // loaded (Samurai Shodown VI's second field came out black where its first primitive was the last field's).
     reg          nsame, ctl_ok;
     // A primitive with other settings may start while the last one's pixels are on their way (in the other bank) when
-    // neither is VQ (the codebook in use is the texture unit's one) and the early depth check stays safe: the pixels
+    // its codebook, if it is VQ, is loaded (cb_nrdy; 2026-12-22: each bank has its codebook's slot in the texture unit;
+    // it had one, and VQ textures waited: 10-13% of Dolphin Blue's and Demolish Fist's heaviest fields) and the early
+    // depth check stays safe: the pixels
     // on their way can only raise the depth (translucent, no depth write, tests "never", "greater", "greater or
     // equal"), or the new primitive's test has no check (whatever its plane: a primitive after it with the same settings
     // takes over in the same bank, and its plane may allow the check).
     reg          n_ov;
     always_ff @(posedge clk)
-        n_ov  <= !(ctl[1] && ctl[35]) && !(n_ctl[1] && n_ctl[35]) &&
-                 ((ctl[60] && !presort) || ctl[12] || ctl[15:13] == 3'd0 || ctl[15:13] == 3'd4 || ctl[15:13] == 3'd6 ||
+        n_ov  <= ((ctl[60] && !presort) || ctl[12] || ctl[15:13] == 3'd0 || ctl[15:13] == 3'd4 || ctl[15:13] == 3'd6 ||
                   !(n_ctl[15:13] == 3'd4 || n_ctl[15:13] == 3'd6));
     always_ff @(posedge clk)
         nsame <= ctl_ok && ((ctl ^ n_ctl) & M_AFTER) == 64'd0 && tex_addr == n_tex_addr && (ctl[57] || depth == n_depth) &&
@@ -934,6 +936,7 @@ module aw2d_core #(
     // check's copy before a write that puts the depth back, and a pixel that passes was left out)
     wire         ov_rdy = !q_any && fb_n == 2'd0 && !tex_fbusy && bk_n[!kb] == 7'd0 && !(p9_v && k9 != kb);
     wire         ovsw   = (st == S_ENT || st == S_SWAP) && nx_ok && !s_empty && ctl_ok && !nsame && n_ov && ov_rdy &&
+                          (!(n_ctl[1] && n_ctl[35]) || cb_nrdy) &&
                           !ezc_busy;
     wire         cp     = (st == S_SWAP && nx_ok && !dr_pend) || fastsw || entsw || ovsw;
     wire         kflip  = cp && !fastsw && !entsw;       // the new primitive takes the other bank
