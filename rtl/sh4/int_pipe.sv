@@ -3114,6 +3114,7 @@ always_comb begin
     endcase
 end
 
+wire            trapa_ahead = (exma.valid && exma.event_trapa) || (mawb.valid && mawb.event_trapa);
 //Kill-product duplicate for the EX request cluster (see wb_kill_issue).
 (* keep *) wire wb_kill_ex = wb_valid && mawb.fault;
 always_comb begin
@@ -3128,7 +3129,11 @@ always_comb begin
     //d_rsp_fault): the elder MA op's SAME-EDGE fault response must block this fire -
     //wb_kill_ex sees the fault one cycle too late; the unfired op stalls in MA until
     //the fault redirect kills it. Both found by the exception/interrupt sweeps.
-    early_d_req_base = idex.valid &&
+    //!trapa_ahead (2026-12-23): nor may the access behind a TRAPA go out while the TRAPA is in MA or WB. Its redirect comes
+    //the clock after and drops that access; accepted, and still missing in the cache, its response had no taker and the
+    //data side stayed shut: the core stopped for good at the next access. Unfired it waits in MA for the redirect, as
+    //behind a fault.
+    early_d_req_base = idex.valid && !trapa_ahead &&
                         !fault_hold && !wb_kill_ex &&
                         !early_ex_fault && idex.mem_op != MEM_NONE &&
                         !i_REDIRECT_VALID &&
