@@ -2210,6 +2210,11 @@ always_comb begin
     //(ports_ready) died when the two-line read-port count guard proved constant.
     id_hazard_early = |{
         state_hazard,
+        //2026-12-23: nothing follows a byte RMW (AND.B, OR.B, XOR.B, TST.B, TAS.B) or a MAC into EX before it leaves MA
+        //(second_hold; its MA half is in hz_ld_exma_hit). Its second access takes agu_base_q, and nothing gave the
+        //waiting instruction its own address back: TAS.B @R8 then MOV.L @R9,R1 read (and a store wrote) at R8. And an
+        //STC SR one or two behind a TST.B or TAS.B read the T of before it (also id_reads_sr, below).
+        idex.valid && (idex.mem_op == MEM_RMW || idex.mem_op == MEM_MAC),
         //SH-4 port: an FCMP's T comes out of MA, into the running T as it leaves (r_t; a single one's a clock after,
         //fc_pend, as the reader reaches EX): a T reader waits while it is in EX or MA (2026-12-05; it held every
         //younger instruction until past WB). STC SR's committed view waits for it in WB too (mawb.t_we, below).
@@ -2218,7 +2223,8 @@ always_comb begin
         ifid.pd.reads_t && idex.valid && ar_late,       //the adder's T, deposited a clock after EX (arq_*)
         id_reads_sr && ((idex.valid && (idex.t_write_decode || idex.s_write_decode ||
                                         idex.div_op != DIV_NONE)) ||
-                        (exma.valid && (exma.t_we || exma.s_we || |exma.mq_we)) ||
+                        (exma.valid && (exma.t_we || exma.s_we || |exma.mq_we ||
+                                        exma.mem_op == MEM_RMW)) ||     //(its T is known in MA: mawb.t_we from there)
                         (mawb.valid && (mawb.t_we || mawb.s_we || |mawb.mq_we))),
         id_uses_mac_state && ((idex.valid && idex.mac_cmd != MAC_NONE) ||
                               (exma.valid && exma.mac_cmd != MAC_NONE) ||
@@ -2248,6 +2254,7 @@ always_comb begin
                             idex.gpr0_we, idex.gpr0_dst)
     };
     hz_ld_exma_hit = |{
+        exma.valid && (exma.mem_op == MEM_RMW || exma.mem_op == MEM_MAC),      //second_hold
         source_matches_load(ifid.pd.a_used, hz_a_id,
                             exma.valid && exma.mem_op == MEM_LOAD,
                             exma.gpr0_we, exma.gpr0_dst),
@@ -2646,15 +2653,14 @@ always_comb begin
     //a plain register - no forward mux on the EX T path / DIV1 carry chain - and it persists
     //across bubbles, the case the old i_SR+forward missed (the cacheable DT;BF off-by-one).
     ex_t = r_t;
-    //Byte test/TAS forward the registered original byte during the evaluate slot
-    //(ma_second_access), never the live cache read. This keeps the cache way-select
-    //cone off the EX T path (and off the DIV1 carry chain); T still commits in WB.
-    //See Fig 10.36/10.37: the loaded byte is captured, then evaluated one slot later.
-    if(exma.valid && !exma.fault && exma.mem_op == MEM_RMW && ma_second_access) begin
-        if(exma.byte_op == BYTE_TST) ex_t = (ma_first_value[7:0] & exma.mac_b[7:0]) == 8'd0;
-        if(exma.byte_op == BYTE_TAS) ex_t = ma_first_value[7:0] == 8'd0;
-    end
+    //A byte RMW's T (TST.B, TAS.B) is known in MA: nothing is in EX behind one (second_hold), so it has reached r_t
+    //when the next instruction reads it.
 end
+// synthesis translate_off
+always_ff @(posedge i_CLK)
+    if(i_RST_n && idex.valid && exma.valid && (exma.mem_op == MEM_RMW || exma.mem_op == MEM_MAC))
+        $fatal(1, "an instruction in EX behind a byte RMW or MAC.L/MAC.W in MA: inst=%04x", idex.inst);
+// synthesis translate_on
 
 always_comb begin
     //SR.M/Q for EX are running registers (r_m/r_q), latched at the EX/MA boundary like r_t -
@@ -3116,7 +3122,7 @@ always_comb begin
     endcase
 end
 
-wire            trapa_ahead = (exma.valid && exma.event_trapa) || (mawb.valid && mawb.event_trapa);
+wire            drop_ahead = (exma.valid && (exma.event_trapa || exma.fault)) || (mawb.valid && mawb.event_trapa);
 //Kill-product duplicate for the EX request cluster (see wb_kill_issue).
 (* keep *) wire wb_kill_ex = wb_valid && mawb.fault;
 always_comb begin
@@ -3131,11 +3137,12 @@ always_comb begin
     //d_rsp_fault): the elder MA op's SAME-EDGE fault response must block this fire -
     //wb_kill_ex sees the fault one cycle too late; the unfired op stalls in MA until
     //the fault redirect kills it. Both found by the exception/interrupt sweeps.
-    //!trapa_ahead (2026-12-23): nor may the access behind a TRAPA go out while the TRAPA is in MA or WB. Its redirect comes
+    //!drop_ahead (2026-12-23): nor may the access behind a TRAPA go out while the TRAPA is in MA or WB, nor the one
+    //behind a fault known in EX (illegal, privileged, address error, fetch fault) while that is in MA. The redirect comes
     //the clock after and drops that access; accepted, and still missing in the cache, its response had no taker and the
     //data side stayed shut: the core stopped for good at the next access. Unfired it waits in MA for the redirect, as
     //behind a fault.
-    early_d_req_base = idex.valid && !trapa_ahead &&
+    early_d_req_base = idex.valid && !drop_ahead &&
                         !fault_hold && !wb_kill_ex &&
                         !early_ex_fault && idex.mem_op != MEM_NONE &&
                         !i_REDIRECT_VALID &&
