@@ -3937,9 +3937,9 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         tr_tgt       <= '0;
     end
     else begin if(cen) begin
-        tr_v <= 1'b0;
-        if(branch_redirect && !idex.event_rte) begin
-            tr_v         <= 1'b1;
+        //every clock, only tr_v with the advance (its enable was the operand cache's hit, in front of 50 registers)
+        tr_v <= (branch_redirect && !idex.event_rte) || (ex_advance && ex_repair);
+        if(idex.branch_op != BR_NONE && branch_taken && !idex.event_rte) begin
             tr_meta_only <= 1'b0;
             tr_idx       <= branch_delayed ? ifid.pc[9:2] : idex.pc[9:2];
             tr_meta      <= {1'b1, pred_ok_nd || pred_go_d,   //(a wrong target, tr_neq, clears it at the write)
@@ -3947,8 +3947,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                              branch_delayed ? ifid.pc[17:10] : idex.pc[17:10]};
             tr_tgt       <= branch_target[31:1];
         end
-        else if(ex_advance && ex_repair) begin
-            tr_v         <= 1'b1;
+        else begin
             tr_meta_only <= 1'b1;
             tr_idx       <= idex.pc[9:2];
             tr_meta      <= {idex_pstrong, 1'b0, idex.pc[1] || idex.fold, idex.pc[17:10]};
@@ -4002,8 +4001,11 @@ bp_mlab #(.W(31)) u_bt_tgt  (.i_CLK(i_CLK), .i_WE(bt_twe), .i_WADDR(bt_wa), .i_D
 logic   [31:0]  arch_next_pc;   //next PC to execute, as of the last commit
 //SH-4 port: with predicted branches a second taken branch can resolve before the first one's packet commits,
 //so the targets wait in order (at most three: EX, MA and WB each hold one packet that will read its own).
-logic   [31:0]  rdir_q [0:3];
-logic   [1:0]   rdir_w, rdir_r;
+//Written a clock after the branch left EX, from a register: the first reader commits two clocks after it at the soonest.
+(* ramstyle = "logic" *) logic [31:0] rdir_q [0:3];
+logic   [1:0]   rdir_w, rdir_r, rdir_wq;
+logic           rdir_we;
+logic   [31:0]  rdir_d;
 wire            rdir_use = mawb.nd_taken || (mawb.delay_slot && mawb.pair_taken);
 
 wire            commit_fire = wb_valid && !i_REDIRECT_VALID && !mawb.fault;
@@ -4012,9 +4014,14 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         arch_next_pc  <= RESET_PC;
         rdir_w        <= 2'd0;
         rdir_r        <= 2'd0;
+        rdir_we       <= 1'b0;
     end
     else begin if(cen) begin
-        if(branch_redirect) begin rdir_q[rdir_w] <= branch_target; rdir_w <= rdir_w + 2'd1; end
+        rdir_we <= branch_redirect;
+        rdir_wq <= rdir_w;
+        rdir_d  <= branch_target;
+        if(rdir_we) rdir_q[rdir_wq] <= rdir_d;
+        if(branch_redirect) rdir_w <= rdir_w + 2'd1;
         if(commit_fire) begin
             arch_next_pc <= rdir_use ? rdir_q[rdir_r] : mawb.pc + (mawb.fold ? 32'd4 : 32'd2);
             if(rdir_use && !mawb.fpu_first) rdir_r <= rdir_r + 2'd1;   //a pair's two halves read the same one
@@ -5446,6 +5453,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
     end
 end
 // synthesis translate_off
+always_ff @(posedge i_CLK) if(i_RST_n && cen && commit_fire && rdir_use && rdir_we && rdir_wq == rdir_r)
+    $fatal(1, "a branch target is read before it is written");
 //a wrong predicted target redirects with no branch in EX and nothing but the slot issued since; LDS Rm,PR passes ex_a
 always_ff @(posedge i_CLK) if(i_RST_n && cen) begin
     if(pt_fire && !i_REDIRECT_VALID && !wb_fault_kill && idex.valid && (idex.branch_op != BR_NONE || !idex.delay_slot))
