@@ -342,7 +342,9 @@ always_comb begin
     for(int n = 0; n < 3; n++) begin
         logic [3:0] p;
         p = ipra[15 - 4 * n -: 4];
-        if(tcr[n][8] && tcr[n][5] && p > lvl) begin         //UNF with UNIE: TUNIn
+        //UNF with UNIE: TUNIn. Not while a write is under way (wr): one that clears the flag, or lowers the level, must be
+        //seen by an RTE right behind it, as when the request was not registered.
+        if(tcr[n][8] && tcr[n][5] && !wr && p > lvl) begin
             lvl  = p;
             code = 12'h400 | (12'(n) << 5);
         end

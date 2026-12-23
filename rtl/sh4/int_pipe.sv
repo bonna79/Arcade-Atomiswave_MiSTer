@@ -2222,8 +2222,9 @@ always_comb begin
         ifid.pd.reads_t && ((idex.valid && idex.fpu_op == FOP_ARITH && fpu_is_fcmp(idex.inst)) ||
                             (exma.valid && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst))),
         ifid.pd.reads_t && idex.valid && ar_late,       //the adder's T, deposited a clock after EX (arq_*)
-        id_reads_sr && ((idex.valid && (idex.t_write_decode || idex.s_write_decode ||
-                                        idex.div_op != DIV_NONE)) ||
+        //STC SR waits for whatever is in EX: most instructions there can write T (CMP/EQ then STC SR read the T of
+        //before, 2026-12-23). Not for a delayed branch, which waits for its slot and writes none.
+        id_reads_sr && ((idex.valid && !idex.branch_delayed) ||
                         (exma.valid && (exma.t_we || exma.s_we || |exma.mq_we ||
                                         exma.mem_op == MEM_RMW)) ||     //(its T is known in MA: mawb.t_we from there)
                         (mawb.valid && (mawb.t_we || mawb.s_we || |mawb.mq_we))),
@@ -2302,7 +2303,7 @@ wire    [6:0]   dbg_hz_terms = {
     fpu_val_hz || fpu_bg_hz,
     id_uses_mac_state && ((idex.valid && idex.mac_cmd != MAC_NONE) || (exma.valid && exma.mac_cmd != MAC_NONE) ||
                           (mawb.valid && mawb.mac_cmd != MAC_NONE) || mac_armed || (mac_dsp_busy && !mac_dsp_fwd)),
-    (id_reads_sr && ((idex.valid && (idex.t_write_decode || idex.s_write_decode || idex.div_op != DIV_NONE)) ||
+    (id_reads_sr && ((idex.valid && !idex.branch_delayed) ||
                      (exma.valid && (exma.t_we || exma.s_we || |exma.mq_we)) ||
                      (mawb.valid && (mawb.t_we || mawb.s_we || |mawb.mq_we)))) ||
     (ifid.pd.reads_t && ((idex.valid && idex.fpu_op == FOP_ARITH && fpu_is_fcmp(idex.inst)) ||
