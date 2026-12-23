@@ -43,7 +43,7 @@ $1 != "AW" || NF != 11 { next }
     rb = 100 * srend / (n * F); hv = 100 * hrc / F; gb = 100 * sbld / (n * F); st = nrst ? 100 * srst / (nrst * F) : -1
     side = "-"
     # the renderer is the slow side only when a picture took it more than a field; a drawing that runs into the blank
-    # because the CPU started it late (start column) is the CPU's (board log 2026-12-19: Dolphin Blue)
+    # because the CPU started it late (start column) is that of the CPU (board log 2026-12-19: Dolphin Blue)
     if (pics < 57) side = (hv > 100) ? "RENDER" : "CPU"
     line = sprintf("%s  %5d   %6.1f%%     %6.1f%%   %6.1f%%  %4d  %4.0f%%  %6s MHz  %-8s  %s", now, pics, rb, hv, gb, lates, st, mhz[int(ck / 2) % 8], side, pc)
     if (lost) line = line sprintf("  (%d lines lost)", lost)
