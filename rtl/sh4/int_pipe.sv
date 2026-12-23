@@ -1124,6 +1124,8 @@ always_comb begin
     id_decode.valid         = ifid.valid;
     id_decode.pc            = ifid.pc;
     id_decode.inst          = ifid.inst;
+    id_decode.fpu_fra       = fpu_fra_of(ifid.inst);
+    id_decode.fpu_opc       = fpu_opc_of(ifid.inst);
     id_decode.delay_slot    = ifid.delay_slot;
     id_decode.alu_op        = ALU_PASS_A;
     id_decode.mem_op        = MEM_NONE;
@@ -3241,6 +3243,9 @@ always_comb begin
     ex_result.valid         = idex.valid;
     ex_result.pc            = idex.pc;
     ex_result.inst          = idex.inst;
+    ex_result.arith         = idex.fpu_op == FOP_ARITH;     //(no fault: below)
+    ex_result.fpu_fra       = idex.fpu_fra;
+    ex_result.fpu_opc       = idex.fpu_opc;
     ex_result.delay_slot    = idex.delay_slot;
     ex_result.gpr0_we       = idex.gpr0_we;
     ex_result.gpr0_dst      = idex.gpr0_dst;
@@ -3326,6 +3331,7 @@ always_comb begin
         ex_result.s_we       = 1'b0;
         ex_result.mq_we      = 2'b00;
         ex_result.fpu_op     = FOP_NONE;
+        ex_result.arith      = 1'b0;
         ex_result.fschg      = 1'b0;
     end
 end
@@ -4114,7 +4120,7 @@ end
 //(bgf_armed). The unit runs on every clock: it assumes i_CEN = 1, as the 2D core has it.
 logic           fpu_started;
 logic           fpu_t;
-wire            fpu_arith_ma = exma.valid && !exma.fault && exma.fpu_op == FOP_ARITH;
+wire            fpu_arith_ma = exma.valid && exma.arith;
 wire            ftrv_ma      = exma.fpu_dst[5:4] == 2'b11;                    //FTRV: fpu_dst 11_00nn
 wire            fpu_bg_op    = !fpu_is_fcmp(exma.inst) && (!exma.fpu_dst[5] || exma.fpu_dst[4]);  //(not FTRC: FPUL)
 //The divider (2026-12-05): FDIV, FSQRT and FSRRA run in a unit of their own (u_fdiv, sh4_fpu with DIVU), so that
@@ -4210,11 +4216,12 @@ logic           fpu_busy, div_busy;
 //builds every FPU register's write multiplexer anew, 21 inputs instead of 7 (+1,300 ALMs, the build did not fit)
 (* keep *) wire op_bgwr = (bgf_ready || (fpu_done && bgf_busy && !bgf_armed)) && bg_free && (!bgf_dst[5] || fr4_ph);
 wire            op_ma  = fpu_arith_ma && !fpu_started;
-wire    [15:0]  op_i   = op_ma ? exma.inst : idex.inst;
-wire    [3:0]   op_fn  = op_i[11:8];
-wire    [3:0]   op_fm  = op_i[7:4];
-wire    [4:0]   op_ra  = {ma_fb, op_i[3:0] == 4'hD ? op_fn : op_fm};   //FRm (FTRC's sits in the n field)
-wire    [4:0]   op_rb  = {ma_fb, op_fn};                                //FRn
+wire    [4:0]   ma_ra  = {ma_fb, exma.fpu_fra};                         //FRm (FTRC's sits in the n field)
+wire    [4:0]   ma_rb  = {ma_fb, exma.inst[11:8]};                      //FRn
+wire    [4:0]   ex_ra  = {ma_fb, idex.fpu_fra};
+wire    [4:0]   ex_rb  = {ma_fb, idex.inst[11:8]};
+wire    [4:0]   op_ra  = op_ma ? ma_ra : ex_ra;
+wire    [4:0]   op_rb  = op_ma ? ma_rb : ex_rb;
 wire    [4:0]   op_rc  = {ma_fb, 4'd0};                                 //FR0 (FMAC)
 function automatic logic [31:0] fpu_opnd(input logic [4:0] r, input logic [31:0] v, input logic wr,
                                          input logic [5:0] dst, input logic [31:0] res, input logic [127:0] res4);
@@ -4230,29 +4237,60 @@ function automatic logic [31:0] fpu_wbf(input logic [4:0] r, input logic [31:0] 
     else if(r[0] && ho && oa == {r[4], r[3:1]}) fpu_wbf = od;
     else                                        fpu_wbf = v;
 endfunction
-wire    [31:0]  fpu_a = fpu_wbf(op_ra, fpu_opnd(op_ra, fr_a, op_bgwr, bgf_dst, fpu_res, fpu_res4),
-                                wb_he, wbf_ea, wbf_ed, wb_ho, wbf_oa, wbf_od);
-wire    [31:0]  fpu_b = fpu_wbf(op_rb, fpu_opnd(op_rb, fr_b, op_bgwr, bgf_dst, fpu_res, fpu_res4),
-                                wb_he, wbf_ea, wbf_ed, wb_ho, wbf_oa, wbf_od);
+//Which write of this clock an operand takes (2026-12-23): compared for MA's instruction and for EX's, op_ma picking
+//last. After the pick, the compares stood behind exma.valid on the way to the operands' latches (-3.6 to -4.5 ns at
+//115.7 MHz). {WB's even word, its odd word, the background's single result, FTRV's four}, in that order of precedence.
+function automatic logic [3:0] fpu_hit(input logic [4:0] r, input logic he, input logic [3:0] ea, input logic ho,
+                                       input logic [3:0] oa, input logic wr, input logic [5:0] dst);
+    fpu_hit = {!r[0] && he && ea == {r[4], r[3:1]}, r[0] && ho && oa == {r[4], r[3:1]},
+               wr && !dst[5] && r == dst[4:0], wr && dst[5] && r[4:2] == dst[4:2]};
+endfunction
+function automatic logic [31:0] fpu_take(input logic [3:0] h, input logic [1:0] w, input logic [31:0] v, input logic [31:0] ed,
+                                         input logic [31:0] od, input logic [31:0] res, input logic [127:0] res4);
+    fpu_take = h[3] ? ed : h[2] ? od : h[1] ? res : h[0] ? res4[32 * w +: 32] : v;
+endfunction
+wire    [3:0]   ma_ha = fpu_hit(ma_ra, wb_he, wbf_ea, wb_ho, wbf_oa, op_bgwr, bgf_dst);
+wire    [3:0]   ma_hb = fpu_hit(ma_rb, wb_he, wbf_ea, wb_ho, wbf_oa, op_bgwr, bgf_dst);
+wire    [3:0]   ex_ha = fpu_hit(ex_ra, wb_he, wbf_ea, wb_ho, wbf_oa, op_bgwr, bgf_dst);
+wire    [3:0]   ex_hb = fpu_hit(ex_rb, wb_he, wbf_ea, wb_ho, wbf_oa, op_bgwr, bgf_dst);
+wire    [31:0]  fpu_a = fpu_take(op_ma ? ma_ha : ex_ha, op_ra[1:0], fr_a, wbf_ed, wbf_od, fpu_res, fpu_res4);
+wire    [31:0]  fpu_b = fpu_take(op_ma ? ma_hb : ex_hb, op_rb[1:0], fr_b, wbf_ed, wbf_od, fpu_res, fpu_res4);
 wire    [31:0]  fpu_c = fpu_wbf(op_rc, fpu_opnd(op_rc, fr_c, op_bgwr, bgf_dst, fpu_res, fpu_res4),
                                 wb_he, wbf_ea, wbf_ed, wb_ho, wbf_oa, wbf_od);
+// synthesis translate_off
+//the operands, the operation and op_ma against the instruction words read directly, as they were made until 2026-12-23
+wire            op_ma_ref = exma.valid && !exma.fault && exma.fpu_op == FOP_ARITH && !fpu_started;
+wire    [15:0]  op_i_ref  = op_ma_ref ? exma.inst : idex.inst;
+wire    [4:0]   op_ra_ref = {ma_fb, fpu_fra_of(op_i_ref)};
+wire    [4:0]   op_rb_ref = {ma_fb, op_i_ref[11:8]};
+wire    [31:0]  fpu_a_ref = fpu_wbf(op_ra_ref, fpu_opnd(op_ra_ref, fr_a, op_bgwr, bgf_dst, fpu_res, fpu_res4),
+                                    wb_he, wbf_ea, wbf_ed, wb_ho, wbf_oa, wbf_od);
+wire    [31:0]  fpu_b_ref = fpu_wbf(op_rb_ref, fpu_opnd(op_rb_ref, fr_b, op_bgwr, bgf_dst, fpu_res, fpu_res4),
+                                    wb_he, wbf_ea, wbf_ed, wb_ho, wbf_oa, wbf_od);
+always_ff @(posedge i_CLK) if(i_RST_n) begin
+    if(op_ma !== op_ma_ref) $fatal(1, "int_pipe: op_ma differs from the packet's own: inst=%04x", exma.inst);
+    if((op_ma || idex.valid) && (op_ra !== op_ra_ref || op_rb !== op_rb_ref || fpu_opc !== fpu_opc_of(op_i_ref) ||
+                                 fpu_a !== fpu_a_ref || fpu_b !== fpu_b_ref))
+        $fatal(1, "int_pipe: the FPU's operands or operation differ from the instruction's: inst=%04x", op_i_ref);
+end
+// synthesis translate_on
 //The bypass: an operand of the operation presented now is the main unit's pending single result (registered, for the
 //unit's next clock: if it starts then, in the clock that result is written, the latch has the register's old word)
 logic           byp_a_q, byp_b_q, byp_c_q;
 logic           bgf_wr_q /*verilator public_flat_rd*/;      //(the trace bench: the main result written a clock ago,
 logic   [5:0]   bgf_wq_dst /*verilator public_flat_rd*/;    // and its register)
 always_ff @(posedge i_CLK) begin
-    byp_a_q    <= bgf_busy && !bgf_dst[5] && op_ra == bgf_dst[4:0];
-    byp_b_q    <= bgf_busy && !bgf_dst[5] && op_rb == bgf_dst[4:0];
+    byp_a_q    <= bgf_busy && !bgf_dst[5] && (op_ma ? ma_ra == bgf_dst[4:0] : ex_ra == bgf_dst[4:0]);
+    byp_b_q    <= bgf_busy && !bgf_dst[5] && (op_ma ? ma_rb == bgf_dst[4:0] : ex_rb == bgf_dst[4:0]);
     byp_c_q    <= bgf_busy && !bgf_dst[5] && op_rc == bgf_dst[4:0];
     bgf_wr_q   <= bgf_wr;
     bgf_wq_dst <= bgf_dst;
 end
 //the operands the units latch from EX may still be a load's or move's in MA (ex_stale): no go from that latch
 wire            ex_stale = !op_ma && exma.valid && exma_wbfwd &&
-                           (exma.fpu_dst[5] ? op_i[7:0] == 8'h2D :                      //(FPUL: FLOAT's operand only)
-                            exma.fpu_dst[3:1] == op_ra[3:1] || exma.fpu_dst[3:1] == op_rb[3:1] ||
-                            (op_i[3:0] == 4'hE && exma.fpu_dst[3:1] == 3'd0));
+                           (exma.fpu_dst[5] ? idex.inst[7:0] == 8'h2D :                      //(FPUL: FLOAT's operand only)
+                            exma.fpu_dst[3:1] == ex_ra[3:1] || exma.fpu_dst[3:1] == ex_rb[3:1] ||
+                            (idex.inst[3:0] == 4'hE && exma.fpu_dst[3:1] == 3'd0));
 function automatic logic fcmp_res(input logic [31:0] a, input logic [31:0] b, input logic gt);
     logic an, bn, az, bz;
     an = a[30:23] == 8'hFF && a[22:0] != 23'd0;
@@ -4278,23 +4316,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         div_pre <= !div_busy && (op_ma ? !fpu_go && !div_go && !(ma_fcmp && fcmp_ok) && !dpu_cpl : ex_advance && !ex_stale) && !bgd_wr;
     end
 end
-logic   [3:0]   fpu_opc;
-always_comb begin
-    case(op_i[3:0])
-        4'h0:    fpu_opc = 4'd0;   //FADD
-        4'h1:    fpu_opc = 4'd1;   //FSUB
-        4'h2:    fpu_opc = 4'd2;   //FMUL
-        4'h3:    fpu_opc = 4'd3;   //FDIV
-        4'h4:    fpu_opc = 4'd8;   //FCMP/EQ
-        4'h5:    fpu_opc = 4'd9;   //FCMP/GT
-        4'hE:    fpu_opc = 4'd5;   //FMAC
-        default: fpu_opc = op_fm == 4'h2 ? 4'd6 :      //FLOAT
-                           op_fm == 4'h3 ? 4'd7 :      //FTRC
-                           op_fm == 4'h7 ? 4'd10 :     //SH-4 port: FSRRA
-                           op_fm == 4'hE ? 4'd11 :     //FIPR
-                           op_fm == 4'hF ? 4'd12 : 4'd4; //FTRV, FSQRT
-    endcase
-end
+wire    [3:0]   fpu_opc = op_ma ? exma.fpu_opc : idex.fpu_opc;
 //FIPR / FTRV operands: FVn and FVm of the current bank (inst[11:10], inst[9:8]), XMTRX the other bank
 wire    [1:0]   ma_vn = exma.inst[11:10];
 wire    [1:0]   ma_vm = exma.fv_m;              //(inst[9:8] for FIPR, inst[7:6] for an FCMP)
@@ -4660,6 +4682,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         exma.mq_we        <= 2'd0;
         exma.mq_data      <= 2'd0;
         exma.fpu_op       <= FOP_NONE;
+        exma.arith        <= 1'b0;
         exma.fpu_dst      <= 6'd0;
         exma.fpu_first    <= 1'b0;
         exma.fschg          <= 1'b0;
