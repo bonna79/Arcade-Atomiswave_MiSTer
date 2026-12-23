@@ -3182,30 +3182,30 @@ wire            pred_ok_nd = idex.valid && idex_pred && idex_pred_m && branch_ta
 //predicted target is compared with every word the operand's forward could pick (all registers) beside that pick, and
 //the pick selects one bit: the compare is not behind ex_a's mux.
 wire            ex_braf    = idex.branch_op == BR_BRAF || idex.branch_op == BR_BSRF;
-wire            pq_x0  = ifid_ptgt == exma.gpr0_data[31:1];
-wire            pq_x1  = ifid_ptgt == exma.gpr1_data[31:1];
-wire            pq_m0  = ifid_ptgt == mawb.gpr0_data[31:1];
-wire            pq_m1  = ifid_ptgt == mawb.gpr1_data[31:1];
-wire            pq_sh  = ifid_ptgt == fwd_shadow_a[31:1];
-wire            pq_src = ifid_ptgt == idex.src_a_value[31:1];
-wire            pq_pr  = ifid_ptgt == idex_pr[31:1];
-wire            pq_spc = ifid_ptgt == i_SPC[31:1];
-wire            pq_imm = ifid_ptgt == idex.immediate[31:1];
-logic           pq_a, pred_eq;
-always_comb begin
-    case(fwd_wbsel_a ? FWD_WB : fwd_lane_a)     //ex_a's own pick
-        FWD_EXMA_G0: pq_a = pq_x0;
-        FWD_EXMA_G1: pq_a = pq_x1;
-        FWD_WB:      pq_a = fwd_dep_a ? pq_sh : (fwd_lane_a == FWD_EXMA_G1 ? pq_m1 : pq_m0);
-        default:     pq_a = pq_src;
-    endcase
-    case(idex.branch_op)
-        BR_JMP, BR_JSR: pred_eq = pq_a;
-        BR_RTS:         pred_eq = pq_pr;
-        BR_RTE:         pred_eq = pq_spc;
-        default:        pred_eq = pq_imm;
-    endcase
-end
+//2026-12-23: not with a result still in MA either (exma: a JMP or JSR whose register the instruction before it made):
+//that one redirects as a wrong target does, 21 to 98 clocks in 3 to 4 million instructions of the games' traces. An RTE
+//is never trained (tr_v), so it has no compare. Each compare carries its own pick in its last gate, and one OR ends it.
+wire            pq_ra  = idex.branch_op == BR_JMP || idex.branch_op == BR_JSR;
+wire            pq_wb  = pq_ra && fwd_wbsel_a;
+wire            pq_s_m0  = pq_wb && !fwd_dep_a && fwd_lane_a != FWD_EXMA_G1;
+wire            pq_s_m1  = pq_wb && !fwd_dep_a && fwd_lane_a == FWD_EXMA_G1;
+wire            pq_s_sh  = pq_wb && fwd_dep_a;
+wire            pq_s_src = pq_ra && !fwd_wbsel_a && fwd_lane_a == FWD_NONE;
+wire            pq_s_pr  = idex.branch_op == BR_RTS;
+wire            pq_s_imm = !pq_ra && idex.branch_op != BR_RTS && idex.branch_op != BR_RTE;
+wire            pq_m0  = pq_s_m0  && ifid_ptgt == mawb.gpr0_data[31:1];
+wire            pq_m1  = pq_s_m1  && ifid_ptgt == mawb.gpr1_data[31:1];
+wire            pq_sh  = pq_s_sh  && ifid_ptgt == fwd_shadow_a[31:1];
+wire            pq_src = pq_s_src && ifid_ptgt == idex.src_a_value[31:1];
+wire            pq_pr  = pq_s_pr  && ifid_ptgt == idex_pr[31:1];
+wire            pq_imm = pq_s_imm && ifid_ptgt == idex.immediate[31:1];
+wire            pred_eq = pq_m0 || pq_m1 || pq_sh || pq_src || pq_pr || pq_imm;
+// synthesis translate_off
+//what the check rests on: a prediction taken for right has the branch's own target
+always_ff @(posedge i_CLK)
+    if(i_RST_n && branch_redirect && pred_ok_d && ifid_ptgt !== branch_target[31:1])
+        $fatal(1, "a predicted target taken for right is not the branch's: %h", {ifid_ptgt, 1'b0});
+// synthesis translate_on
 wire            pred_ok_e  = idex.branch_delayed && idex.branch_op != BR_NONE && branch_taken && !ex_braf &&
                              ifid.valid && ifid.pred;          //(all but the compare, for the advance rails)
 wire            pred_ok_d  = pred_ok_e && pred_eq;
@@ -3549,10 +3549,25 @@ wire            ifid_ld   = !i_REDIRECT_VALID && !wb_fault_kill && !ifid_clr_u &
 //ifid_ld by the i_rsp_ready gate above).
 //F delivered first (a delayed branch or a faulted fetch is never F: a fetch already fired to the target is then
 //dropped, bp_bogus, and the stream goes on as it was).
-wire            bp_p1_bad = pd_fetch.is_dbr || i_rsp_fault;
+//(both halves' is_dbr from the cache's line and from its held response, the tag compare only picking: 2026-12-23)
+pd_route_t      pd_hit_f, pd_hit_s, pd_miss_f, pd_miss_s;
+assign          pd_hit_f  = pd_route(L_IBUS.rsp_rdata_hit[31:16]);
+assign          pd_hit_s  = pd_route(L_IBUS.rsp_rdata_hit[15:0]);
+assign          pd_miss_f = pd_route(L_IBUS.rsp_rdata_miss[31:16]);
+assign          pd_miss_s = pd_route(L_IBUS.rsp_rdata_miss[15:0]);
+(* keep *) wire dbr_hit_f = pd_hit_f.is_dbr, dbr_hit_s = pd_hit_s.is_dbr;
+(* keep *) wire dbr_miss_f = pd_miss_f.is_dbr, dbr_miss_s = pd_miss_s.is_dbr;
+wire            dbr_f = L_IBUS.rsp_hit_d ? dbr_hit_f : dbr_miss_f;
+wire            dbr_s = L_IBUS.rsp_hit_d ? dbr_hit_s : dbr_miss_s;
+// synthesis translate_off
+always_ff @(posedge i_CLK)
+    if(i_RST_n && i_rsp_valid && (dbr_f !== pd_fetch.is_dbr || dbr_s !== pd_fetch_sib.is_dbr))
+        $fatal(1, "a fetched half's is_dbr, decoded before the hit, differs: %h %h", i_rsp_inst, i_rsp_sib);
+// synthesis translate_on
+wire            bp_p1_bad = dbr_f || i_rsp_fault;
 wire            bp_p1_ok  = bq_first && !br_spec && !bp_p1_bad;
 wire            bp_bad    = !br_spec && !arm_v && ((bp_byp && bp_p1_bad) ||
-                            (bp_byp2 && (pd_fetch_sib.is_dbr || i_rsp_fault || !L_IBUS.rsp_pair)));   //F turned out no F
+                            (bp_byp2 && (dbr_s || i_rsp_fault || !L_IBUS.rsp_pair)));   //F turned out no F
 wire            bp_bogus  = i_req_fire && bp_bad;
 wire            bp_fire   = i_req_fire && !br_spec && bp_sel && !bp_bogus;
 `ifdef AW_FOLD
@@ -3567,8 +3582,8 @@ wire            fold_rsp     = FOLD && L_IBUS.rsp_pair && !i_rsp_fault && !bq_fi
                                fold_pair(i_rsp_inst, i_rsp_sib, pd_fetch);
 wire            pair_take    = ifid_ld && L_IBUS.rsp_pair && !bp_p1_ok;    //the sibling is taken (slot or fold)
 wire            pair_capture = pair_take && !fold_rsp;                     //... into the pair slot
-wire            bp_p2_ok  = bq_second && !br_spec && pair_capture && !pd_fetch_sib.is_dbr;   //F is the sibling
-wire            bp_p2_any = bq_second && !br_spec && pair_take && !pd_fetch_sib.is_dbr;      //... in the slot or folded
+wire            bp_p2_ok  = bq_second && !br_spec && pair_capture && !dbr_s;   //F is the sibling
+wire            bp_p2_any = bq_second && !br_spec && pair_take && !dbr_s;      //... in the slot or folded
 wire            bp_p2_arm = bp_p2_any && !(i_req_fire && !br_spec);                          //target not asked for yet
 wire            pair_serve   = pair_ready && !i_REDIRECT_VALID && !wb_fault_kill && !ifid_clr &&
                                (!ifid.valid || id_consume);
