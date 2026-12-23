@@ -1991,7 +1991,6 @@ logic           id_hazard_early;  //hazard terms free of ma_complete (rail-invar
 logic           hz_ld_exma_hit;   //exma-load source match, completion NOT yet applied
 logic           btbf_cancel_base; //taken BT/BF wrong-path issue cancel, exma_allow applied per rail
 logic           state_hazard;     //special-register dependency requires serialization
-logic           ex_complete;      //EX work and delay-slot requirement are complete
 logic           id_issue;         //decoded packet transfers into ID/EX
 logic           ex_advance;       //executed packet transfers into EX/MA
 logic           data_response;    //accepted MA request returned data or a fault
@@ -2314,17 +2313,20 @@ wire    [6:0]   dbg_hz_terms = {
 //A delayed branch cannot leave EX without securing its sequential packet; a memory op
 //cannot leave EX until the cache accepts the live AGU request (ex_data_req_accept).
 assign  id_hazard  = id_hazard_early || (hz_ld_exma_hit && !ma_complete);
-assign  ex_complete= (!idex.valid || !idex.branch_delayed ||
-                      (ifid.valid && !id_hazard)) &&
-                     (!early_d_req_valid || ex_data_req_accept);
-assign  idex_allow = !idex.valid || (ex_complete && exma_allow);
+//EX's packet moves on (ex_go) only with exma_allow: a load in MA has then completed, so the delayed branch's test needs
+//id_hazard_early alone, and the request's needs no exma_allow of its own. The operand cache's hit (ma_complete) comes
+//in once, at the end, instead of three times (2026-12-23).
+wire    ex_dbr_wait = idex.branch_delayed && !(ifid.valid && !id_hazard_early);
+wire    ex_req_wait = early_d_req_base && !ex_data_req_accept;
+wire    ex_go       = exma_allow && !ex_dbr_wait && !ex_req_wait;
+assign  idex_allow  = !idex.valid || ex_go;
 
 //Per-cluster duplicates of idex_allow: the single net fans to ~266 loads (every idex
 //bit) and its one LUT paid ~2 ns of cross-die routing into the operand captures. keep
 //blocks the merge so the fitter places one copy at each 32-bit capture cluster.
 //D-cones are identical, so the split loads below stay bit-exact.
-(* keep *) wire idex_allow_opa = !idex.valid || (ex_complete && exma_allow);
-(* keep *) wire idex_allow_opb = !idex.valid || (ex_complete && exma_allow);
+(* keep *) wire idex_allow_opa = !idex.valid || (exma_allow && !ex_dbr_wait && !ex_req_wait);
+(* keep *) wire idex_allow_opb = !idex.valid || (exma_allow && !ex_dbr_wait && !ex_req_wait);
 
 //Kill-product duplicate for the issue/advance cluster: wb_fault_pending is one merged
 //LUT with ~1060 loads placed at the whole-pipe centroid (fit4 fanout table).
@@ -2333,7 +2335,7 @@ assign  idex_allow = !idex.valid || (ex_complete && exma_allow);
 assign  id_issue   = ifid.valid && idex_allow && !id_hazard &&
                      !fault_hold && !wb_kill_issue && !pt_fire &&
                      !(btbf_cancel_base && exma_allow);
-assign  ex_advance = idex.valid && ex_complete && exma_allow && !wb_kill_issue;
+assign  ex_advance = idex.valid && ex_go && !wb_kill_issue;
 
 logic   [31:0]  id_src_a_value, id_src_b_value, id_store_value;
 logic   [31:0]  id_mem_step;     //decoded transfer byte count for predecrement
@@ -3619,8 +3621,7 @@ wire            fpc_selbr = !tgt_pend && (redir_eff || tgt_fire); //fetch_pc sou
 //one 2:1 at the D pin; the rest (exception redirect, predicted target, sequential/ahead) is merged ahead of it.
 wire            fpc_br   = fpc_selbr && !i_REDIRECT_VALID && !pt_fire;
 (* keep *) wire [31:0] fpc_rest = i_REDIRECT_VALID ? i_REDIRECT_PC :
-                                  pt_fire          ? pt_tgt :
-                                  bp_fire          ? bp_tgt :
+                                  (pt_fire || bp_fire) ? (pt_fire ? pt_tgt : bp_tgt) :   //(pt_fire: from registers)
                                   ahead_fire       ? fetch_pc_ahead + 32'd2 :   //fired sibling + 2: true next = its sibling
                                                      fetch_pc_ahead;
 //An early target fired for the branch in EX while a predicted target was still to be asked for: the prediction
@@ -3762,7 +3763,7 @@ wire    [4:0]   nx_hold_read0 = ifid.pd.need_a ? active_gpr_id(ifid.inst[11:8], 
 //folds its own !drop/!redirect/!clr terms into i_rsp_ready, whose drop/redirect/
 //branch arms then drop out dead (!ifid_clr implies !branch_redirect). Sim-checked
 //against the shared-mux original below.
-(* keep *) wire idex_allow_gpr = !idex.valid || (ex_complete && exma_allow);
+(* keep *) wire idex_allow_gpr = !idex.valid || (exma_allow && !ex_dbr_wait && !ex_req_wait);
 (* keep *) wire id_issue_gpr   = ifid.valid && idex_allow_gpr && !id_hazard &&
                                  !fault_hold && !wb_kill_issue && !pt_fire &&
                                  !(btbf_cancel_base && exma_allow);
@@ -4018,9 +4019,6 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
     end
     else begin if(cen) begin
         rdir_we <= branch_redirect;
-        rdir_wq <= rdir_w;
-        rdir_d  <= branch_target;
-        if(rdir_we) rdir_q[rdir_wq] <= rdir_d;
         if(branch_redirect) rdir_w <= rdir_w + 2'd1;
         if(commit_fire) begin
             arch_next_pc <= rdir_use ? rdir_q[rdir_r] : mawb.pc + (mawb.fold ? 32'd4 : 32'd2);
@@ -4028,6 +4026,11 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         end
         if(i_REDIRECT_VALID || wb_fault_kill) begin rdir_w <= 2'd0; rdir_r <= 2'd0; end
     end end
+end
+always_ff @(posedge i_CLK) if(cen) begin    //(data: no reset)
+    rdir_wq <= rdir_w;
+    rdir_d  <= branch_target;
+    if(rdir_we) rdir_q[rdir_wq] <= rdir_d;
 end
 
 assign  o_INT_NEXT_PC = arch_next_pc;
@@ -5453,6 +5456,12 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
     end
 end
 // synthesis translate_off
+//ex_go against the original's terms
+wire            ex_complete = (!idex.valid || !idex.branch_delayed || (ifid.valid && !id_hazard)) &&
+                              (!early_d_req_valid || ex_data_req_accept);     //(the trace benches read it too)
+wire            ex_go_ref   = ex_complete && exma_allow;
+always_ff @(posedge i_CLK) if(i_RST_n && idex.valid && ex_go !== ex_go_ref)
+    $fatal(1, "ex_go differs from the original: %b %b", ex_go, ex_go_ref);
 always_ff @(posedge i_CLK) if(i_RST_n && cen && commit_fire && rdir_use && rdir_we && rdir_wq == rdir_r)
     $fatal(1, "a branch target is read before it is written");
 //a wrong predicted target redirects with no branch in EX and nothing but the slot issued since; LDS Rm,PR passes ex_a
