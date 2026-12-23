@@ -25,6 +25,7 @@ function hex(s,   i, v, c) { v = 0; s = toupper(s)
   for (i = 1; i <= length(s); i++) { c = index("0123456789ABCDEF", substr(s, i, 1)); if (c == 0) return -1; v = v * 16 + c - 1 }
   return v }
 BEGIN { F = 1351350; n = 0; mhz[0] = "73.6"; mhz[1] = "90"; mhz[2] = "101"; mhz[3] = "115.7"
+  mhz[4] = "73.5"; mhz[5] = "104"; mhz[6] = "113.6"; mhz[7] = "125"    # the 125 MHz trial build
   print "time      pics/s  render busy  heaviest  geometry  late  start  CPU clock  slow side   PC" }
 { sub(/\r$/, "") }
 $1 != "AW" || NF != 11 { next }
@@ -44,7 +45,7 @@ $1 != "AW" || NF != 11 { next }
     # the renderer is the slow side only when a picture took it more than a field; a drawing that runs into the blank
     # because the CPU started it late (start column) is the CPU's (board log 2026-12-19: Dolphin Blue)
     if (pics < 57) side = (hv > 100) ? "RENDER" : "CPU"
-    line = sprintf("%s  %5d   %6.1f%%     %6.1f%%   %6.1f%%  %4d  %4.0f%%  %6s MHz  %-8s  %s", now, pics, rb, hv, gb, lates, st, mhz[int(ck / 2) % 4], side, pc)
+    line = sprintf("%s  %5d   %6.1f%%     %6.1f%%   %6.1f%%  %4d  %4.0f%%  %6s MHz  %-8s  %s", now, pics, rb, hv, gb, lates, st, mhz[int(ck / 2) % 8], side, pc)
     if (lost) line = line sprintf("  (%d lines lost)", lost)
     print line; print "# " line >> LOG; fflush(LOG); fflush()
     n = 0; pics = 0; lates = 0; srend = 0; sbld = 0; hrc = 0; srst = 0; nrst = 0; lost = 0 }

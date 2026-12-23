@@ -11,7 +11,8 @@
 //   rst   24 bits  clocks from the blank to the first drawing start in the field (FFFFFF: none)
 //   pc    32 bits  the CPU's last retired PC at the blank
 //   mem   32 bits  aw_bus's CPU DDR3 line read word (dbg3) at the blank
-//   clk   2 bits   the OSD's CPU clock (0 73.6, 1 90, 2 101, 3 115.7 MHz), then the elastic vblank (0/1)
+//   clk   2 bits   the OSD's CPU clock (0 73.6, 1 90, 2 101, 3 115.7 MHz), then the elastic vblank (0/1); a trial build with
+//                    a 1 before them: 0 73.5, 1 104, 2 113.6, 3 125 MHz
 // A field is 81 MHz / 59.94 = 1,351,350 clk_sys clocks.
 module aw_mon #(
     parameter DIV = 703             // 81 MHz / 115200
@@ -86,7 +87,7 @@ module aw_mon #(
             // the field ends: its values to the line, the counters to 0
             if (!sending) begin
                 snap     <= {16'd0, pic, lates, rclk, c_rend, c_bld, c_rst, pc, dbg3};
-                snap_c   <= {1'b0, cpu_clk, elastic};
+                snap_c   <= {1'b1, cpu_clk, elastic};
                 snap_seq <= seq;
                 go       <= 1'b1;
             end
