@@ -7,7 +7,7 @@ read_sdc
 set cpu [get_clocks {*u_cpuclk*general[3]*divclk}]
 if {[get_collection_size [get_registers -nowarn {*u_cpuclk|cs[*]}]] > 0} {
 	set cpu [get_clocks {*u_cpuclk*general[0]*divclk}]
-	set_clock_uncertainty -setup -add -from $cpu -to $cpu 4.958
+	set_clock_uncertainty -setup -add -from $cpu -to $cpu 4.691
 }
 update_timing_netlist
 set oc [lindex [get_available_operating_conditions] 0]

@@ -9,24 +9,24 @@ module pll_cpu(
 	output wire locked
 );
 
-	// The SH-4's four clocks at once, 1250 MHz over 17, 12, 11 and 10 (cpu_clk.sv picks one, set from the OSD): 73.53,
-	// 104.17, 113.64 and 125 MHz (a trial build's; the others': 810 MHz over 11, 9, 8 and 7). It replaced a PLL whose divider was rewritten through the reconfiguration block (about 600
+	// The SH-4's four clocks at once, 1200 MHz over 16, 12, 11 and 10 (cpu_clk.sv picks one, set from the OSD): 75,
+	// 100, 109.09 and 120 MHz (a trial build's; the others': 810 MHz over 11, 9, 8 and 7). It replaced a PLL whose divider was rewritten through the reconfiguration block (about 600
 	// ALMs, 2026-12-02). Quartus picks the counters.
 	altera_pll #(
 		.fractional_vco_multiplier("false"),
 		.reference_clock_frequency("50.0 MHz"),
 		.operation_mode("direct"),
 		.number_of_clocks(4),
-		.output_clock_frequency0("73.529411 MHz"),
+		.output_clock_frequency0("75.000000 MHz"),
 		.phase_shift0("0 ps"),
 		.duty_cycle0(50),
-		.output_clock_frequency1("104.166666 MHz"),
+		.output_clock_frequency1("100.000000 MHz"),
 		.phase_shift1("0 ps"),
 		.duty_cycle1(50),
-		.output_clock_frequency2("113.636363 MHz"),
+		.output_clock_frequency2("109.090909 MHz"),
 		.phase_shift2("0 ps"),
 		.duty_cycle2(50),
-		.output_clock_frequency3("125.000000 MHz"),
+		.output_clock_frequency3("120.000000 MHz"),
 		.phase_shift3("0 ps"),
 		.duty_cycle3(50),
 		.output_clock_frequency4("0 MHz"),

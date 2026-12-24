@@ -7,7 +7,7 @@ set_clock_groups -asynchronous \
 	-group [get_clocks {*u_cpuclk*divclk}] \
 	-group [get_clocks {*pll_inst|altera_pll_i*general[0]*divclk}]
 
-# cpu_clk.sv's four clocks (1250 MHz over 17, 12, 11 and 10) are never on at once: only 73.5 MHz's paths (output 0) are
+# cpu_clk.sv's four clocks (1200 MHz over 16, 12, 11 and 10) are never on at once: only 75 MHz's paths (output 0) are
 # analysed, as when the PLL was compiled at 73.6 MHz and reconfigured; the switch's select and enable change only while
 # the clock is stopped
 set_clock_groups -exclusive \
@@ -25,7 +25,7 @@ set_false_path -to [get_registers {*u_cpuclk|sel_s1[*] *u_cpuclk|hold_s1 *u_cpuc
 set_false_path -to [get_registers {*ccb_s[0]}]
 set_false_path -to [get_registers {*u_bridge|pclk_s1[*]}]
 
-# (A trial build: up to 125 MHz, 1250 MHz over 10, analysed at 73.5 MHz, 13.600 ns. What follows is the other builds'.)
+# (A trial build: up to 120 MHz, 1200 MHz over 10, analysed at 75 MHz, 13.333 ns. What follows is the other builds'.)
 # The CPU runs at up to 115.7 MHz (the OSD's choice, divider 7 of 810 MHz: 8.642 ns), but only its 73.6 MHz clock is
 # analysed (divider 11: 13.580 ns): timing analysis signs the CPU off at 73.6 MHz, and whether a placement runs at 115.7 MHz is
 # found on a MiSTer (each release is run at 115.7 MHz on every game first). Constraining the CPU's paths for 115.7 MHz
