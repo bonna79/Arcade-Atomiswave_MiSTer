@@ -2317,7 +2317,11 @@ assign  id_hazard  = id_hazard_early || (hz_ld_exma_hit && !ma_complete);
 //id_hazard_early alone, and the request's needs no exma_allow of its own. The operand cache's hit (ma_complete) comes
 //in once, at the end, instead of three times (2026-12-23).
 wire    ex_dbr_wait = idex.branch_delayed && !(ifid.valid && !id_hazard_early);
-wire    ex_req_wait = early_d_req_base && !ex_data_req_accept;
+//The request's test leaves out the address error, which comes off the forwarded operand and the AGU: a misaligned access
+//never goes out (early_d_req_base), it only waits for the cache's ready before it takes its fault along.
+logic   early_d_req_wait;     //early_d_req_base without the address error
+wire    ex_d_ready;           //the cache takes a first request now, if one is up
+wire    ex_req_wait = early_d_req_wait && !ex_d_ready;
 wire    ex_go       = exma_allow && !ex_dbr_wait && !ex_req_wait;
 assign  idex_allow  = !idex.valid || ex_go;
 
@@ -3133,7 +3137,7 @@ always_comb begin
     //EX assembles the primary (first) data request. u_ma_seq phase-selects it
     //against its own second access onto the single D bus.
     early_ex_fault = idex.fetch_fault || idex.illegal ||
-                     (idex.privileged && !ex_md_view) || address_error;
+                     (idex.privileged && !ex_md_view);
     //Request-valid base: everything except the exma_allow qualifier, which carries the
     //cache late bits and is ANDed in per rail (see the 4-rail block below u_ma_seq).
     //!i_REDIRECT_VALID: a D request granted AT a kill edge runs wrong-path and its
@@ -3146,11 +3150,12 @@ always_comb begin
     //the clock after and drops that access; accepted, and still missing in the cache, its response had no taker and the
     //data side stayed shut: the core stopped for good at the next access. Unfired it waits in MA for the redirect, as
     //behind a fault.
-    early_d_req_base = idex.valid && !drop_ahead &&
+    early_d_req_wait = idex.valid && !drop_ahead &&
                         !fault_hold && !wb_kill_ex &&
                         !early_ex_fault && idex.mem_op != MEM_NONE &&
                         !i_REDIRECT_VALID &&
                         !(data_response && d_rsp_fault);
+    early_d_req_base = early_d_req_wait && !address_error;
     ex_req       = '0;
     ex_req.valid = early_d_req_valid;
     ex_req.write = idex.mem_op == MEM_STORE;
@@ -3494,6 +3499,8 @@ ma_seq #(.BIG_ENDIAN(BIG_ENDIAN)) u_ma_seq (
     .o_REQ_SENT_IDX (data_req_sent_idx    ),
     .o_FIRST_VALUE  (ma_first_value       )
 );
+
+assign  ex_d_ready = L_BUS.req_ready && !i_DBG_HOLD_D && !ma_second_access;   //(ma_seq's ex_accept without its valid)
 
 ///////////////////////////////////////////////////////////
 //////  Handshake Tail (scalar; the dual-CEN 4-rail machinery is deleted)
@@ -5389,7 +5396,7 @@ generate for(g_rl = 0; g_rl < 4; g_rl = g_rl + 1) begin : g_adv_rail
     wire exma_allow_r  = !exma.valid || MC;
     wire id_hazard_r   = id_hazard_early || (hz_ld_exma_hit && !MC);
     wire ex_complete_r = (!idex.valid || !idex.branch_delayed || (ifid.valid && !id_hazard_r)) &&
-                         (!(early_d_req_base && exma_allow_r) || ACC);
+                         (!(early_d_req_wait && exma_allow_r) || ACC);
     wire idex_allow_r  = !idex.valid || (ex_complete_r && exma_allow_r);
     wire id_issue_r    = ifid.valid && idex_allow_r && !id_hazard_r && !fault_hold && !wb_kill_issue && !pt_fire &&
                          !(btbf_cancel_base && exma_allow_r);
@@ -5419,7 +5426,7 @@ generate for(g_rl = 0; g_rl < 4; g_rl = g_rl + 1) begin : g_adv_rail
     assign rl_t_base[g_rl]     = t_base_r;
     assign rl_t_ex_we[g_rl]    = t_ex_we_r;
 end endgenerate
-wire    [1:0]   adv_late = {ma_complete, ex_data_req_accept};
+wire    [1:0]   adv_late = {ma_complete, ex_d_ready};
 assign  ifid_ld_dat    = rl_ifid_ld[adv_late];
 assign  pair_serve_dat = rl_pair_serve[adv_late];
 assign  ifid_ld_hz     = rl_ifid_ld[adv_late];
@@ -5460,7 +5467,7 @@ end
 wire            ex_complete = (!idex.valid || !idex.branch_delayed || (ifid.valid && !id_hazard)) &&
                               (!early_d_req_valid || ex_data_req_accept);     //(the trace benches read it too)
 wire            ex_go_ref   = ex_complete && exma_allow;
-always_ff @(posedge i_CLK) if(i_RST_n && idex.valid && ex_go !== ex_go_ref)
+always_ff @(posedge i_CLK) if(i_RST_n && idex.valid && ex_go !== ex_go_ref && !(early_d_req_wait && address_error))
     $fatal(1, "ex_go differs from the original: %b %b", ex_go, ex_go_ref);
 always_ff @(posedge i_CLK) if(i_RST_n && cen && commit_fire && rdir_use && rdir_we && rdir_wq == rdir_r)
     $fatal(1, "a branch target is read before it is written");
