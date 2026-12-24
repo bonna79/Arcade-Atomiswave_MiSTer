@@ -568,8 +568,13 @@ wire            d_req_ready = runa && !cap_act && !disp_q && !i_pend && !redo &&
 //consumes it (int_pipe early_i_req_raw_valid: !fetch_pending || if_accept), so a held response leaving this edge frees
 //the port for the next fetch in the same clock (dual issue: the ahead fetch held behind the pair slot no longer costs
 //its successor/predicted target a clock), without the pipeline's consume cone (rsp_ready) on this ready. Sim-checked.
-wire            i_req_ready = runa && !cap_act && (!ibg || fill_got) && !disp_q && !i_pend && !redo && !flush_req && z_ok;
+//Nor the fetch's own hit (i_clean): with a fetch resolving, the next one is asked for only as its response is taken,
+//which a hit alone gives. Sim-checked too.
+wire            i_req_ready = runa && !cap_act && (!ibg || fill_got) && !disp_q && !i_pend && !redo && !flush_req &&
+                              (!acc_d_q || d_clean);
 // synthesis translate_off
+always @(posedge i_CLK) if(cen && i_req_valid && i_req_ready && !z_ok)
+    $fatal(1, "sh4_cache: a fetch taken while the one before it misses");
 always @(posedge i_CLK) if(cen && i_req_valid && rsp_valid_i && !PIPE_I_BUS.rsp_ready)
     $fatal(1, "sh4_cache: a fetch asked for while a held fetch response stays");
 // synthesis translate_on

@@ -47,14 +47,19 @@ module sh4_fvec (
 	logic        iftrv;
 	logic        irz;
 	wire         go_row = start || isu;
-	wire  [1:0]  row_now = start ? 2'd0 : irow;
-	wire         ftrv_now = start ? ftrv : iftrv;
+	// Whose the row is comes from isu (2026-12-23), not from start, which arrives late (a kill is in it): no operation
+	// starts while another has rows to issue, and what goes in without go_row is dropped (v).
+	wire  [1:0]  row_now = isu ? irow : 2'd0;
+	wire         ftrv_now = isu ? iftrv : ftrv;
 	always_ff @(posedge clk) begin
 		if (rst || cancel) isu <= 1'b0;
 		else if (start) begin isu <= ftrv; irow <= 2'd1; iftrv <= ftrv; irz <= rz; end
 		else if (isu) begin irow <= irow + 2'd1; if (irow == 2'd3) isu <= 1'b0; end
 	end
-	wire         rz_now = start ? rz : irz;
+	wire         rz_now = isu ? irz : rz;
+	// synthesis translate_off
+	always_ff @(posedge clk) if (!rst && start && isu) $fatal(1, "sh4_fvec: a start with rows still to issue");
+	// synthesis translate_on
 
 	// ---------------------------------------------------------------- the stages' registers
 	logic        v   [1:NS];

@@ -345,6 +345,8 @@ typedef struct packed {
     fpu_op_t        fpu_op;         //SH-4 port: FPU-state write at WB
     logic   [5:0]   fpu_dst;
     logic           fpu_first;      //first micro-op of a register-pair FMOV (no interrupt after it)
+    logic   [3:0]   fpu_fra;        //FPU arithmetic, from inst: its first operand's register (FRm; FTRC's is in the n field)
+    logic   [3:0]   fpu_opc;        //and sh4_fpu's operation
     logic           fschg;          //FSCHG: SZ as ID sees it (id_sz)
 
     //Serialized events handled by the future CPU-state controller
@@ -416,6 +418,9 @@ typedef struct packed {
     logic   [5:0]   fpu_dst;
     logic           fpu_first;
     logic           fschg;          //FSCHG: SZ as ID sees it (id_sz)
+    logic           arith;          //FPU arithmetic without a fault: fpu_op == FOP_ARITH, one bit
+    logic   [3:0]   fpu_fra;        //(as in the EX packet)
+    logic   [3:0]   fpu_opc;
     logic   [1:0]   fv_m;           //the FV the file's fvm port reads in MA: FIPR's FVm, an FCMP's FRm's (int_pipe.sv)
 
     //CPU-state events
@@ -1020,6 +1025,28 @@ function automatic logic [63:0] accumulated_result(
         accumulated_result = !saturate      ? sum_full :
                              word_operation ? res_w : res_l;
     end
+endfunction
+
+//FPU arithmetic's register and operation from its instruction word, made in ID and carried with the packet
+//(2026-12-23): read in EX and MA they were two more gates in front of the FPU's operands.
+function automatic logic [3:0] fpu_fra_of(input logic [15:0] inst);
+    fpu_fra_of = inst[3:0] == 4'hD ? inst[11:8] : inst[7:4];
+endfunction
+function automatic logic [3:0] fpu_opc_of(input logic [15:0] inst);
+    case(inst[3:0])
+        4'h0:    fpu_opc_of = 4'd0;   //FADD
+        4'h1:    fpu_opc_of = 4'd1;   //FSUB
+        4'h2:    fpu_opc_of = 4'd2;   //FMUL
+        4'h3:    fpu_opc_of = 4'd3;   //FDIV
+        4'h4:    fpu_opc_of = 4'd8;   //FCMP/EQ
+        4'h5:    fpu_opc_of = 4'd9;   //FCMP/GT
+        4'hE:    fpu_opc_of = 4'd5;   //FMAC
+        default: fpu_opc_of = inst[7:4] == 4'h2 ? 4'd6 :      //FLOAT
+                              inst[7:4] == 4'h3 ? 4'd7 :      //FTRC
+                              inst[7:4] == 4'h7 ? 4'd10 :     //SH-4 port: FSRRA
+                              inst[7:4] == 4'hE ? 4'd11 :     //FIPR
+                              inst[7:4] == 4'hF ? 4'd12 : 4'd4; //FTRV, FSQRT
+    endcase
 endfunction
 
 endpackage
