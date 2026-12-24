@@ -3770,27 +3770,9 @@ wire    [4:0]   nx_hold_readb = (fold_rd_hold && ifid.pd.need_a) ? fold_src_hold
 wire    [4:0]   nx_hold_read0 = ifid.pd.need_a ? active_gpr_id(ifid.inst[11:8], bank1_nx) :
                                 fold_rd_hold   ? fold_src_hold : nx_hold_readb;
 
-//Select twins for the GPR M10K cluster (merge-blocked, like idex_allow_opa/opb and
-//ifid_ld_dat): id_issue re-rooted on a private idex_allow copy; the ifid_ld twin
-//folds its own !drop/!redirect/!clr terms into i_rsp_ready, whose drop/redirect/
-//branch arms then drop out dead (!ifid_clr implies !branch_redirect). Sim-checked
-//against the shared-mux original below.
-(* keep *) wire idex_allow_gpr = !idex.valid || (exma_allow && !ex_dbr_wait && !ex_req_wait);
-(* keep *) wire id_issue_gpr   = ifid.valid && idex_allow_gpr && !id_hazard &&
-                                 !fault_hold && !wb_kill_issue && !pt_fire &&
-                                 !(btbf_cancel_base && exma_allow);
-(* keep *) wire pair_serve_gpr = pair_ready && !i_REDIRECT_VALID && !wb_fault_kill &&
-                                 !ifid_clr && (!ifid.valid || (id_issue_gpr && !id_split_first));
-//SH-4 port: the twin had lost i_rsp_ready's redirect arm ("!ifid_clr implies !branch_redirect", but the term here is
-//!ifid_clr_u): a tagged early-target response inserts at its branch's redirect edge even with a wrong-path pair
-//sibling still held (pair_ready), and the twin said "hold", so the target instruction's registers were read at the
-//delay slot's addresses (Animal Basket, WaiWai Drive: MOV.L @R14,R2 after RTS / FMOV.S FR3,@(R0,R5) loaded from
-//R5). Now i_rsp_ready's own terms, with the tagged-response hold.
-(* keep *) wire ifid_ld_gpr    = !i_REDIRECT_VALID && !wb_fault_kill && !ifid_clr_u &&
-                                 !fetch_drop && i_rsp_valid && fetch_pending &&
-                                 (((!ifid.valid || (id_issue_gpr && !id_split_first)) && !pair_ready &&
-                                   !(tgt_pend && !tgt_open)) ||
-                                  (redir_eff && !(id_issue_gpr && id_split_first && tgt_pend)));
+//Select twins for the GPR M10K cluster: IF/ID's load and the pair slot's serve, from the advance rails (below, as the
+//hz_* selects): the operand cache's hit picks the rail in the last gate before the read-address mux.
+(* keep *) wire pair_serve_gpr, ifid_ld_gpr;
 
 assign  nx_read0 = pair_serve_gpr ? nx_pair_read0 :
                    ifid_ld_gpr    ? nx_rsp_read0  : nx_hold_read0;
@@ -5436,6 +5418,8 @@ assign  ifid_ld_dat    = rl_ifid_ld[adv_late];
 assign  pair_serve_dat = rl_pair_serve[adv_late];
 assign  ifid_ld_hz     = rl_ifid_ld[adv_late];
 assign  pair_serve_hz  = rl_pair_serve[adv_late];
+assign  ifid_ld_gpr    = rl_ifid_ld[adv_late];
+assign  pair_serve_gpr = rl_pair_serve[adv_late];
 //T: the rails pick whether EX writes it and what it is if not; both of EX's own values (t_mag, t_ex_rest) come in the
 //register's one gate (2026-12-22: t_ex_rest went through two gates more).
 (* keep *) wire t_base_l = rl_t_base[adv_late];
