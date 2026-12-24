@@ -3624,13 +3624,18 @@ wire            ahead_fire = i_req_fire && ahead_ok && !br_spec;   //a sequentia
 wire            fpc_ce    = i_REDIRECT_VALID || (redir_eff && !tgt_pend) || (i_req_fire && !bp_bogus) ||
                             pair_take;                //capture (or fold) advances fetch_pc PAST the sibling
 wire            fpc_selbr = !tgt_pend && (redir_eff || tgt_fire); //fetch_pc source: branch target (over pc+2)
-//fetch_pc's next value, its late arm apart: an EX branch's target (redir_target, from the forwarded register) crosses
-//one 2:1 at the D pin; the rest (exception redirect, predicted target, sequential/ahead) is merged ahead of it.
+//fetch_pc's next value: the late picks (an EX branch's redirect; a fetch fired, which hangs from the operand cache's
+//hit) and the late target (redir_target, from the forwarded register) meet in one gate at the D pin, over two
+//candidates made of registers: a fetch fired (past the address it asked for) and none (past a captured sibling).
 wire            fpc_br   = fpc_selbr && !i_REDIRECT_VALID && !pt_fire;
-(* keep *) wire [31:0] fpc_rest = i_REDIRECT_VALID ? i_REDIRECT_PC :
-                                  (pt_fire || bp_fire) ? (pt_fire ? pt_tgt : bp_tgt) :   //(pt_fire: from registers)
-                                  ahead_fire       ? fetch_pc_ahead + 32'd2 :   //fired sibling + 2: true next = its sibling
-                                                     fetch_pc_ahead;
+wire            fpc_kill = i_REDIRECT_VALID || pt_fire;
+wire    [31:0]  fpc_ktgt = i_REDIRECT_VALID ? i_REDIRECT_PC : pt_tgt;
+(* keep *) wire [31:0] fpc_fired = fpc_kill ? fpc_ktgt :
+                                   bp_sel   ? bp_tgt :
+                                   ahead_ok ? fetch_pc_ahead + 32'd2 :     //fired sibling + 2: true next = its sibling
+                                              fetch_pc_ahead;
+(* keep *) wire [31:0] fpc_none  = fpc_kill ? fpc_ktgt : fetch_pc_ahead;
+wire            fpc_fire  = i_req_fire && !br_spec && !bp_bogus;
 //An early target fired for the branch in EX while a predicted target was still to be asked for: the prediction
 //is dropped whole (flags and all), so the stream behind F is the sequential one again.
 wire            bp_cancel = tgt_fire && arm_v;
@@ -5285,7 +5290,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             pair_pred <= 1'b0;
         end
 
-        if(fpc_ce)  fetch_pc <= fpc_br ? redir_target : fpc_rest;   //the EX branch's target (late, forwarded) last
+        if(fpc_ce)  fetch_pc <= fpc_br ? redir_target : fpc_fire ? fpc_fired : fpc_none;   //the EX branch's target (late, forwarded) last
         //fpc_lag: set by an early-target fire (fetch_pc <= target = the address just
         //fetched), cleared by any other fetch_pc load. Same CE as fetch_pc.
         if(fpc_ce) begin
@@ -5463,6 +5468,11 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
     end
 end
 // synthesis translate_off
+//fetch_pc's candidates against the priority they came from
+wire    [31:0]  fpc_ref = i_REDIRECT_VALID ? i_REDIRECT_PC : pt_fire ? pt_tgt : bp_fire ? bp_tgt :
+                          ahead_fire ? fetch_pc_ahead + 32'd2 : fetch_pc_ahead;
+always_ff @(posedge i_CLK) if(i_RST_n && fpc_ce && !fpc_br && (fpc_fire ? fpc_fired : fpc_none) !== fpc_ref)
+    $fatal(1, "fetch_pc's candidate differs: %08x %08x %08x", fpc_fired, fpc_none, fpc_ref);
 //ex_go against the original's terms
 wire            ex_complete = (!idex.valid || !idex.branch_delayed || (ifid.valid && !id_hazard)) &&
                               (!early_d_req_valid || ex_data_req_accept);     //(the trace benches read it too)
