@@ -59,8 +59,25 @@ wire    [11:0]  int_code_p;
 logic           int_valid;
 logic   [3:0]   int_level;
 logic   [11:0]  int_code;
+//A write to Holly's interrupt registers (SB_IST*, SB_IML*: 005F69xx) is posted, and the level it lowers comes back through
+//the bridge 13-14 clocks after the bus took the write (at 120 MHz): a handler that clears its flag and returns at once
+//would enter again for nothing. No request goes to the core until the level has had time to fall (2026-12-25).
+logic           hint_wr;
+logic   [4:0]   hint_hold;
+always_ff @(posedge i_CLK or negedge i_RST_n) begin
+    if(!i_RST_n) begin
+        hint_wr   <= 1'b0;
+        hint_hold <= 5'd0;
+    end
+    else begin
+        hint_wr <= CORE_BUS.req_valid && CORE_BUS.req_write && !CORE_BUS.req_burst && CORE_BUS.req_addr[31:29] != 3'b111 &&
+                   CORE_BUS.req_addr[28:8] == 21'h05F69;
+        if(hint_wr)                hint_hold <= 5'd31;
+        else if(hint_hold != 5'd0) hint_hold <= hint_hold - 5'd1;
+    end
+end
 always_ff @(posedge i_CLK) begin
-    int_valid <= int_valid_p;
+    int_valid <= int_valid_p && !hint_wr && hint_hold == 5'd0;
     int_level <= int_level_p;
     int_code  <= int_code_p;
 end

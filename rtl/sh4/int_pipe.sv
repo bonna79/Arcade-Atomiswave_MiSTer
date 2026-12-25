@@ -842,7 +842,7 @@ always @(posedge i_CLK) if(i_RST_n && cen && ifid.valid && (sts_ma || sts_wb) &&
 //(ex_st: 0 idex.store_value, 1 fpu_res, 2 div_res, 3 the copy taken in that first clock, st_sh, while EX holds it)
 logic   [1:0]   ex_st;
 logic   [31:0]  st_sh;
-//A load's word (or LDS's, FLDS's: FOP_DATA) goes to a store of the same register without waiting for the register file
+//A loaded word (an FR written at WB: FOP_DATA) goes to a store of the same register (F.7/A/B, not STS.L) without waiting for the register file
 //(2026-12-25: copies, FMOV.S @Rm+,FRn / FMOV.S FRn,@Rm). The load in MA: the store leaves ID as the load completes (sts_ma
 //is a term of hz_ld_exma_hit, as an integer load's) and takes the word from WB in EX, on the integer store's lane (id_lane_st
 //= FWD_WB). In WB: it takes the word here. Banks: both sides name FR relative to FPSCR.FR, which cannot change between
