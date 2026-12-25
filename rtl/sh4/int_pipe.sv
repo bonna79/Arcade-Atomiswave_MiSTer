@@ -2016,7 +2016,7 @@ logic           ex_data_req_valid;//EX AGU request presented before EX/MA captur
 logic           ex_data_req_accept;//EX AGU request accepted (driven by u_ma_seq)
 //The advance loop's late selects (made with the rails before the running T, used before them): the IF/ID data
 //cluster's and the hz_*_id flops' pair_serve / ifid_ld.
-(* keep *) logic pair_serve_dat, ifid_ld_dat, pair_serve_hz, ifid_ld_hz;
+(* keep *) logic pair_serve_dat, ifid_ld_dat, pair_serve_hz, ifid_ld_hz, pair_serve_gpr, ifid_ld_gpr;
 logic           early_d_req_valid;//EX primary (first) data request is meaningful
 logic           wb_fault_pending; //registered fault will flush younger work this edge
 logic           mac_dsp_operation;//current EX/MA packet needs the pipelined DSP
@@ -3809,28 +3809,7 @@ wire    [4:0]   nx_hold_readb = (fold_rd_hold && ifid.pd.need_a) ? fold_src_hold
 wire    [4:0]   nx_hold_read0 = ifid.pd.need_a ? active_gpr_id(ifid.inst[11:8], bank1_nx) :
                                 fold_rd_hold   ? fold_src_hold : nx_hold_readb;
 
-//Select twins for the GPR M10K cluster (merge-blocked, like idex_allow_opa/opb and
-//ifid_ld_dat): id_issue re-rooted on a private idex_allow copy; the ifid_ld twin
-//folds its own !drop/!redirect/!clr terms into i_rsp_ready, whose drop/redirect/
-//branch arms then drop out dead (!ifid_clr implies !branch_redirect). Sim-checked
-//against the shared-mux original below.
-(* keep *) wire idex_allow_gpr = !idex.valid || (exma_allow && !ex_dbr_wait && !ex_req_wait);
-(* keep *) wire id_issue_gpr   = ifid.valid && idex_allow_gpr && !id_hazard &&
-                                 !fault_hold && !wb_kill_issue && !pt_fire &&
-                                 !(btbf_cancel_base && exma_allow);
-(* keep *) wire pair_serve_gpr = pair_ready && !i_REDIRECT_VALID && !wb_fault_kill &&
-                                 !ifid_clr && (!ifid.valid || (id_issue_gpr && !id_split_first));
-//SH-4 port: the twin had lost i_rsp_ready's redirect arm ("!ifid_clr implies !branch_redirect", but the term here is
-//!ifid_clr_u): a tagged early-target response inserts at its branch's redirect edge even with a wrong-path pair
-//sibling still held (pair_ready), and the twin said "hold", so the target instruction's registers were read at the
-//delay slot's addresses (Animal Basket, WaiWai Drive: MOV.L @R14,R2 after RTS / FMOV.S FR3,@(R0,R5) loaded from
-//R5). Now i_rsp_ready's own terms, with the tagged-response hold.
-(* keep *) wire ifid_ld_gpr    = !i_REDIRECT_VALID && !wb_fault_kill && !ifid_clr_u &&
-                                 !fetch_drop && i_rsp_valid && fetch_pending &&
-                                 (((!ifid.valid || (id_issue_gpr && !id_split_first)) && !pair_ready &&
-                                   !(tgt_pend && !tgt_open)) ||
-                                  (redir_eff && !(id_issue_gpr && id_split_first && tgt_pend)));
-
+//(pair_serve_gpr, ifid_ld_gpr: the packet's load selects, see the advance rails)
 assign  nx_read0 = pair_serve_gpr ? nx_pair_read0 :
                    ifid_ld_gpr    ? nx_rsp_read0  : nx_hold_read0;
 assign  nx_read1 = pair_serve_gpr ? nx_pair_readb :
@@ -3852,7 +3831,7 @@ always @(posedge i_CLK) begin
     fs = active_gpr_id(fold_side_src(ifid_ld ? i_rsp_sib : ifid_finst), bank1_nx);
     ref_readb = (nf && nx_pd.need_a) ? fs : nx_pd.rib ? nx_bank_id : nx_m_id;
     ref_read0 = nx_pd.need_a ? nx_n_id : nf ? fs : ref_readb;
-    if(i_RST_n && (nx_read0 !== ref_read0 || nx_read1 !== ref_readb)) begin
+    if(i_RST_n && !ifid_zero && (nx_read0 !== ref_read0 || nx_read1 !== ref_readb)) begin
         nx_late_mismatch <= nx_late_mismatch + 1;
         $display("NOTE nx_read late-select mismatch at %0t: r0=%02x ref=%02x r1=%02x refb=%02x",
                  $time, nx_read0, ref_read0, nx_read1, ref_readb);
@@ -5441,21 +5420,13 @@ generate for(g_rl = 0; g_rl < 4; g_rl = g_rl + 1) begin : g_adv_rail
     wire ex_complete_r = (!idex.valid || !idex.branch_delayed || (ifid.valid && !id_hazard_r)) &&
                          (!(early_d_req_wait && exma_allow_r) || ACC);
     wire idex_allow_r  = !idex.valid || (ex_complete_r && exma_allow_r);
-    wire id_issue_r    = ifid.valid && idex_allow_r && !id_hazard_r && !fault_hold && !wb_kill_issue && !pt_fire &&
-                         !(btbf_cancel_base && exma_allow_r);
-    wire id_consume_r  = id_issue_r && !id_split_first;
-    wire split_keep_r  = id_issue_r && id_split_first;
     wire ex_advance_r  = idex.valid && ex_complete_r && exma_allow_r && !wb_kill_issue;
-    wire redir_eff_r   = (ex_advance_r && idex.branch_op != BR_NONE && branch_taken && !pred_ok_nd && !pred_go_d) ||
-                         (ex_advance_r && ex_repair) || pt_fire;
-    wire i_rsp_ready_r = fetch_pending &&
-                         (fetch_drop || ((!ifid.valid || id_consume_r) && !pair_ready && !(tgt_pend && !tgt_open)) ||
-                          i_REDIRECT_VALID || (redir_eff_r && !(split_keep_r && tgt_pend)));
-    wire ifid_clr_u_r  = redir_eff_r && !tgt_pend;
-    (* keep *) wire ifid_ld_r = !i_REDIRECT_VALID && !wb_fault_kill && !ifid_clr_u_r &&
-                                i_rsp_valid && i_rsp_ready_r && !fetch_drop;
-    (* keep *) wire pair_serve_r = pair_ready && !i_REDIRECT_VALID && !wb_fault_kill && !redir_eff_r &&
-                                   (!ifid.valid || id_consume_r);
+    //IF/ID's data (and what follows it: the hazard ids, the GPR read addresses) loads whenever the packet in it is
+    //gone or dead at this edge: every redirect, fault or cancelled issue empties IF/ID, and what an empty IF/ID
+    //holds is not read. So its selects need none of those terms (2026-12-25), only IF/ID's valid bits do.
+    wire id_free_r     = !ifid.valid || (idex_allow_r && !id_hazard_r && !id_split_first && !fault_hold);
+    (* keep *) wire ifid_ld_r    = i_rsp_valid && fetch_pending && !fetch_drop && !pair_ready && id_free_r;
+    (* keep *) wire pair_serve_r = pair_ready && id_free_r;
     wire t_rte_r   = ex_advance_r && idex.event_rte;
     (* keep *) wire t_ex_we_r = !i_REDIRECT_VALID && !t_rte_r && ex_advance_r && alu_t_we && !ar_late;
     wire t_ma_we_r = MC && exma.valid && !exma.fault && !wb_fault_pending && ma_result.t_we;
@@ -5474,6 +5445,8 @@ assign  ifid_ld_dat    = rl_ifid_ld[adv_late];
 assign  pair_serve_dat = rl_pair_serve[adv_late];
 assign  ifid_ld_hz     = rl_ifid_ld[adv_late];
 assign  pair_serve_hz  = rl_pair_serve[adv_late];
+assign  ifid_ld_gpr    = rl_ifid_ld[adv_late];
+assign  pair_serve_gpr = rl_pair_serve[adv_late];
 //T: the rails pick whether EX writes it and what it is if not; both of EX's own values (t_mag, t_ex_rest) come in the
 //register's one gate (2026-12-22: t_ex_rest went through two gates more).
 (* keep *) wire t_base_l = rl_t_base[adv_late];
@@ -5534,8 +5507,8 @@ always_ff @(posedge i_CLK) begin
     if(i_RST_n && !fcq_we && !arq_we && r_t !== r_t_old)
         $fatal(1, "the running T differs from the original order's: r_t=%b old=%b", r_t, r_t_old);
     //the advance rails' picks against the originals (they are the same expressions, the late inputs fixed)
-    if(i_RST_n && cen && (ifid_ld_dat !== ifid_ld || ifid_ld_hz !== ifid_ld ||
-                          pair_serve_dat !== pair_serve || pair_serve_hz !== pair_serve))
+    if(i_RST_n && cen && !ifid_zero && (ifid_ld_dat !== ifid_ld || ifid_ld_hz !== ifid_ld || ifid_ld_gpr !== ifid_ld ||
+                          pair_serve_dat !== pair_serve || pair_serve_hz !== pair_serve || pair_serve_gpr !== pair_serve))
         $fatal(1, "an advance rail's pick differs from the original: ifid_ld=%b/%b pair_serve=%b/%b (mc=%b acc=%b)",
                ifid_ld_dat, ifid_ld, pair_serve_dat, pair_serve, ma_complete, ex_data_req_accept);
     if(i_RST_n && (fcq_we || arq_we) && idex.valid && pd_route(idex.inst).reads_t)
