@@ -4,7 +4,7 @@ project_open Atomiswave
 create_timing_netlist
 read_sdc
 set cpu [get_clocks {*u_cpuclk*general[0]*divclk}]
-set_clock_uncertainty -setup -add -from $cpu -to $cpu 4.691
+set_clock_uncertainty -setup -add -from $cpu -to $cpu 4.958
 set_operating_conditions 7_slow_1100mv_100c
 update_timing_netlist
 set out [open "output_files/cpu_ep.txt" w]
