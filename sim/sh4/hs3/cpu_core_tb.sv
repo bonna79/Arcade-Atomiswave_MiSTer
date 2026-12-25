@@ -806,7 +806,7 @@ always @(posedge clk) begin
                  u_dut.u_int_pipe.i_req_fire, u_dut.u_int_pipe.tgt_fire, u_dut.g_cache.LBUS_M.req_addr,
                  u_dut.u_int_pipe.if_accept, u_dut.u_int_pipe.fetch_drop,
                  u_dut.u_int_pipe.fetch_pending, u_dut.u_int_pipe.fetch_pending_pc,
-                 u_dut.u_int_pipe.tgt_pend, u_dut.u_int_pipe.fpc_lag, u_dut.u_int_pipe.fetch_pc,
+                 u_dut.u_int_pipe.tgt_pend, 1'b0, u_dut.u_int_pipe.fetch_pc,
                  u_dut.u_int_pipe.branch_redirect, u_dut.u_int_pipe.i_REDIRECT_VALID,
                  u_dut.u_int_pipe.ifid.valid, u_dut.u_int_pipe.ifid.pc, u_dut.u_int_pipe.pair_ready,
                  u_dut.u_int_pipe.br_spec, u_dut.u_int_pipe.agu_base_own);

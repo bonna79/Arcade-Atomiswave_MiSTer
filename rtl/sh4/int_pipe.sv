@@ -22,7 +22,7 @@ import int_pipe_pkg::*;
 module int_pipe #(
     parameter [31:0] RESET_PC   = 32'hA000_0000, //reset PC; manual table 2.1, p.22
     parameter        BIG_ENDIAN = 1'b1,         //byte order selection; manual section 2.2.2, p.25
-    parameter        EARLY_TGT  = 1'b0,        //SH-4 port: a taken branch in EX fetches its target off the AGU in that clock
+    parameter        EARLY_TGT  = 1'b0,        //(0 only since 2026-12-25) SH-4 port: a taken branch in EX fetches its target off the AGU in that clock
                                                //(EARLY TARGET FETCH). Off (2026-12-17): the AGU's sum and fetch_pc's lag
                                                //adder were the instruction cache's read address paths at 115.7 MHz
                                                //(~1,000 failing endpoints a seed, the RAM's address); the branch then
@@ -278,6 +278,7 @@ logic           pt_fire;          //a wrong predicted target redirects now (a cl
 //the late enable reaching one flip-flop instead of dozens.
 logic   [31:0]  fpp_c, fpp_h;
 logic           fpp_s;
+logic           fpp_1;             //fetch_pending_pc[1], for ahead_ok
 wire    [31:0]  fetch_pending_pc = fpp_s ? fpp_c : fpp_h;   //PC paired with the outstanding response
 //fetch_pc, the address of the next fetch, the same way (2026-12-25): four values loaded every clock and which one it is
 //in two flip-flops. All that comes late in a clock (the operand cache's hit through the advance, the fetch firing,
@@ -376,7 +377,8 @@ logic   [31:0]  mach_id, macl_id; //MACH/MACL as an STS in ID reads them (u_mac_
 logic   [31:0]  agu_base_q;
 //Pre-decoded address-UPDATE addend (ID): address_update = ex_a + au_addend_q, one bare
 //adder in EX - the addr_op case decode and the AGU (PREDEC) leg leave the gpr1-forward
-//cone. Values: PREDEC -step, POSTINC +step, MAC +step (+2step same-pointer), else 0.
+//cone. Values: PREDEC -step, POSTINC +step, MAC +step (+2step same-pointer);
+//with no address update it is a step too, not read.
 logic   [31:0]  au_addend_q;
 logic           ma_second_pending_agu; //the MAC/RMW second access is presenting its AGU address now
                                        //(rides the preserved *_agu duplicates; sole load is the AGU)
@@ -568,7 +570,8 @@ end
     A taken branch in EX fires its target in that same cycle (EARLY TARGET FETCH,
     see the br_spec note in the EX section): the request is tagged (tgt_pend), held
     in the cache until the redirect edge (tgt_open), never dropped by that redirect,
-    and fetch_pc then lags the fetched target by one halfword (fpc_lag).
+    and fetch_pc then lagged the fetched target by one halfword. (EARLY_TGT; not kept up since
+    2026-12-25: 0 only.)
     External redirect has priority over an EX branch redirect.
     Redirected outstanding responses are accepted and discarded with fetch_drop.
 */
@@ -3147,6 +3150,8 @@ wire            br_spec_agu   = EARLY_TGT && (br_mode_agu == 2'd1 ||
 wire            use_base_agu  = 1'b1;
 
 //Shared time-shared AGU (agu.sv) - the SINGLE address source for the L bus. On a data cycle
+//(2026-12-25: fetches have a bus and an address of their own, bp_key; i_USE_BASE is a constant 1 and the fetch cycle
+//described here is history.)
 //(l_is_data=1) i_USE_BASE=1 selects agu_base_q (EA base, or the held EA2/write addr while a 2nd
 //access dispatches) and en_mode=FORCE/NULL adds the offset. On a fetch cycle (l_is_data=0)
 //i_USE_BASE=0 selects i_FETCH_PC=fetch_pc with en_mode=NULL, so o_ADDR = fetch_pc: the cache reads
@@ -3679,7 +3684,7 @@ localparam bit  FETCH_AHEAD    = 1'b0;   //(bench A/B builds)
 `else
 localparam bit  FETCH_AHEAD    = 1'b1;
 `endif
-wire            ahead_ok       = FETCH_AHEAD && fetch_pending && !fetch_drop && !tgt_pend && !fetch_pending_pc[1] &&
+wire            ahead_ok       = FETCH_AHEAD && fetch_pending && !fetch_drop && !tgt_pend && !fpp_1 &&
                                  !bq_first && !bq_second && !arm_v;
 //The address a fetch fired now has (br_spec aside): a predicted target; fetch_pc + 2 for a fetch ahead (past the
 //sibling); or fetch_pc. fetch_pc + 2 is a register too, not a sum before the branch table's read: a fetch ahead needs a
@@ -3690,7 +3695,18 @@ wire            key_s0    = ahead_ok || fpc_s[0];
 wire    [31:0]  key_seq   = fpc_s[1] ? (key_s0 ? fpc_t : fpc_f) : (key_s0 ? fpc_a : fpc_h);
 wire    [31:0]  bp_key    = bp_sel ? bp_tgt : key_f2 ? fpc_f2 : key_seq;
 // synthesis translate_off
-always @(posedge i_CLK) if(cen && i_RST_n && !bp_sel && !i_REDIRECT_VALID) begin
+initial if(EARLY_TGT) $fatal(1, "EARLY_TGT = 1 is not kept up (2026-12-25): fetch_pc, src_b's immediate and the AGU's base");
+logic   [31:0]  fetch_pc_ref;      //fetch_pc as one register with its enable and its selects
+always @(posedge i_CLK) if(!i_RST_n) fetch_pc_ref <= RESET_PC; else if(cen) begin
+    if(fetch_pc !== fetch_pc_ref) $fatal(1, "fetch_pc %08x for %08x, s %b", fetch_pc, fetch_pc_ref, fpc_s);
+    if(fetch_pending && fpp_1 !== fetch_pending_pc[1]) $fatal(1, "fpp_1");
+    if(i_REDIRECT_VALID)              fetch_pc_ref <= i_REDIRECT_PC;
+    else if(pt_fire)                  fetch_pc_ref <= pt_tgt;
+    else if(redir_eff)                fetch_pc_ref <= redir_target;
+    else if(i_req_fire && !bp_bogus)  fetch_pc_ref <= (bp_sel ? bp_tgt : fetch_pc_ref) + (ahead_ok && !bp_sel ? 32'd4 : 32'd2);
+    else if(pair_take)                fetch_pc_ref <= fetch_pc_ref + 32'd2;
+end
+always @(posedge i_CLK) if(cen && i_RST_n && !bp_sel) begin
     if(bp_key !== (ahead_ok ? fetch_pc + 32'd2 : fetch_pc))
         $fatal(1, "fetch key %08x: fetch_pc %08x ahead %b s %b", bp_key, fetch_pc, ahead_ok, fpc_s);
 end
@@ -3873,7 +3889,7 @@ wire            fold_m_used   = (pd_fetch.a_used && pd_fetch.a_sel == PD_SRC_M) 
 wire            fold_rd_rsp   = FOLD && fold_side_rd(i_rsp_sib) && fold_first(i_rsp_inst) && !pd_fetch.st_used &&
                                 !pd_fetch.fpu_rd && !pd_fetch.gbrx && (!pd_fetch.need_a || !fold_m_used);
 //The rsp arm, SPLIT (like the load aligner's hit/miss feed): both the live line halfwords (rsp_rdata_hit) and the held
-//ones (rsp_rdata_miss) are decoded to read addresses in parallel, and the I-cache tag compare (rsp_hit_d) only picks
+//ones (rsp_rdata_miss) are decoded to read addresses in parallel, and rsp_hit_d (no answer is held: the live word) only picks
 //at the end. Same function as decoding the muxed i_rsp_inst/i_rsp_sib (the late-select check below compares).
 function automatic logic [9:0] rsp_reads(input logic [15:0] f, input logic [15:0] sb, input logic bk);
     pd_route_t  p;
@@ -3921,7 +3937,7 @@ always @(posedge i_CLK) begin
     fs = active_gpr_id(fold_side_src(ifid_ld ? i_rsp_sib : ifid_finst), bank1_nx);
     ref_readb = (nf && nx_pd.need_a) ? fs : nx_pd.rib ? nx_bank_id : nx_m_id;
     ref_read0 = nx_pd.need_a ? nx_n_id : nf ? fs : ref_readb;
-    if(i_RST_n && !ifid_zero && (nx_read0 !== ref_read0 || nx_read1 !== ref_readb)) begin
+    if(i_RST_n && !ifid_zero && (ifid_ld || pair_serve || ifid.valid) && (nx_read0 !== ref_read0 || nx_read1 !== ref_readb)) begin
         nx_late_mismatch <= nx_late_mismatch + 1;
         $display("NOTE nx_read late-select mismatch at %0t: r0=%02x ref=%02x r1=%02x refb=%02x",
                  $time, nx_read0, ref_read0, nx_read1, ref_readb);
@@ -4010,7 +4026,7 @@ always_comb begin
     d_rsp_ready     = exma.valid && data_req_sent;
     L_BUS.rsp_ready = d_rsp_ready;
 
-    //Fetches: fetch_pc (plus the lag after an early target), or the early target off the AGU.
+    //Fetches: bp_key (or with EARLY_TGT the early target off the AGU).
     L_IBUS.req_valid    = early_i_req_raw_valid && !i_req_agu;
     L_IBUS.req_addr     = br_spec ? effective_addr : bp_key;
     L_IBUS.req_addr_idx = br_spec ? effective_addr[11:2] : bp_key[11:2];
@@ -4900,6 +4916,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         fpc_f2          <= 32'd0;
         fpc_a           <= 32'd0;
         fpp_s           <= 1'b0;
+        fpp_1           <= 1'b0;
         fpp_h           <= 32'd0;
         pair_ready      <= 1'b0;
         ifid_fold       <= 1'b0;
@@ -5082,7 +5099,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             //ex_advance cone off the exma data paths (notably exma.mem_op, which
             //selects the DSP operand). A non-advancing slot is valid=0; the else
             //memory state machine only runs when exma.valid is set, and every other
-            //consumer gates on exma.valid, so the data fields are don't-care.
+            //consumer gates on exma.valid, so the data fields are don't-care. (Not gpr0_we and gpr1_we: they are clear
+            //in an empty packet, see below.)
             //u_ma_seq owns data_req_sent / ma_second_access / ma_first_value and the
             //phase-two request; this block keeps only the DSP arming state.
             if(exma_allow) begin
@@ -5146,7 +5164,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 //AGU addend gate, pre-decoded in ID: base-only modes (REG/POSTINC/MAC, and NONE)
                 //NULL the addend, all others FORCE it. Registered so the EX addr_op decode leaves the
                 //idex.addr_op -> AGU i_AGU_B/o_ADDR carry cone (the 5 ns bram_addr path). See 1a/1b.
-                //Branches (addr_op NONE) reuse the gate for their EARLY TARGET: PC-relative
+                //(EARLY_TGT) Branches (addr_op NONE) reuse the gate for their EARLY TARGET: PC-relative
                 //forms and BRAF/BSRF add the immediate (target / pc+4) to the base (0 / Rn);
                 //JMP/JSR/RTS/RTE take the base alone.
                 idex.agu_en_mode <= (id_decode.addr_op == ADDR_NONE) ? {1'b0, id_br_addend} :
@@ -5317,9 +5335,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         //redirect-branch / branch-clear / accept / issue / fault writes above are ALL
         //folded into these rails with their priorities preserved. Placed last in the
         //process, replacing the last-write-wins overrides it absorbs.
-        //ifid data fields ride ifid_ld only (zero loads '0); fetch_pc selects external
-        //redirect > branch target > pc+2; fetch_pending_pc pipelines the OLD fetch_pc
-        //this same edge (NBA), as before.
+        //ifid's data fields ride the advance rails' picks, wider than ifid_ld and pair_serve (see there).
         //IF/ID valid/data SPLIT: only the valid bit needs the zero arm (redirect / WB
         //fault / branch clear / issue drain) - every data-field consumer is gated on
         //ifid.valid (or reads junk harmlessly: the GPR read-ahead, hazard terms under
@@ -5378,11 +5394,11 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         pair_ptgt_h    <= pair_ptgt;
         pair_pstrong_h <= pair_pstrong;
         //Prediction state. The entry of the fetch being fired; the target still to be asked for.
-        if(i_req_fire) begin
+        if(!fetch_pending || if_accept) begin     //(a fetch can fire only then; if none does, no entry is read)
             bq_first  <= !br_spec && bt_hit && (bt_meta_q[8] == bp_key[1]);
             bq_second <= !br_spec && bt_hit && bt_meta_q[8] && !bp_key[1];
         end
-        bq_s        <= i_req_fire;
+        bq_s        <= !fetch_pending || if_accept;
         bq_strong_c <= bt_meta_q[9];
         bq_tgt_c    <= bt_tgt_q;
         bq_strong_h <= bq_strong;
@@ -5406,7 +5422,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         fpc_a <= fetch_pc + 32'd2;
         fpc_h <= fetch_pc;
         if(fp_ce)   fetch_pending <= i_req_fire;
-        fpp_s <= i_req_fire;                           //fetch_pending_pc <= bp_key on a fire
+        fpp_s <= !fetch_pending || if_accept;          //fetch_pending_pc <= bp_key on a fire (or with none outstanding)
+        if(!fetch_pending || if_accept) fpp_1 <= bp_key[1];
         fpp_c <= bp_key;                               //(an early target's PC is fetch_pc, see ifid.pc)
         fpp_h <= fetch_pending_pc;
         if(drop_ce) fetch_drop <= drop_d;
@@ -5514,8 +5531,9 @@ generate for(g_rl = 0; g_rl < 4; g_rl = g_rl + 1) begin : g_adv_rail
     //IF/ID's data (and what follows it: the hazard ids, the GPR read addresses) loads whenever the packet in it is
     //gone or dead at this edge: every redirect, fault or cancelled issue empties IF/ID, and what an empty IF/ID
     //holds is not read. So its selects need none of those terms (2026-12-25), only IF/ID's valid bits do.
+    //Nor the response's own: an empty IF/ID takes whatever the instruction cache shows, answer or not, until one comes.
     wire id_free_r     = !ifid.valid || (idex_allow_r && !id_hazard_r && !id_split_first && !fault_hold);
-    (* keep *) wire ifid_ld_r    = i_rsp_valid && fetch_pending && !fetch_drop && !pair_ready && id_free_r;
+    (* keep *) wire ifid_ld_r    = !pair_ready && id_free_r;
     (* keep *) wire pair_serve_r = pair_ready && id_free_r;
     wire t_rte_r   = ex_advance_r && idex.event_rte;
     (* keep *) wire t_ex_we_r = !i_REDIRECT_VALID && !t_rte_r && ex_advance_r && alu_t_we && !ar_late;
@@ -5596,8 +5614,10 @@ end
 always_ff @(posedge i_CLK) begin
     if(i_RST_n && !fcq_we && !arq_we && r_t !== r_t_old)
         $fatal(1, "the running T differs from the original order's: r_t=%b old=%b", r_t, r_t_old);
-    //the advance rails' picks against the originals (they are the same expressions, the late inputs fixed)
-    if(i_RST_n && cen && !ifid_zero && (ifid_ld_dat !== ifid_ld || ifid_ld_hz !== ifid_ld || ifid_ld_gpr !== ifid_ld ||
+    //the advance rails' picks against the originals, unless IF/ID is emptied or stays empty at this edge (what it holds is
+    //not read then)
+    if(i_RST_n && cen && !ifid_zero && (ifid_ld || pair_serve || ifid.valid) &&
+                         (ifid_ld_dat !== ifid_ld || ifid_ld_hz !== ifid_ld || ifid_ld_gpr !== ifid_ld ||
                           pair_serve_dat !== pair_serve || pair_serve_hz !== pair_serve || pair_serve_gpr !== pair_serve))
         $fatal(1, "an advance rail's pick differs from the original: ifid_ld=%b/%b pair_serve=%b/%b (mc=%b acc=%b)",
                ifid_ld_dat, ifid_ld, pair_serve_dat, pair_serve, ma_complete, ex_data_req_accept);

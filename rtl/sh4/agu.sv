@@ -23,7 +23,7 @@
     PC[0]=0 and +2 never needs bit 0): the bit-1 Y LUT sees {B[1], en, PC_INC,
     USE_BASE} - four inputs, still one arith-mode LUT, no third adder operand. It
     is used when fetch_pc lags the true next-fetch address by one halfword after a
-    branch target was fetched early (int_pipe fpc_lag). PREDEC's -step is formed in
+    branch target was fetched early (int_pipe's EARLY_TGT, not used). PREDEC's -step is formed in
     ID as ~step+1 via the ID-adder carry-in, so EX needs no +1 here - the addend
     i_AGU_B already carries -step for that mode. EN/PC_INC/USE_BASE are decoded in
     ID (see int_pipe); i_R_T is the latched running SR.T (no forward).

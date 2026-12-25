@@ -937,7 +937,7 @@ endfunction
 //MA-only ID residue forward: the EX live leg and the MA load word moved to the
 //EX-head lanes (fwd_lane_pick above), so ID folds ONLY the registered MA (exma)
 //producer over the WB-lane / R0-mirror base residue. Registered fields throughout;
-//exma.fault is a registered bit (no live AGU cone rides this select).
+//exma's write enables are clear in an empty or faulting packet, so they need no valid or fault.
 function automatic logic [31:0] ma_forward(
     input logic [31:0] base_value,     //WB-lane / R0-mirror residue for this source
     input logic        source_used,
