@@ -416,6 +416,7 @@ typedef struct packed {
     logic   [1:0]   mq_data;        //new SR.M and SR.Q values
     fpu_op_t        fpu_op;         //SH-4 port: FPU-state write at WB (data in gpr0_data)
     logic   [5:0]   fpu_dst;
+    logic   [9:0]   fpu_wm;             //what it writes, against pd.frd_pairs / frd_ul (int_pipe.sv, fpu_wmask)
     logic           fpu_first;
     logic           fschg;          //FSCHG: SZ as ID sees it (id_sz)
     logic           arith;          //FPU arithmetic without a fault: fpu_op == FOP_ARITH, one bit

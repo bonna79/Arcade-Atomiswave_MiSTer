@@ -2147,13 +2147,34 @@ function automatic logic fpu_writes_read(input logic v, input fpu_op_t op, input
     fpu_writes_read = v && op != FOP_NONE &&
                       (d[5] ? (d[4] ? (rp[{d[1:0], 1'b0}] || rp[{d[1:0], 1'b1}]) : (d[0] || rul)) : rp[d[3:1]]);
 endfunction
+//What the packet writes, as a mask to set against the reader's: [7:0] FR pairs, [8] FPUL, [9] FPSCR (every reader).
+//fpu_writes_read(v, op, d, rp, rul) = v && fpu_mask_hit(fpu_wmask(op, d), rp, rul): MA's is registered with it
+//(exma.fpu_wm, 2026-12-25), so its destination need not be decoded in the clock of the interlock. A faulting packet writes nothing.
+function automatic logic [9:0] fpu_wmask(input fpu_op_t op, input logic [5:0] d);
+    fpu_wmask = 10'd0;
+    if(op != FOP_NONE) begin
+        if(!d[5])     fpu_wmask[d[3:1]] = 1'b1;
+        else if(d[4]) begin fpu_wmask[{1'b0, d[1:0], 1'b0}] = 1'b1; fpu_wmask[{1'b0, d[1:0], 1'b1}] = 1'b1; end
+        else          fpu_wmask[9:8] = {d[0], 1'b1};
+    end
+endfunction
+function automatic logic fpu_mask_hit(input logic [9:0] m, input logic [7:0] rp, input logic rul);
+    fpu_mask_hit = |(m[7:0] & rp) || (m[8] && rul) || m[9];
+endfunction
+wire            ma_fpu_wr = exma.valid && !exma.fault && !(id_fop && exma.fschg) &&
+                            fpu_mask_hit(exma.fpu_wm, ifid.pd.frd_pairs, ifid.pd.frd_ul);
 wire            fpu_val_hz =
     (ifid.pd.fpu_rd && (fpu_writes_read(idex.valid && !(id_fop && idex.fschg), idex.fpu_op, idex.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ||
-                        fpu_writes_read(exma.valid && !(id_fop && exma.fschg), exma.fpu_op, exma.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ||
+                        ma_fpu_wr ||
                         fpu_writes_read(mawb.valid && !(id_fop && mawb.fschg), mawb.fpu_op, mawb.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul))) ||
     (ifid.pd.fpu_rd_ma && (fpu_writes_read(idex.valid && !(id_fop && idex.fschg), idex.fpu_op, idex.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ||
-                           (fpu_writes_read(exma.valid && !(id_fop && exma.fschg), exma.fpu_op, exma.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) &&
+                           (ma_fpu_wr &&
                             !(exma_wbfwd && !ifid.pd.frd_vec))));
+//synthesis translate_off
+always @(posedge i_CLK) if(i_RST_n && cen && ifid.valid && ma_fpu_wr !==
+    fpu_writes_read(exma.valid && !(id_fop && exma.fschg), exma.fpu_op, exma.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul))
+    $fatal(1, "exma.fpu_wm differs from fpu_dst");
+//synthesis translate_on
 //A load or WB move in MA (an FR, not FPSCR) does not hold a scalar arithmetic reader (2026-12-05): its word
 //reaches the units' operand latch from WB (wbf_*, fpu_opnd), while the reader is in EX, or in MA (no go then:
 //ex_stale). FIPR and FTRV read the registers in MA themselves, so they still wait.
@@ -2278,7 +2299,7 @@ end
 //EX [1:0], MA [3:2], WB [5:4] that writes what it reads (0: none there), [6] the reader reads in ID (else in MA)
 wire    [6:0]   dbg_fpu_val = {ifid.pd.fpu_rd,
     fpu_writes_read(mawb.valid && !(id_fop && mawb.fschg), mawb.fpu_op, mawb.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) && ifid.pd.fpu_rd ? mawb.fpu_op : FOP_NONE,
-    fpu_writes_read(exma.valid && !(id_fop && exma.fschg), exma.fpu_op, exma.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ? exma.fpu_op : FOP_NONE,
+    ma_fpu_wr ? exma.fpu_op : FOP_NONE,
     fpu_writes_read(idex.valid && !(id_fop && idex.fschg), idex.fpu_op, idex.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ? idex.fpu_op : FOP_NONE};
 //Debug only (tb_trace -stall): what holds an FPU value reader in ID. [0] what the coarse interlock before 2026-12-05
 //held (any FPU packet in EX, MA or WB for the ID readers, in EX or MA for arithmetic), [1] the exact one (fpu_val_hz),
@@ -3327,6 +3348,7 @@ always_comb begin
     ex_result.mq_data       = div_mq_data;
     ex_result.fpu_op        = idex.fpu_op;     //SH-4 port; data rides gpr0_data (alu_result / load)
     ex_result.fpu_dst       = idex.fpu_dst;
+    ex_result.fpu_wm        = fpu_wmask(idex.fpu_op, idex.fpu_dst);
     ex_result.event_trapa   = idex.event_trapa;
     ex_result.trapa_imm     = idex.trapa_imm;
     ex_result.event_rte     = idex.event_rte;
@@ -3478,6 +3500,10 @@ ma_seq #(.BIG_ENDIAN(BIG_ENDIAN)) u_ma_seq (
     .i_FLUSH        (ma_flush             ),
     .i_EX_REQ       (ex_req               ),
     .i_EX_VALID     (early_d_req_valid    ),
+    .i_EX_VALID_E   (early_d_req_base     ),
+    .i_EX_READY     (ex_d_ready           ),
+    .i_MA_BUSY      (exma.valid           ),
+    .i_MA_COMPLETE  (ma_complete          ),
     .o_EX_ACCEPT    (ex_data_req_accept   ),
     .i_MA_ACTIVE    (ma_active            ),
     .i_MA_OP        (exma.mem_op          ),
@@ -4736,6 +4762,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         exma.fpu_op       <= FOP_NONE;
         exma.arith        <= 1'b0;
         exma.fpu_dst      <= 6'd0;
+        exma.fpu_wm       <= 10'd0;
         exma.fpu_first    <= 1'b0;
         exma.fschg          <= 1'b0;
         exma.event_trapa  <= 1'b0;
@@ -5552,6 +5579,11 @@ module ma_seq import int_pipe_pkg::*; #(
     /* EX PRIMARY (FIRST) REQUEST */
     input   dbus_req_pkt_t  i_EX_REQ,       //assembled in EX; .valid gates the first access
     input   wire            i_EX_VALID,     //i_EX_REQ.valid (early_d_req_valid)
+    //The parts of i_ADVANCE, i_EX_VALID and the first access's accept, for req_sent's last gate:
+    input   wire            i_EX_VALID_E,   //i_EX_VALID without its exma_allow
+    input   wire            i_EX_READY,     //the cache takes a first request now, if one is up (ex_d_ready: phase one)
+    input   wire            i_MA_BUSY,      //exma.valid
+    input   wire            i_MA_COMPLETE,  //ma_complete: i_ADVANCE = !i_MA_BUSY || i_MA_COMPLETE
     output  wire            o_EX_ACCEPT,    //first access accepted with the EX/MA edge
 
     /* HELD MA PACKET CONTEXT (SECOND ACCESS) */
@@ -5665,6 +5697,12 @@ end
 //cycle later when second_access has cleared.
 wire    ex_val = i_EX_VALID && !second_access;
 
+//req_sent without an advance: EX's request needs exma_allow, so only the second access can fire. The first access's
+//capture clears it. (2026-12-25: with the advance, EX's accept, i_EX_VALID_E && i_EX_READY; the operand cache's hit,
+//i_MA_COMPLETE, then only picks, in the register's one gate. It went through exma_allow, EX's valid and its accept.)
+wire    cap_op  = !second_access && !i_RSP_FAULT && (i_MA_OP == MEM_MAC || i_MA_OP == MEM_RMW);
+(* keep *) wire rs_hold = !(req_sent && i_RSP_VALID && cap_op) && ((ma_req_valid && i_REQ_READY) || req_sent);
+
 //Next-state tail: original priority "flush > advance(reload) > {fire sets, capture
 //clears}", with capture written LAST in the old block so it beats a same-edge fire.
 always_comb begin
@@ -5673,9 +5711,7 @@ always_comb begin
     fire        = (ex_val | ma_req_valid) && i_REQ_READY;
     cap         = data_resp && !second_access && !i_RSP_FAULT &&
                   (i_MA_OP == MEM_MAC || i_MA_OP == MEM_RMW);
-    req_sent_nx = i_FLUSH ? 1'b0 :
-                  i_ADVANCE ? ex_accept :
-                  cap ? 1'b0 : (fire ? 1'b1 : req_sent);
+    req_sent_nx = !i_FLUSH && ((!i_MA_BUSY || i_MA_COMPLETE) ? (i_EX_VALID_E && i_EX_READY) : rs_hold);
     second_nx   = i_FLUSH ? 1'b0 :
                   i_ADVANCE ? 1'b0 :
                   cap ? 1'b1 : second_access;
@@ -5702,6 +5738,12 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         if(fv_ce) first_value <= i_MA_CAPTURE;
     end
 end
+
+//synthesis translate_off
+wire    req_sent_ref = i_FLUSH ? 1'b0 : i_ADVANCE ? ex_accept : cap ? 1'b0 : (fire ? 1'b1 : req_sent);
+always @(posedge i_CLK) if(i_RST_n && i_CEN && req_sent_nx !== req_sent_ref)
+    $fatal(1, "ma_seq: req_sent's gate differs from its reference");
+//synthesis translate_on
 
 assign  o_REQ          = d_req;
 assign  o_EX_ACCEPT    = ex_accept;
