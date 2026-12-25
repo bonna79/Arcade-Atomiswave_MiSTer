@@ -1,0 +1,112 @@
+== 7_slow_1100mv_100c
+0.089 emu:emu|aw_sys:u_sys|aw_cart:u_cart|st.S_RD -> emu:emu|aw_sys:u_sys|aw2d_ddrarb:u_arb|o_addr[2]
+0.442 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|wx[2]~DUPLICATE -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|cur[6][30]
+0.486 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|kc5[0] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|c6[2][23]
+0.535 emu:emu|aw_sys:u_sys|aica_top:u_aica|g_a[5] -> emu:emu|aw_sys:u_sys|aica_top:u_aica|aica_intc:u_intc|reg_l[2]
+0.550 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|laq[2][10] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|altsyncram:g_lane[1].mem[0][15]__39|altsyncram_qcn1:auto_generated|ram_block1a7~portb_address_reg3
+0.580 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|xk31[0] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|row[1][8]
+0.590 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|f_a[1][12] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|rq[0][3]
+0.590 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|f_a[1][12] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|rq[3][3]
+0.594 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|xk31[0] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|cur[5][13]
+0.595 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|xk31[0] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|cur[5][14]
+0.597 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|xk31[0] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|row[3][25]
+0.597 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|xk31[0] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|row[3][24]
+== 7_slow_1100mv_-40c
+0.298 emu:emu|aw_sys:u_sys|aw_cart:u_cart|st.S_RD -> emu:emu|aw_sys:u_sys|aw2d_ddrarb:u_arb|o_addr[2]
+0.424 emu:emu|aw_sys:u_sys|aw_cart:u_cart|st.S_RD -> emu:emu|aw_sys:u_sys|holly_ch2:u_ch2|pend[5]
+0.477 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|wx[2]~DUPLICATE -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|cur[6][30]
+0.572 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|kc5[0] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|c6[2][23]
+0.583 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_lb:u_lb|st[2]~DUPLICATE -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_lb:u_lb|dy1[23]
+0.590 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|wx[2]~DUPLICATE -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|cur[1][30]
+0.606 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_lb:u_lb|pk[1] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_lb:u_lb|lui_r[4]
+0.624 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|spg_load[16] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|ev_spg[0]
+0.628 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|wx[2]~DUPLICATE -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|cur[6][28]~DUPLICATE
+0.634 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|wx[2]~DUPLICATE -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|cur[6][28]
+0.636 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|wx[2]~DUPLICATE -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|cur[6][24]
+0.640 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|wx[2]~DUPLICATE -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|cur[6][24]~DUPLICATE
+== MIN_fast_1100mv_100c
+5.438 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|fb_rp~DUPLICATE -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|tv1[8]
+5.439 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|fb_rp~DUPLICATE -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|tv1[8]~DUPLICATE
+5.451 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|fb_rp~DUPLICATE -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|tv1[7]~DUPLICATE
+5.452 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|fb_rp~DUPLICATE -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|tv1[7]
+5.531 emu:emu|aw_sys:u_sys|rst_core -> emu:emu|aw_sys:u_sys|aw2d_ddrarb:u_arb|o_addr[2]
+5.573 emu:emu|aw_sys:u_sys|hdr_flags[1] -> emu:emu|aw_sys:u_sys|holly_maple:u_maple|w[22]
+5.579 emu:emu|aw_sys:u_sys|hdr_flags[1] -> emu:emu|aw_sys:u_sys|holly_maple:u_maple|w[14]
+5.619 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|f_a[1][12] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|rq[0][3]
+5.621 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|f_a[1][12] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|rq[3][3]
+5.650 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|f_a[1][12] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|rq[6][3]
+5.677 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|f_a[1][12] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|rq[7][3]
+5.692 emu:emu|aw_sys:u_sys|aica_top:u_aica|g_a[5] -> emu:emu|aw_sys:u_sys|aica_top:u_aica|aica_intc:u_intc|reg_l[2]
+== MIN_fast_1100mv_-40c
+6.605 emu:emu|aw_sys:u_sys|aw_cart:u_cart|st.S_INIT -> emu:emu|aw_sys:u_sys|aw2d_ddrarb:u_arb|o_addr[2]
+6.683 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|fbuv1[16] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|tv1[7]~DUPLICATE
+6.683 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|fbuv1[16] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|tv1[8]
+6.685 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|fbuv1[16] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|tv1[8]~DUPLICATE
+6.685 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|fbuv1[16] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|tv1[7]
+6.707 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|xk31[0] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|cur[6][31]~DUPLICATE
+6.708 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|xk31[0] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|cur[6][31]
+6.727 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|xk31[0] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|cur[6][29]~DUPLICATE
+6.728 emu:emu|aw_sys:u_sys|aica_top:u_aica|g_a[5] -> emu:emu|aw_sys:u_sys|aica_top:u_aica|aica_intc:u_intc|reg_l[2]
+6.728 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|xk31[0] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|cur[6][30]
+6.728 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|xk31[0] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|cur[6][29]
+6.749 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|f_a[1][12] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|rq[0][3]
+== 7_slow_1100mv_100c hold
+0.238 emu:emu|aw_sys:u_sys|vw_addr[25]~DUPLICATE -> emu:emu|aw_sys:u_sys|vw_addr[25]
+0.240 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|gv[2][14] -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_core:u_core|aw2d_tex:u_tex|d3[2][14]
+0.244 emu:emu|aw_sys:u_sys|fw_addr[25] -> emu:emu|aw_sys:u_sys|fw_addr[25]~DUPLICATE
+0.247 emu:emu|aw_sys:u_sys|aica_top:u_aica|aica_voices:u_voices|mxr[14] -> emu:emu|aw_sys:u_sys|aica_top:u_aica|aica_voices:u_voices|mxr[14]~DUPLICATE
+== 7_slow_1100mv_100c recovery
+3.033 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[3] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|cpu_core:u_core|int_pipe:u_int_pipe|idex.gpr0_dst[3]
+3.033 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[3] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|cpu_core:u_core|int_pipe:u_int_pipe|idex.gpr0_dst[4]
+3.038 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[3] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|cpu_core:u_core|int_pipe:u_int_pipe|o_EXC_PC[19]
+3.038 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[3] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|cpu_core:u_core|int_pipe:u_int_pipe|hz_b_id[0]_OTERM14618
+== 7_slow_1100mv_100c removal
+5.382 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[0] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|tcnt[0][24]
+5.396 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[0] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|tcnt[0][24]~DUPLICATE
+5.397 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[0] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|tcnt[0][29]
+5.401 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[0] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|tcor[0][25]
+== 7_slow_1100mv_-40c hold
+0.212 emu:emu|aw_sys:u_sys|holly_ch2:u_ch2|fwp[1] -> emu:emu|aw_sys:u_sys|holly_ch2:u_ch2|altdpram:fm_rtl_0|dpram_cno1:auto_generated|lutrama30~OBSERVABLEPORTAADDRESSREGOUT1
+0.212 emu:emu|aw_sys:u_sys|holly_ch2:u_ch2|fwp[1] -> emu:emu|aw_sys:u_sys|holly_ch2:u_ch2|altdpram:fm_rtl_0|dpram_cno1:auto_generated|lutrama62~OBSERVABLEPORTAADDRESSREGOUT1
+0.212 emu:emu|aw_sys:u_sys|holly_ch2:u_ch2|fwp[1] -> emu:emu|aw_sys:u_sys|holly_ch2:u_ch2|altdpram:fm_rtl_0|dpram_cno1:auto_generated|lutrama31~OBSERVABLEPORTAADDRESSREGOUT1
+0.212 emu:emu|aw_sys:u_sys|holly_ch2:u_ch2|fwp[1] -> emu:emu|aw_sys:u_sys|holly_ch2:u_ch2|altdpram:fm_rtl_0|dpram_cno1:auto_generated|lutrama63~OBSERVABLEPORTAADDRESSREGOUT1
+== 7_slow_1100mv_-40c recovery
+3.145 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[3] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|cpu_core:u_core|int_pipe:u_int_pipe|idex.gpr0_dst[3]
+3.145 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[3] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|cpu_core:u_core|int_pipe:u_int_pipe|idex.gpr0_dst[4]
+3.147 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[3] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|cpu_core:u_core|int_pipe:u_int_pipe|mac_dsp:u_mac_dsp|product_long_z[29]
+3.147 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[3] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|cpu_core:u_core|int_pipe:u_int_pipe|mac_dsp:u_mac_dsp|pp_ll[27]
+== 7_slow_1100mv_-40c removal
+5.297 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[0] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|tcnt[0][24]
+5.315 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[0] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|tcnt[0][29]
+5.316 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[0] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|tcnt[0][24]~DUPLICATE
+5.319 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[0] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|q_wdata[22]
+== MIN_fast_1100mv_100c hold
+0.109 emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|cpu_core:u_core|int_pipe:u_int_pipe|exma.fault_addr[9]_OTERM6120 -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|cpu_core:u_core|int_pipe:u_int_pipe|mawb.fault_addr[9]_OTERM5750
+0.132 emu:emu|aw_sys:u_sys|vw_addr[25]~DUPLICATE -> emu:emu|aw_sys:u_sys|vw_addr[25]
+0.133 emu:emu|aw_sys:u_sys|aw_io:u_io|ct[3][24] -> emu:emu|aw_sys:u_sys|aw_io:u_io|ct[3][24]
+0.134 emu:emu|aw_sys:u_sys|aw_cart:u_cart|t[1] -> emu:emu|aw_sys:u_sys|aw_cart:u_cart|t[1]
+== MIN_fast_1100mv_100c recovery
+8.029 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[3] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|cpu_core:u_core|int_pipe:u_int_pipe|o_EXC_PC[19]
+8.031 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[3] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|cpu_core:u_core|int_pipe:u_int_pipe|idex.gpr0_dst[3]
+8.031 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[3] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|cpu_core:u_core|int_pipe:u_int_pipe|idex.gpr0_dst[4]
+8.032 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[3] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|cpu_core:u_core|int_pipe:u_int_pipe|o_EXC_PC[9]~DUPLICATE
+== MIN_fast_1100mv_100c removal
+2.875 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[0] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|tcnt[0][24]
+2.880 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[0] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|tcnt[0][24]~DUPLICATE
+2.880 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[0] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|tcnt[0][29]
+2.880 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[0] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|cpu_core:u_core|ctrl_reg:u_ctrl_reg|o_SGR[27]
+== MIN_fast_1100mv_-40c hold
+0.082 emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|cpu_core:u_core|int_pipe:u_int_pipe|exma.fault_addr[9]_OTERM6120 -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|cpu_core:u_core|int_pipe:u_int_pipe|mawb.fault_addr[9]_OTERM5750
+0.102 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_lb:u_lb|ma[15]~_Duplicate_1 -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_lb:u_lb|ma[15]
+0.113 emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_lb:u_lb|ma[10]~_Duplicate_1 -> emu:emu|aw_sys:u_sys|holly_pvr:u_pvr|aw2d_lb:u_lb|ma[10]
+0.114 emu:emu|aw_sys:u_sys|vw_addr[25]~DUPLICATE -> emu:emu|aw_sys:u_sys|vw_addr[25]
+== MIN_fast_1100mv_-40c recovery
+8.519 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[3] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|cpu_core:u_core|int_pipe:u_int_pipe|idex.gpr0_dst[3]
+8.519 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[3] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|cpu_core:u_core|int_pipe:u_int_pipe|idex.gpr0_dst[4]
+8.519 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[3] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|cpu_core:u_core|int_pipe:u_int_pipe|o_EXC_PC[19]
+8.519 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[3] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|cpu_core:u_core|int_pipe:u_int_pipe|mac_dsp:u_mac_dsp|pending_result[52]
+== MIN_fast_1100mv_-40c removal
+2.525 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[0] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|tcnt[0][24]
+2.531 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[0] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|tcnt[0][24]~DUPLICATE
+2.531 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[0] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|tcnt[0][29]
+2.534 emu:emu|aw_sys:u_sys|cpu_bridge:u_bridge|rcpu[0] -> emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|sh4_periph:u_periph|q_wdata[22]
