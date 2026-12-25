@@ -286,6 +286,7 @@ logic   [31:0]  fpc_t;             //3: the target of the branch in EX
 logic   [31:0]  fpc_f;             //2: past the fetch that fired; or an exception's redirect, a corrected target's (pt_fire)
 logic   [31:0]  fpc_a;             //1: past the sibling a pair brought, no fetch fired
 logic   [31:0]  fpc_h;             //0: as it was
+logic   [31:0]  fpc_f2;            //fpc_f + 2 behind a fetch that fired: the longword a fetch ahead asks for (bp_key)
 logic   [1:0]   fpc_s;
 wire    [31:0]  fetch_pc = fpc_s[1] ? (fpc_s[0] ? fpc_t : fpc_f) : (fpc_s[0] ? fpc_a : fpc_h);
 //Early branch target (see the "Early Target Fetch" note in the IF section): the taken
@@ -2063,8 +2064,8 @@ assign  o_INT_BOUNDARY = o_RETIRE_VALID && !retire_int_defer && !ma_inflight && 
 //!i_REDIRECT_VALID: the packet in WB at an interrupt-redirect edge is KILLED (its
 //retirement and every other commit lane are suppressed) - without this gate its GPR
 //write leaked and the resumed instruction ran twice (interrupt-sweep golden).
-assign  gpr_wb0_we    = wb_valid && !i_REDIRECT_VALID && !mawb.fault && mawb.gpr0_we;
-assign  gpr_wb1_we    = wb_valid && !i_REDIRECT_VALID && !mawb.fault && mawb.gpr1_we;
+assign  gpr_wb0_we    = !i_REDIRECT_VALID && mawb.gpr0_we;
+assign  gpr_wb1_we    = !i_REDIRECT_VALID && mawb.gpr1_we;
 assign  gpr_wb0_dst   = mawb.gpr0_dst;
 assign  gpr_wb1_dst   = mawb.gpr1_dst;
 assign  gpr_wb0_data  = mawb.gpr0_data;
@@ -2434,16 +2435,24 @@ assign  id_lane_st = sts_ma ? FWD_WB :
 //the one-cycle SHADOW lanes (wrote at the last edge - the same edge this read's address
 //was captured, so the RAM q excludes them). Any hit here must steer the source OFF the
 //RAM legs onto the early residue below.
+//(2026-12-25: a packet that is empty or faults has its gpr0_we and gpr1_we clear, in EX/MA and so in MA/WB: the enables
+//here, the forwards' and the register file's writes are those bits alone.)
+// synthesis translate_off
+always @(posedge i_CLK) if(cen && i_RST_n) begin
+    if((exma.gpr0_we || exma.gpr1_we) && !(exma.valid && !exma.fault)) $fatal(1, "exma writes a GPR, empty or faulting");
+    if((mawb.gpr0_we || mawb.gpr1_we) && !(mawb.valid && !mawb.fault)) $fatal(1, "mawb writes a GPR, empty or faulting");
+end
+// synthesis translate_on
 //PER-PORT (* keep *) lane-enable duplicates (idex_allow_op* pattern): the shared
 //gpr_wb*_we LUTs served the RAM write ports, the shadow captures, and all three
 //hit/base clusters from one placement centroid (fit4 mawb.valid -> src_b class); one
 //pair per port keeps each cluster's enables local. D-cones identical = bit-exact.
-(* keep *) wire wb0_we_opa  = wb_valid && !mawb.fault && mawb.gpr0_we;
-(* keep *) wire wb1_we_opa  = wb_valid && !mawb.fault && mawb.gpr1_we;
-(* keep *) wire wb0_we_opb  = wb_valid && !mawb.fault && mawb.gpr0_we;
-(* keep *) wire wb1_we_opb  = wb_valid && !mawb.fault && mawb.gpr1_we;
-(* keep *) wire wb0_we_opst = wb_valid && !mawb.fault && mawb.gpr0_we;
-(* keep *) wire wb1_we_opst = wb_valid && !mawb.fault && mawb.gpr1_we;
+(* keep *) wire wb0_we_opa  = mawb.gpr0_we;
+(* keep *) wire wb1_we_opa  = mawb.gpr1_we;
+(* keep *) wire wb0_we_opb  = mawb.gpr0_we;
+(* keep *) wire wb1_we_opb  = mawb.gpr1_we;
+(* keep *) wire wb0_we_opst = mawb.gpr0_we;
+(* keep *) wire wb1_we_opst = mawb.gpr1_we;
 
 wire            wb_hit_a   = (ifid.pd.a_used  && wb0_we_opa  && gpr_wb0_dst == hz_a_id) ||
                              (ifid.pd.a_used  && wb1_we_opa  && gpr_wb1_dst == hz_a_id) ||
@@ -2535,14 +2544,83 @@ wire    [31:0]  early_a_final = addr_a_gbr ? i_GBR :
 wire    [1:0]   sel_b =  addr_b_pdec                                          ? 2'd3 :
                         (addr_b_gbrx ? src_doa_a : ifid.pd.b_used && src_doa_b) ? 2'd1 :
                         (addr_b_gbrx ? src_dob_a : ifid.pd.b_used && src_dob_b) ? 2'd2 : 2'd3;
-wire    [31:0]  early_b_final = addr_b_pdec    ? (~id_mem_step + 32'd1) :    //-step for @-Rn
+//The immediate, one for each thing that reads it (2026-12-25), instead of id_decode.immediate's one mux of all of them
+//behind the whole decode: what an opcode never reads is left out (a branch's target in src_b, a displacement in the store
+//slot), so few bits choose. id_decode.immediate stays as the reference the checks below compare with.
+//The system register an STC, STS, STC.L or STS.L reads:
+wire            imm_stc    = ifid.inst[14] ? ifid.inst[0] : !ifid.inst[3];     //STC 0n?2, STC.L 4n?3; STS 0n?A, STS.L 4n?2
+logic   [31:0]  imm_ctl;
+always_comb begin
+    if(imm_stc) imm_ctl = control_read_value(ifid.inst[6:4], sr_id_view, i_GBR, i_VBR, i_SSR, i_SPC);
+    else case(ifid.inst[6:4])
+        3'd0:    imm_ctl = mach_id;
+        3'd1:    imm_ctl = macl_id;
+        3'd2:    imm_ctl = pr_id;
+        3'd3:    imm_ctl = i_SGR;
+        3'd5:    imm_ctl = fpul_r;
+        3'd6:    imm_ctl = fpscr_r;
+        default: imm_ctl = i_DBR;                                              //(F)
+    endcase
+end
+//PC-relative loads and MOVA: a word's displacement x2 from PC + 4, a longword's x4 from that aligned down
+wire            imm_w      = ifid.inst[15:12] == 4'h9;
+wire    [31:0]  imm_pc     = {ifid.pc[31:2], ifid.pc[1:0] & {2{imm_w}}} + 32'd4 +
+                             (imm_w ? {23'd0, ifid.inst[7:0], 1'b0} : {22'd0, ifid.inst[7:0], 2'b00});
+logic   [31:0]  imm_b;                                                         //for src_b
+always_comb begin
+    case(ifid.inst[15:12])
+        4'h0:       imm_b = ifid.inst[2:0] == 3'd2 ? imm_ctl : 32'd0;          //STC, STS
+        4'h1, 4'h5: imm_b = {26'd0, ifid.inst[3:0], 2'b00};                    //MOV.L @(disp,Rn)
+        4'h7, 4'hE: imm_b = {{24{ifid.inst[7]}}, ifid.inst[7:0]};              //ADD #imm, MOV #imm
+        4'h8:       imm_b = ifid.inst[11] ? {{24{ifid.inst[7]}}, ifid.inst[7:0]} :                       //CMP/EQ #imm
+                            ifid.inst[8]  ? {27'd0, ifid.inst[3:0], 1'b0} : {28'd0, ifid.inst[3:0]};     //MOV.B, MOV.W
+        4'h9, 4'hD: imm_b = imm_pc;
+        4'hC:       imm_b = ifid.inst[11] ? {24'd0, ifid.inst[7:0]} :                                    //TST ... OR.B #imm
+                            ifid.inst[9:8] == 2'd3 ? imm_pc : {24'd0, ifid.inst[7:0]} << ifid.inst[9:8]; //MOVA; @(disp,GBR)
+        4'hF:       imm_b = ifid.inst[2] ? FSCA_BASE + {14'd0, split_q ? fpul_r[15:0] + 16'h4000         //FSCA
+                                                                       : fpul_r[15:0], 2'b00} : 32'd4;  //a pair's second half
+        default:    imm_b = 32'd0;
+    endcase
+end
+wire    [31:0]  imm_st     = ifid.inst[15] ? {24'd0, ifid.inst[7:0]} : imm_ctl; //the store slot: a GBR RMW's mask; STC.L, STS.L
+//a branch's target (BRAF, BSRF: PC + 4)
+wire    [31:0]  imm_br     = ifid.pc + 32'd4 + (!ifid.inst[15] ? 32'd0 :
+                             ifid.inst[13] ? {{19{ifid.inst[11]}}, ifid.inst[11:0], 1'b0} : {{23{ifid.inst[7]}}, ifid.inst[7:0], 1'b0});
+//The step of an address update, from the opcode's own fields (au_addend_q; src_b of a pre-decrement): 2nmX and 6nmX
+//have their size in the last two bits; 4nmF is MAC.W; the others with an update are longwords.
+wire            au_mac     = ifid.inst[3:0] == 4'hF;                           //0nmF, 4nmF: both pointers; the same one, twice
+wire    [1:0]   au_sz      = (ifid.inst[13] && !ifid.inst[12]) ? ifid.inst[1:0] : (au_mac && ifid.inst[14]) ? 2'd1 : 2'd2;
+wire    [31:0]  id_step    = {29'd0, au_sz[1], au_sz == 2'd1, au_sz == 2'd0};
+wire    [31:0]  id_step_n  = {30'h3FFF_FFFF, 2'b00} | {30'd0, au_sz == 2'd1, 1'b0} | {30'd0, {2{au_sz == 2'd0}}};
+wire    [31:0]  id_au      = ifid.pd.pdec ? id_step_n :
+                             (au_mac && ifid.inst[11:8] == ifid.inst[7:4]) ? {id_step[30:0], 1'b0} : id_step;
+// synthesis translate_off
+always @(posedge i_CLK) if(cen && i_RST_n && id_issue && idex_allow && !ifid.fetch_fault && !id_decode.illegal && !id_decode.fold) begin
+    if(!ifid.pd.pdec && !ifid.pd.gbrx && !ifid.pd.b_used && id_decode.branch_op == BR_NONE &&
+       (id_decode.mem_op != MEM_NONE || (id_decode.fpu_op == FOP_NONE && id_decode.alu_op != ALU_PASS_A)) &&
+       id_decode.addr_op != ADDR_REG && id_decode.addr_op != ADDR_POSTINC && imm_b !== id_decode.immediate)
+        $fatal(1, "imm_b %08x for %08x, inst %04x", imm_b, id_decode.immediate, ifid.inst);
+    if(st_use_imm && !ifid.pd.fpu_rd && (ifid.pd.gbrx || id_decode.mem_op == MEM_STORE) && imm_st !== id_decode.immediate)
+        $fatal(1, "imm_st %08x for %08x, inst %04x", imm_st, id_decode.immediate, ifid.inst);
+    if((id_decode.branch_op == BR_BT || id_decode.branch_op == BR_BF || id_decode.branch_op == BR_BRA || id_decode.branch_op == BR_BSR ||
+        id_decode.branch_op == BR_BRAF || id_decode.branch_op == BR_BSRF) && imm_br !== id_decode.immediate)
+        $fatal(1, "imm_br %08x for %08x, inst %04x", imm_br, id_decode.immediate, ifid.inst);
+    if(id_decode.addr_op == ADDR_PREDEC || id_decode.addr_op == ADDR_POSTINC || id_decode.addr_op == ADDR_MAC) begin
+        if(id_au !== (id_decode.addr_op == ADDR_PREDEC ? -id_mem_step :
+                      id_decode.addr_op == ADDR_MAC && id_decode.src_a_id == id_decode.src_b_id ? id_mem_step << 1 : id_mem_step))
+            $fatal(1, "id_au %08x, step %0d, inst %04x", id_au, id_mem_step, ifid.inst);
+    end
+    else if(id_decode.gpr1_we) $fatal(1, "gpr1 without an address update, inst %04x", ifid.inst);
+end
+// synthesis translate_on
+wire    [31:0]  early_b_final = addr_b_pdec    ? id_step_n :    //-step for @-Rn
                                 addr_b_gbrx    ? early_src_a :
-                                ifid.pd.b_used ? early_src_b : id_decode.immediate;
+                                ifid.pd.b_used ? early_src_b : imm_b;
 
 wire    [1:0]   sel_st = (!st_use_imm && src_doa_st) ? 2'd1 :
                          (!st_use_imm && src_dob_st) ? 2'd2 : 2'd3;
 wire    [31:0]  early_st_final = ifid.pd.fpu_rd ? id_fpu_sdata :            //SH-4 port: FPU stores
-                                 st_use_imm ? id_decode.immediate : early_src_st;
+                                 st_use_imm ? imm_st : early_src_st;
 
 //Flat muxes as EXPLICIT case statements (one always_comb per source) so each maps to a
 //single ALM level per bit. BOTH late words (the GPR BRAM ports) are direct data inputs.
@@ -3603,8 +3681,20 @@ localparam bit  FETCH_AHEAD    = 1'b1;
 `endif
 wire            ahead_ok       = FETCH_AHEAD && fetch_pending && !fetch_drop && !tgt_pend && !fetch_pending_pc[1] &&
                                  !bq_first && !bq_second && !arm_v;
-wire    [31:0]  fetch_pc_ahead = fetch_pc + 32'd2;                       //(past the sibling)
-wire    [31:0]  bp_key    = bp_sel ? bp_tgt : ahead_ok ? fetch_pc_ahead : fetch_pc; //the address a fetch fired now has (br_spec aside)
+//The address a fetch fired now has (br_spec aside): a predicted target; fetch_pc + 2 for a fetch ahead (past the
+//sibling); or fetch_pc. fetch_pc + 2 is a register too, not a sum before the branch table's read: a fetch ahead needs a
+//live fetch outstanding, so fpc_s is 2 (it fired at the last edge: fpc_f2) or 0 (it waits: fpc_a, taken then), never 1
+//(a pair taken, nothing fired) or 3 (a redirect: the fetch outstanding is dropped).
+wire            key_f2    = ahead_ok && fpc_s[1];
+wire            key_s0    = ahead_ok || fpc_s[0];
+wire    [31:0]  key_seq   = fpc_s[1] ? (key_s0 ? fpc_t : fpc_f) : (key_s0 ? fpc_a : fpc_h);
+wire    [31:0]  bp_key    = bp_sel ? bp_tgt : key_f2 ? fpc_f2 : key_seq;
+// synthesis translate_off
+always @(posedge i_CLK) if(cen && i_RST_n && !bp_sel && !i_REDIRECT_VALID) begin
+    if(bp_key !== (ahead_ok ? fetch_pc + 32'd2 : fetch_pc))
+        $fatal(1, "fetch key %08x: fetch_pc %08x ahead %b s %b", bp_key, fetch_pc, ahead_ok, fpc_s);
+end
+// synthesis translate_on
 wire            bt_hit    = BPRED && bt_meta_q[10] && (bt_meta_q[7:0] == bp_key[17:10]);
 
 //A usable pair rides the live fetch response: the same-edge request fire MUST be
@@ -3674,7 +3764,7 @@ wire            fpc_red   = i_REDIRECT_VALID || pt_fire;                 //(regi
 wire            fpc_br    = redir_eff && !fpc_red;
 wire    [1:0]   fpc_s_nx  = {fpc_red || redir_eff || fpc_go, fpc_br || (pair_take && !fpc_red && !fpc_go)};
 wire    [31:0]  fpc_f_nx  = i_REDIRECT_VALID ? i_REDIRECT_PC : pt_fire ? pt_tgt :
-                            (bp_sel ? bp_tgt : fetch_pc) + ((ahead_ok && !bp_sel) ? 32'd4 : 32'd2);
+                            bp_key + 32'd2;
 //An early target fired for the branch in EX while a predicted target was still to be asked for: the prediction
 //is dropped whole (flags and all), so the stream behind F is the sequential one again.
 wire            bp_cancel = tgt_fire && arm_v;
@@ -4807,6 +4897,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         fpc_h           <= RESET_PC;
         fpc_t           <= 32'd0;
         fpc_f           <= 32'd0;
+        fpc_f2          <= 32'd0;
         fpc_a           <= 32'd0;
         fpp_s           <= 1'b0;
         fpp_h           <= 32'd0;
@@ -4997,6 +5088,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             if(exma_allow) begin
                 exma             <= ex_result;
                 exma.valid       <= ex_advance;
+                exma.gpr0_we     <= ex_result.gpr0_we && ex_advance;   //an empty packet writes no register (nor does a
+                exma.gpr1_we     <= ex_result.gpr1_we && ex_advance;   //faulting one): the forwards look at these alone
             end
             //Latch the operands and the command as the multiply leaves MA (mac_capture
             //implies ma_complete); it launches from dsp_a/dsp_b the next cycle, when
@@ -5047,6 +5140,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             //gates on idex.valid, so its data fields are don't-care.
             if(idex_allow) begin
                 idex             <= id_decode;
+                idex.immediate   <= imm_br;                    //(read by the branches alone)
                 idex.valid       <= id_issue;
                 idex.is_data     <= id_issue && (id_decode.mem_op != MEM_NONE);  //AGU select, pre-decoded in ID (mirrors valid)
                 //AGU addend gate, pre-decoded in ID: base-only modes (REG/POSTINC/MAC, and NONE)
@@ -5078,12 +5172,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 idex_br_dslot_agu <= id_decode.branch_delayed;
                 idex_br_dslot_idx <= id_decode.branch_delayed;
                 //Pre-decoded address-update addend (see au_addend_q declaration).
-                au_addend_q <= (id_decode.addr_op == ADDR_PREDEC)  ? (~id_mem_step + 32'd1) :
-                               (id_decode.addr_op == ADDR_POSTINC) ? id_mem_step :
-                               (id_decode.addr_op == ADDR_MAC)     ?
-                                   ((id_decode.src_a_id == id_decode.src_b_id)
-                                        ? {id_mem_step[30:0], 1'b0} : id_mem_step) :
-                               32'd0;
+                au_addend_q <= id_au;
                 //Slot marking, same edge its branch resolves in EX (a delayed branch
                 //cannot leave EX without the slot issuing - see ex_complete). The taken
                 //bit rides the PACKET: shared in-flight state was cleared by an older
@@ -5313,7 +5402,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         fpc_s <= fpc_s_nx;
         fpc_t <= redir_target;                         //(forwarded, late)
         fpc_f <= fpc_f_nx;
-        fpc_a <= fetch_pc_ahead;
+        fpc_f2 <= bp_key + 32'd4;
+        fpc_a <= fetch_pc + 32'd2;
         fpc_h <= fetch_pc;
         if(fp_ce)   fetch_pending <= i_req_fire;
         fpp_s <= i_req_fire;                           //fetch_pending_pc <= bp_key on a fire

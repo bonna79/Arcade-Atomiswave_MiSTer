@@ -926,7 +926,7 @@ function automatic fwd_lane_t fwd_lane_pick(
                 idex.gpr1_we && idex.gpr1_dst == source_id;
         ex_g0 = source_used && idex.valid && idex.mem_op != MEM_LOAD &&
                 idex.gpr0_we && idex.gpr0_dst == source_id;
-        ld_ma = source_used && exma.valid && exma.mem_op == MEM_LOAD &&
+        ld_ma = source_used && exma.mem_op == MEM_LOAD &&
                 exma.gpr0_we && exma.gpr0_dst == source_id;
         fwd_lane_pick = ex_g1 ? FWD_EXMA_G1 :
                         ex_g0 ? FWD_EXMA_G0 :
@@ -949,9 +949,9 @@ function automatic logic [31:0] ma_forward(
     begin
         //gpr1 is the address-update lane (ready in EX, loads included); gpr0
         //excludes loads (their word rides the EX-head SHADOW deposit instead).
-        ma_g1   = source_used && exma.valid && !exma.fault &&
+        ma_g1   = source_used &&
                   exma.gpr1_we && exma.gpr1_dst == source_id;
-        ma_take = ma_g1 || (source_used && exma.valid && !exma.fault &&
+        ma_take = ma_g1 || (source_used &&
                             exma.mem_op != MEM_LOAD &&
                             exma.gpr0_we && exma.gpr0_dst == source_id);
         ma_val  = ma_g1 ? exma.gpr1_data : exma.gpr0_data;
@@ -967,9 +967,9 @@ function automatic logic ma_take_only(
     input exma_t       exma
 );
     begin
-        ma_take_only = (source_used && exma.valid && !exma.fault &&
+        ma_take_only = (source_used &&
                         exma.gpr1_we && exma.gpr1_dst == source_id) ||
-                       (source_used && exma.valid && !exma.fault &&
+                       (source_used &&
                         exma.mem_op != MEM_LOAD &&
                         exma.gpr0_we && exma.gpr0_dst == source_id);
     end
