@@ -555,7 +555,7 @@ assign  PIPE_I_BUS.rsp_rdata      = 32'd0;
 assign  PIPE_I_BUS.rsp_rdata_hit  = {res_i_inst, res_i_sib};
 assign  PIPE_I_BUS.rsp_rdata_miss = {rsp_inst, rsp_sib};
 //The select is a register, the held answer's valid bit (2026-12-25): a held answer and a live hit exclude each other, and
-//with neither the words are not read. The tag compare is left to rsp_valid alone.
+//with neither the words are not used (an empty IF/ID may load them). The tag compare is left to rsp_valid alone.
 assign  PIPE_I_BUS.rsp_hit_d      = !rsp_valid_i;
 assign  PIPE_I_BUS.rsp_inst       = rsp_valid_i ? rsp_inst : res_i_inst;
 assign  PIPE_I_BUS.rsp_inst_sib   = rsp_valid_i ? rsp_sib : res_i_sib;

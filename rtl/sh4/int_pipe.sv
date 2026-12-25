@@ -50,8 +50,8 @@ module int_pipe #(
     output  logic   [31:0]  o_R15,                  //SH-4 port: the committed R15, for SGR
 
     /* MEMORY ACCESS - SH-4 port: two L buses, data on L_BUS (the time-shared AGU's address;
-       req_fetch = !data-present) and instruction fetches on L_IBUS (fetch_pc, or the AGU's
-       early branch target), each its own access a cycle. cpu_core merges them into HS3's one
+       req_fetch = !data-present) and instruction fetches on L_IBUS (bp_key),
+       each its own access a cycle. cpu_core merges them into HS3's one
        bus for HS3's cache, with HS3's data priority (lbus_merge). */
     LBus.master             L_BUS,
     LBus.master             L_IBUS,
@@ -335,7 +335,8 @@ logic           arm_v;            //the next fetch goes to arm_tgt (F is deliver
 logic           arm_s;
 logic   [31:1]  arm_tgt_c, arm_tgt_h;
 wire    [31:1]  arm_tgt   = arm_s ? arm_tgt_c : arm_tgt_h;
-logic           pair_pred;
+logic           pair_pred_c, pair_pred_h;
+wire            pair_pred = pair_s ? pair_pred_c : pair_pred_h;
 logic           pair_pstrong_c, pair_pstrong_h;
 logic   [31:1]  pair_ptgt_c, pair_ptgt_h;
 wire            pair_pstrong = pair_s ? pair_pstrong_c : pair_pstrong_h;
@@ -3400,6 +3401,7 @@ wire    [31:0]  id_bt_tgt  = ifid.pc + 32'd4 + {{23{ifid.inst[7]}}, ifid.inst[7:
     belongs to the slot / the fall-through, and inserting the target there would run
     it as the slot (seen on RTE with an unfetched slot).
 */
+wire            ex_fault_dec = idex.fetch_fault || idex.illegal || (idex.privileged && !ex_md_view);
 wire            br_spec = (br_mode_q == 2'd1 ||
                            (br_mode_q == 2'd2 &&  r_t) ||
                            (br_mode_q == 2'd3 && !r_t)) && (!idex.branch_delayed || (ifid.valid && !ifid.pred));
@@ -3488,6 +3490,15 @@ always_comb begin
     end
 
     //A faulting instruction may report metadata but cannot change architectural state.
+    //An address error comes last (the AGU's sum, 2026-12-25): what no access has (T, S, M and Q from EX, an FPU operation,
+    //FSCHG) is cleared by the other faults alone.
+    if(ex_fault_dec) begin
+        ex_result.t_we       = 1'b0;
+        ex_result.s_we       = 1'b0;
+        ex_result.mq_we      = 2'b00;
+        ex_result.arith      = 1'b0;
+        ex_result.fschg      = 1'b0;
+    end
     if(ex_result.fault) begin
         ex_result.gpr0_we    = 1'b0;
         ex_result.gpr1_we    = 1'b0;
@@ -3495,14 +3506,14 @@ always_comb begin
         ex_result.mac_cmd    = MAC_NONE;
         ex_result.pr_we      = 1'b0;
         ex_result.ctrl_dst   = CTRL_NONE;
-        ex_result.t_we       = 1'b0;
-        ex_result.s_we       = 1'b0;
-        ex_result.mq_we      = 2'b00;
         ex_result.fpu_op     = FOP_NONE;
-        ex_result.arith      = 1'b0;
-        ex_result.fschg      = 1'b0;
     end
 end
+// synthesis translate_off
+always @(posedge i_CLK) if(cen && i_RST_n && idex.valid && ex_result.fault &&
+                           (ex_result.t_we || ex_result.s_we || ex_result.mq_we != 2'b00 || ex_result.arith || ex_result.fschg))
+    $fatal(1, "a faulting packet keeps a side effect, inst %04x", idex.inst);
+// synthesis translate_on
 
 
 
@@ -3736,7 +3747,7 @@ wire            ifid_clr  = redir_eff;
 wire            ifid_clr_u = ifid_clr && !tgt_pend;   //clear that also blocks the insert
 wire            ifid_ld   = !i_REDIRECT_VALID && !wb_fault_kill && !ifid_clr_u &&
                             if_accept && !fetch_drop;               //response insert into IF/ID
-//(its data-cluster CE copy, ifid_ld_dat, and the hz_*_id flops' ifid_ld_hz: late selects, see the advance rails)
+//(the data cluster's ifid_ld_dat, the hz_*_id flops' ifid_ld_hz: wider late selects, see the advance rails)
 
 //Pair slot events. Capture = the response inserts into IF/ID this edge AND pairs
 //(ifid_ld already folds every kill term); at that edge fetch_pc == the sibling's PC
@@ -3870,7 +3881,7 @@ wire    [4:0]   nx_r0_id   = active_gpr_id(4'd0, bank1_nx);
 
 //GPR read-address TAIL LATE-SELECT (advance-loop/Wall A headline class, see
 //eval_ooc/timing_campaign_log.md): pair_serve/ifid_ld carry the whole advance loop
-//(idex_allow, fo 346) and the cache hit resolve (if_accept), yet used to cross the
+//(idex_allow, fo 346), yet used to cross the
 //id-map LUTs plus the rib/need_a muxes before the M10K address pin. Each arm's
 //addresses now come from its OWN inst/pd (pair/hold arms fully registered; rsp arm
 //is the live response = Wall A data leg, unavoidable), so the late selects cross
@@ -3882,8 +3893,8 @@ wire    [4:0]   nx_pair_read0 = pair_pd.need_a ? active_gpr_id(pair_inst[11:8], 
                                                  nx_pair_readb;
 //A fold's source (see "DUAL ISSUE, FOLD"): port 0 when the first needs no n-field line, else port 1 (fold_pair
 //allows the fold only when the first then needs no m-field line).
-//The read is SPECULATIVE (opcodes and predecode only, no rsp_pair / prediction / dependency terms, which ride the
-//cache hit select): with no fold the source lands on the port the first does not use (the live addresses follow
+//The read is SPECULATIVE (opcodes and predecode only, no rsp_pair / prediction / dependency terms, which come
+//later): with no fold the source lands on the port the first does not use (the live addresses follow
 //through ifid_frd, so the operand selects never take it), and the read is harmless.
 wire            fold_m_used   = (pd_fetch.a_used && pd_fetch.a_sel == PD_SRC_M) || (pd_fetch.b_used && pd_fetch.b_sel == PD_SRC_M) || pd_fetch.rib;
 wire            fold_rd_rsp   = FOLD && fold_side_rd(i_rsp_sib) && fold_first(i_rsp_inst) && !pd_fetch.st_used &&
@@ -3923,7 +3934,7 @@ assign  nx_read1 = pair_serve_gpr ? nx_pair_readb :
 
 // synthesis translate_off
 //Late-select equivalence: the per-arm composition must equal the shared-mux original
-//(nx_pd/nx_*_id above) every cycle - proves the twins and the dead-arm reduction.
+//(nx_pd/nx_*_id above) whenever IF/ID will hold a packet - proves the twins and the dead-arm reduction.
 //SH-4 port: sampled at the clock edge, and it reports instead of stopping. As an always_comb, Verilator evaluated it
 //between two updates of its inputs and it stopped HS3's own bench on equal values (test 104). At the edge it still
 //differs once in that bench (group 12b, random interrupts), where the bench's own end-state check passes: open
@@ -3952,7 +3963,7 @@ end
 //ifid.inst -> idex.src class) now launch from these flops. Sim-asserted below.
 //Per-arm LATE SELECT (2026-12-05), as the GPR read addresses above: each arm's ids from its OWN inst/pd (pair and
 //hold arms registered, the response arm the live fetch), kept apart, so pair_serve/ifid_ld (the advance loop:
-//idex_allow, the cache hit resolve) cross one 3:1 mux at the flops instead of the nx mux, the id maps and the
+//idex_allow) cross one 3:1 mux at the flops instead of the nx mux, the id maps and the
 //qualify mux. The common tail of the 73.6 MHz worst CPU paths (the IMASK interrupt accept, the T-driven early branch
 //target, through early_d_req_valid -> idex_allow -> ifid_ld -> hz_*_id) ended there, 1-2 ns of it after ifid_ld.
 function automatic logic [4:0] hz_id_of(input pd_src_sel_t sel, input logic [15:0] inst, input logic b1);
@@ -4934,7 +4945,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         arm_v           <= 1'b0;
         arm_s           <= 1'b0;
         arm_tgt_h       <= '0;
-        pair_pred       <= 1'b0;
+        pair_pred_c     <= 1'b0;
+        pair_pred_h     <= 1'b0;
         pair_pstrong_h  <= 1'b0;
         pair_ptgt_h     <= '0;
         ifid.pred       <= 1'b0;
@@ -5339,8 +5351,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         //IF/ID valid/data SPLIT: only the valid bit needs the zero arm (redirect / WB
         //fault / branch clear / issue drain) - every data-field consumer is gated on
         //ifid.valid (or reads junk harmlessly: the GPR read-ahead, hazard terms under
-        //id_issue). The 89-bit data cluster rides the load-only enable (a placement-
-        //local keep duplicate), halving the deep CE net's fanout.
+        //id_issue). The data cluster rides the advance rails' picks, which also load an
+        //empty IF/ID.
         if(ifid_zero)    ifid.valid <= 1'b0;
         else if(ifid_ld || pair_serve) ifid.valid <= 1'b1;
         if(pair_serve_dat) begin
@@ -5381,19 +5393,20 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         if(i_REDIRECT_VALID || wb_fault_kill || redir_eff) fold_last_dbr <= 1'b0;
         else if(pair_serve)                                fold_last_dbr <= pair_pd.is_dbr;
         else if(ifid_ld)                                   fold_last_dbr <= pd_fetch.is_dbr && !fold_rsp;
-        if(pair_capture) pair_pred <= bp_p2_ok;
         pair_s         <= pair_capture;
         pair_pc_c      <= fetch_pc;    //= the sibling's PC (see the rails invariant)
         pair_inst_c    <= i_rsp_sib;
         pair_pd_c      <= pd_fetch_sib;
         pair_ptgt_c    <= bq_tgt;
         pair_pstrong_c <= bq_strong;
+        pair_pred_c    <= bq_second && !br_spec && !pd_fetch_sib.is_dbr;   //bp_p2_ok at a capture
         pair_pc_h      <= pair_pc;
         pair_inst_h    <= pair_inst;
         pair_pd_h      <= pair_pd;
         pair_ptgt_h    <= pair_ptgt;
         pair_pstrong_h <= pair_pstrong;
-        //Prediction state. The entry of the fetch being fired; the target still to be asked for.
+        pair_pred_h    <= pair_pred;
+        //Prediction state. The entry of the fetch being fired (or of the one that could); the target still to be asked for.
         if(!fetch_pending || if_accept) begin     //(a fetch can fire only then; if none does, no entry is read)
             bq_first  <= !br_spec && bt_hit && (bt_meta_q[8] == bp_key[1]);
             bq_second <= !br_spec && bt_hit && bt_meta_q[8] && !bp_key[1];
@@ -5412,7 +5425,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         arm_tgt_h <= arm_tgt;
         if(bp_cancel) begin
             ifid.pred <= 1'b0;
-            pair_pred <= 1'b0;
+            pair_pred_c <= 1'b0;
+            pair_pred_h <= 1'b0;
         end
 
         fpc_s <= fpc_s_nx;
@@ -5422,7 +5436,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         fpc_a <= fetch_pc + 32'd2;
         fpc_h <= fetch_pc;
         if(fp_ce)   fetch_pending <= i_req_fire;
-        fpp_s <= !fetch_pending || if_accept;          //fetch_pending_pc <= bp_key on a fire (or with none outstanding)
+        fpp_s <= !fetch_pending || if_accept;          //fetch_pending_pc <= bp_key when a fetch may fire (none outstanding, or it is answered)
         if(!fetch_pending || if_accept) fpp_1 <= bp_key[1];
         fpp_c <= bp_key;                               //(an early target's PC is fetch_pc, see ifid.pc)
         fpp_h <= fetch_pending_pc;
@@ -5517,7 +5531,7 @@ logic           arq_we, arq_t;     //the adder's T due (ar_late), a clock after 
 //selects): the central chain of the 115.7 MHz paths. Here each of those selects is made four times, the two inputs
 //fixed at 0 and 1 (rail {mc, acc}), from the early terms, and the two pick the rail in one LUT at the end. Exact
 //whatever else is late: the rail picked is the one made with the true values (Shannon), the same expressions as the
-//originals, which stay for everything else; sim-checked below against them every clock.
+//originals, which stay for everything else (IF/ID's load selects are wider, see there); sim-checked below against them.
 logic   [3:0]   rl_t_base, rl_t_ex_we, rl_ifid_ld, rl_pair_serve;
 genvar g_rl;   //(Quartus 17: a generate region, the genvar outside it)
 generate for(g_rl = 0; g_rl < 4; g_rl = g_rl + 1) begin : g_adv_rail

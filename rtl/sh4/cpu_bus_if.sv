@@ -70,7 +70,7 @@ logic           rsp_pair;       //rsp_inst_sib is usable this response
    levels in parallel with the early registered miss word, not in series behind the mux. */
 logic   [31:0]  rsp_rdata_hit;  //combinational cache hit word (RAM q resolve, late)
 logic   [31:0]  rsp_rdata_miss; //registered miss/bypass/MMIO response word (early)
-logic           rsp_hit_d;      //post-alignment select (1 = live hit word)
+logic           rsp_hit_d;      //post-alignment select (1 = live hit word; on the fetch bus 1 = no answer is held)
 
 modport master (
     output req_valid, req_addr, req_addr_idx, req_fetch, req_write, req_size, req_lock,
