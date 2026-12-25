@@ -12,7 +12,7 @@
 //   pc    32 bits  the CPU's last retired PC at the blank
 //   mem   32 bits  aw_bus's CPU DDR3 line read word (dbg3) at the blank
 //   clk   2 bits   the OSD's CPU clock (0 73.6, 1 90, 2 101, 3 115.7 MHz), then the elastic vblank (0/1); a trial build with
-//                    a 1 before them: 0 75, 1 100, 2 109.1, 3 120 MHz (the 125 MHz trial's: 73.5, 104, 113.6, 125)
+//                    a 1 before them: 0 73.5, 1 104, 2 113.6, 3 125 MHz
 // A field is 81 MHz / 59.94 = 1,351,350 clk_sys clocks.
 module aw_mon #(
     parameter DIV = 703             // 81 MHz / 115200
