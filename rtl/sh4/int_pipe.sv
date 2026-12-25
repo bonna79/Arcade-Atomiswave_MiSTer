@@ -835,11 +835,26 @@ wire            st_fwd_d   = st_store && bgd_rdy_r && {st_fbank, st_fidx} == bgd
 logic           fpu_soon, div_soon;
 wire            st_soon_f  = st_store && fpu_soon && bgf_busy && !bgf_armed && !bgf_dst[5] && {st_fbank, st_fidx} == bgf_dst[4:0];
 wire            st_soon_d  = st_store && div_soon && bgd_busy && !bgd_armed && {st_fbank, st_fidx} == bgd_dst;
+//synthesis translate_off
+always @(posedge i_CLK) if(i_RST_n && cen && ifid.valid && (sts_ma || sts_wb) && (st_soon_f || st_soon_d))
+    $fatal(1, "an FPU store takes a loaded word and an older result of the same register");
+//synthesis translate_on
 //(ex_st: 0 idex.store_value, 1 fpu_res, 2 div_res, 3 the copy taken in that first clock, st_sh, while EX holds it)
 logic   [1:0]   ex_st;
 logic   [31:0]  st_sh;
+//A load's word (or LDS's, FLDS's: FOP_DATA) goes to a store of the same register without waiting for the register file
+//(2026-12-25: copies, FMOV.S @Rm+,FRn / FMOV.S FRn,@Rm). The load in MA: the store leaves ID as the load completes (sts_ma
+//is a term of hz_ld_exma_hit, as an integer load's) and takes the word from WB in EX, on the integer store's lane (id_lane_st
+//= FWD_WB). In WB: it takes the word here. Banks: both sides name FR relative to FPSCR.FR, which cannot change between
+//them (its writers hold every reader).
+wire    [4:0]   st_rel     = {id_sz & ifid.inst[4], st_fidx};
+wire            stx_ex     = st_store && idex.fpu_op == FOP_DATA && !idex.fpu_dst[5] && idex.fpu_dst[4:0] != st_rel;
+wire            stx_ma     = st_store && exma.fpu_op == FOP_DATA && !exma.fpu_dst[5];
+wire            stx_wb     = st_store && mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5];
+wire            sts_ma     = exma.valid && stx_ma && exma.fpu_dst[4:0] == st_rel;
+wire            sts_wb     = mawb.valid && stx_wb && mawb.fpu_dst[4:0] == st_rel;
 wire    [31:0]  id_fpu_sdata = ifid.inst[15:12] != 4'hF ? (ifid.inst[4] ? fpul_r : fpscr_r) :
-                               st_fwd_f ? fpu_res : st_fwd_d ? div_res : fr_st;   //(the st port: {st_fbank, st_fidx})
+                               sts_wb ? mawb.gpr0_data : st_fwd_f ? fpu_res : st_fwd_d ? div_res : fr_st;   //(the st port: {st_fbank, st_fidx})
 
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin
@@ -2164,9 +2179,9 @@ endfunction
 wire            ma_fpu_wr = exma.valid && !exma.fault && !(id_fop && exma.fschg) &&
                             fpu_mask_hit(exma.fpu_wm, ifid.pd.frd_pairs, ifid.pd.frd_ul);
 wire            fpu_val_hz =
-    (ifid.pd.fpu_rd && (fpu_writes_read(idex.valid && !(id_fop && idex.fschg), idex.fpu_op, idex.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ||
-                        ma_fpu_wr ||
-                        fpu_writes_read(mawb.valid && !(id_fop && mawb.fschg), mawb.fpu_op, mawb.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul))) ||
+    (ifid.pd.fpu_rd && ((fpu_writes_read(idex.valid && !(id_fop && idex.fschg), idex.fpu_op, idex.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) && !stx_ex) ||
+                        (ma_fpu_wr && !stx_ma) ||
+                        (fpu_writes_read(mawb.valid && !(id_fop && mawb.fschg), mawb.fpu_op, mawb.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) && !stx_wb))) ||
     (ifid.pd.fpu_rd_ma && (fpu_writes_read(idex.valid && !(id_fop && idex.fschg), idex.fpu_op, idex.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ||
                            (ma_fpu_wr &&
                             !(exma_wbfwd && !ifid.pd.frd_vec))));
@@ -2276,6 +2291,7 @@ always_comb begin
                             idex.gpr0_we, idex.gpr0_dst)
     };
     hz_ld_exma_hit = |{
+        sts_ma,                                                                //an FPU store of the word loaded in MA
         exma.valid && (exma.mem_op == MEM_RMW || exma.mem_op == MEM_MAC),      //second_hold
         source_matches_load(ifid.pd.a_used, hz_a_id,
                             exma.valid && exma.mem_op == MEM_LOAD,
@@ -2407,7 +2423,8 @@ assign  id_lane_a  = (ifid.pd.agbr || ifid.pd.apc || ifid.pd.bpc || ifid.pd.bctl
 assign  id_lane_b  = ifid.pd.pdec ? FWD_NONE :
                      ifid.pd.gbrx ? id_lane_a_raw :
                                     fwd_lane_pick(ifid.pd.b_used, hz_b_id, idex, exma);
-assign  id_lane_st = (ifid.pd.gbrx || !ifid.pd.st_used) ? FWD_NONE :
+assign  id_lane_st = sts_ma ? FWD_WB :
+                     (ifid.pd.gbrx || !ifid.pd.st_used) ? FWD_NONE :
                      fwd_lane_pick(ifid.pd.st_used, hz_st_id, idex, exma);
 
 //WB-lane in-flight overrides: the LIVE lanes (writing the file at the coming edge) plus

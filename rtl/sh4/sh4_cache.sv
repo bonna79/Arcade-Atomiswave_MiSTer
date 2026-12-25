@@ -267,6 +267,9 @@ logic   [3:0]   cap_n;
 logic   [2:0]   cap_qw;
 logic           wb_then_fill;
 logic           mem_pending;
+//An uncached write (a peripheral register) is posted (2026-12-25): the FSM is free as soon as the bus takes it, and pw holds
+//the next bus request (the FSM's, a fill's, the line buffer's) until its answer. The bus still has one transaction at a time.
+logic           pw;
 
 //Registered responses (miss / bypass / FSM completions, and live hits the pipe could not
 //take in their resolve cycle), held until consumed.
@@ -593,14 +596,14 @@ assign  o_LMMIO_EXC_WE = acc_d_nx && PIPE_L_BUS.req_write && i_LMMIO_EXC_HIT_LIV
 wire            st_fill = (state == S_IFILL_REQ) || (state == S_DFILL_REQ);
 wire            dr_busy = dr_pend;                  //the line buffer holds a line not yet sent
 wire            dr_req  = dr_act && !dr_wait;
-wire            fsm_req = !mem_pending && !dr_act && (!dr_pend || (state == S_DFILL_REQ && wb_then_fill)) &&
+wire            fsm_req = !pw && !mem_pending && !dr_act && (!dr_pend || (state == S_DFILL_REQ && wb_then_fill)) &&
                           (st_fill || (state == S_IBYP_REQ) || (state == S_STORE_REQ) || (state == S_DBYP_REQ));
 wire            fsm_take = fsm_req && I_BUS.req_ready;
 //A fill's request goes out in the dispatch clock already (nothing resolves in it, as in the fill's own request
 //state, which it then skips): its address is in the captures
 wire            disp_fi  = run && disp_q && (disp_st == S_IFILL_REQ);
 wire            disp_fd  = run && disp_q && (disp_st == S_DFILL_REQ);
-wire            disp_req = (disp_fi || disp_fd) && !dr_act && !dr_pend;
+wire            disp_req = (disp_fi || disp_fd) && !pw && !dr_act && !dr_pend;
 wire            disp_take = disp_req && I_BUS.req_ready;
 assign  I_BUS.req_valid = fsm_req || dr_req || disp_req;
 assign  I_BUS.req_write = dr_req || (state == S_STORE_REQ) || (state == S_DBYP_REQ && cur_write);
@@ -621,8 +624,13 @@ assign  I_BUS.req_pairs   = !dr_req && ((state == S_DFILL_REQ) || (disp_fd && di
 wire            fsm_wait = (state == S_IFILL_WAIT) || (state == S_IBYP_WAIT) || (state == S_DFILL_WAIT) ||
                            (state == S_STORE_WAIT) || (state == S_DBYP_WAIT);
 wire            fsm_rsp_ready = mem_pending && fsm_wait;
-assign  I_BUS.rsp_ready = fsm_rsp_ready || dr_wait;
+assign  I_BUS.rsp_ready = fsm_rsp_ready || dr_wait || pw;
 wire            bus_rsp = I_BUS.rsp_valid && fsm_rsp_ready;
+wire            pw_go   = (state == S_DBYP_REQ) && fsm_take && cur_write && !cur_lock;   //(not a byte RMW's: it is answered)
+always_ff @(posedge i_CLK or negedge i_RST_n)
+    if(!i_RST_n)                       pw <= 1'b0;
+    else if(cen && pw_go)              pw <= 1'b1;
+    else if(cen && I_BUS.rsp_valid)    pw <= 1'b0;
 
 wire            fill_first = fill_cnt == 3'd0;
 wire            fill_last  = fill_cnt == 3'd7;
@@ -1194,8 +1202,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             end
 
             S_DBYP_REQ: if(fsm_take) begin
-                mem_pending <= 1'b1;
-                state       <= S_DBYP_WAIT;
+                mem_pending <= !pw_go;
+                state       <= pw_go ? S_IDLE : S_DBYP_WAIT;
             end
 
             S_DBYP_WAIT: if(bus_rsp) begin
@@ -1328,7 +1336,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 dr_wait <= 1'b0;
             end
         end
-        else if(dr_pend && !fsm_wait && !(state == S_DFILL_REQ && wb_then_fill)) begin
+        else if(dr_pend && !fsm_wait && !pw && !pw_go && !(state == S_DFILL_REQ && wb_then_fill)) begin
             dr_act        <= 1'b1;
             wb_drain_word <= 3'd0;
         end
