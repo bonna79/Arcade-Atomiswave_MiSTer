@@ -272,7 +272,6 @@ logic           fetch_pending;    //one instruction request awaits completion
 logic           fetch_drop;       //discard stale response after redirect
 logic           fault_hold;       //wait for external exception redirect
 logic           pt_fire;          //a wrong predicted target redirects now (a clock after its branch left EX)
-logic   [31:0]  fetch_pc;          //address used by the next fetch request
 //Late enables as late selects (timing, 2026-11-29): a register whose load enable comes at the end of the CPU's
 //longest paths (the fetch firing, the pair capture) instead loads a candidate (_c) and a hold copy (_h) every clock,
 //and a one-bit select (_s) remembers the enable: X = X_s ? X_c : X_h is X(t+1) = E(t) ? D(t) : X(t) as before, with
@@ -280,11 +279,19 @@ logic   [31:0]  fetch_pc;          //address used by the next fetch request
 logic   [31:0]  fpp_c, fpp_h;
 logic           fpp_s;
 wire    [31:0]  fetch_pending_pc = fpp_s ? fpp_c : fpp_h;   //PC paired with the outstanding response
+//fetch_pc, the address of the next fetch, the same way (2026-12-25): four values loaded every clock and which one it is
+//in two flip-flops. All that comes late in a clock (the operand cache's hit through the advance, the fetch firing,
+//the branch's redirect) reaches those two alone, not 32 registers with their enable and selects.
+logic   [31:0]  fpc_t;             //3: the target of the branch in EX
+logic   [31:0]  fpc_f;             //2: past the fetch that fired; or an exception's redirect, a corrected target's (pt_fire)
+logic   [31:0]  fpc_a;             //1: past the sibling a pair brought, no fetch fired
+logic   [31:0]  fpc_h;             //0: as it was
+logic   [1:0]   fpc_s;
+wire    [31:0]  fetch_pc = fpc_s[1] ? (fpc_s[0] ? fpc_t : fpc_f) : (fpc_s[0] ? fpc_a : fpc_h);
 //Early branch target (see the "Early Target Fetch" note in the IF section): the taken
 //target rides the AGU in the branch's own EX cycle, one cycle before the redirect.
 logic           tgt_pend;         //the outstanding fetch IS the EX branch's target (never dropped by its redirect)
 logic           tgt_open;         //that branch has redirected: the tagged response may now enter IF/ID
-logic           fpc_lag;          //fetch_pc holds the LAST fired (target) address: true next = fetch_pc + 2
 logic           agu_base_own;     //sim reference only: agu_base_q still holds idex's own ID-loaded base
 logic           tgt_fired_q;      //sim reference only: the EX branch already fired its early target
 //Early-target class of the branch in EX, valid-folded AND armed: cleared when an EA2
@@ -384,7 +391,6 @@ logic           ma_second_pending_agu; //the MAC/RMW second access is presenting
 //shared r_t / ifid.valid sit at the ALU / issue clusters, a die-crossing away).
 //D-cones identical to the originals (sim-checked equal).
 (* preserve *) logic    [1:0]   br_mode_agu;       //br_mode_q copy
-(* preserve *) logic            fpc_lag_agu;
 (* preserve *) logic            idex_br_dslot_agu; //idex.branch_delayed copy (slot-secured gate)
 (* preserve *) logic            r_t_agu;           //running SR.T copy
 (* preserve *) logic            ifid_valid_agu;    //ifid.valid copy
@@ -417,12 +423,9 @@ logic   [31:0]  fwd_shadow_a, fwd_shadow_b, fwd_shadow_st; //deposited operand w
 (* preserve *) logic      idex_is_data_idx;
 (* preserve *) logic      idex_pair4_idx;
 (* preserve *) logic [1:0] br_mode_idx;
-(* preserve *) logic      fpc_lag_idx, idex_br_dslot_idx, r_t_idx, ifid_valid_idx;
+(* preserve *) logic      idex_br_dslot_idx, r_t_idx, ifid_valid_idx;
 
-//True next-fetch address: fetch_pc, plus one halfword while it lags (fpc_lag). Every
-//PC reader (pending/pair PC records, export) uses this; the AGU folds the +2 itself.
-wire    [31:0]  fetch_pc_eff = fetch_pc + {30'd0, fpc_lag, 1'b0};
-assign  o_FETCH_PC = fetch_pc_eff;
+assign  o_FETCH_PC = fetch_pc;
 
 //gpr_read_address_a/b are the BRAM read addresses for the n- and m-field operands.
 //active_gpr_id() and gpr_bram_address() yield identical encodings (see pp.19-22), so
@@ -3061,7 +3064,9 @@ wire            l_is_data_agu = idex_is_data_agu || ma_second_access_agu; //AGU-
 wire            br_spec_agu   = EARLY_TGT && (br_mode_agu == 2'd1 ||
                                  (br_mode_agu == 2'd2 &&  r_t_agu) ||
                                  (br_mode_agu == 2'd3 && !r_t_agu)) && (!idex_br_dslot_agu || ifid_valid_agu);
-wire            use_base_agu  = l_is_data_agu || br_spec_agu;          //i_USE_BASE: data EA / 2nd access / early target
+//The fetch has its own bus: this adder's sum is read for data (and an early target) only, so its base is never the
+//fetch's address (2026-12-25; the operand cache's RAMs read something harmless in the other clocks).
+wire            use_base_agu  = 1'b1;
 
 //Shared time-shared AGU (agu.sv) - the SINGLE address source for the L bus. On a data cycle
 //(l_is_data=1) i_USE_BASE=1 selects agu_base_q (EA base, or the held EA2/write addr while a 2nd
@@ -3080,7 +3085,7 @@ agu u_agu_d (
     .i_USE_BASE (use_base_agu                  ),  //1: EX/2nd base (MA) or early branch target; 0: fetch PC (IF)
     .i_EN_MODE  (((l_is_data_agu && !ma_second_pending_agu) || br_spec_agu) ? idex.agu_en_mode : 2'd0),  //ID-decoded gate; NULL on 2nd/fetch
     .i_R_T      (1'b0                          ),
-    .i_PC_INC   (fpc_lag_agu                   ),  //fetch PC lags the target by 2 (gated by !USE_BASE inside)
+    .i_PC_INC   (1'b0                          ),
     .o_ADDR     (ea_addr_sum                   )
 );
 
@@ -3110,11 +3115,11 @@ wire            l_is_data_idx = idex_is_data_idx || ma_second_access_idx;
 wire            br_spec_idx   = EARLY_TGT && (br_mode_idx == 2'd1 ||
                                  (br_mode_idx == 2'd2 &&  r_t_idx) ||
                                  (br_mode_idx == 2'd3 && !r_t_idx)) && (!idex_br_dslot_idx || ifid_valid_idx);
-wire            use_base_idx  = l_is_data_idx || br_spec_idx;
+wire            use_base_idx  = 1'b1;
 wire            agu_en_idx    = ((l_is_data_idx && !ma_second_pending_idx) || br_spec_idx) && idex.agu_en_mode[0];
 wire    [11:0]  agu_x_idx     = use_base_idx ? ea_base_idx : fetch_pc[11:0];
 wire    [11:0]  l_addr_idx    = agu_x_idx + (agu_en_idx ? ea_addend_idx :
-                                             {10'd0, fpc_lag_idx && !use_base_idx, 1'b0}); //lagging fetch PC +2
+                                             12'd0);
 
 `ifdef HS3_TEST
 // synthesis translate_off
@@ -3598,8 +3603,8 @@ localparam bit  FETCH_AHEAD    = 1'b1;
 `endif
 wire            ahead_ok       = FETCH_AHEAD && fetch_pending && !fetch_drop && !tgt_pend && !fetch_pending_pc[1] &&
                                  !bq_first && !bq_second && !arm_v;
-wire    [31:0]  fetch_pc_ahead = fetch_pc + (fpc_lag ? 32'd4 : 32'd2);    //= fetch_pc_eff + 2 (past the sibling)
-wire    [31:0]  bp_key    = bp_sel ? bp_tgt : ahead_ok ? fetch_pc_ahead : fetch_pc_eff; //the address a fetch fired now has (br_spec aside)
+wire    [31:0]  fetch_pc_ahead = fetch_pc + 32'd2;                       //(past the sibling)
+wire    [31:0]  bp_key    = bp_sel ? bp_tgt : ahead_ok ? fetch_pc_ahead : fetch_pc; //the address a fetch fired now has (br_spec aside)
 wire            bt_hit    = BPRED && bt_meta_q[10] && (bt_meta_q[7:0] == bp_key[17:10]);
 
 //A usable pair rides the live fetch response: the same-edge request fire MUST be
@@ -3659,21 +3664,17 @@ wire            pair_serve   = pair_ready && !i_REDIRECT_VALID && !wb_fault_kill
 wire            ifid_zero = i_REDIRECT_VALID || wb_fault_kill ||
                             (ifid_clr && !split_keep && !(tgt_pend && if_accept)) ||
                             (id_consume && !ifid_ld && !pair_serve);  //every '0 load of the IF/ID packet
-//fetch_pc: an UNTAGGED redirect loads the target (late path); a tagged redirect leaves it
-//alone (fetch_pc already lags behind the fetched target). An early-target fire loads the
-//target too and sets fpc_lag; a sequential fire / pair capture advances past the lag.
-wire            tgt_fire  = i_req_fire && br_spec;   //this edge's request is the EX branch's target
-wire            ahead_fire = i_req_fire && ahead_ok && !br_spec;   //a sequential fetch past a pair's sibling (fetch ahead)
-wire            fpc_ce    = i_REDIRECT_VALID || (redir_eff && !tgt_pend) || (i_req_fire && !bp_bogus) ||
-                            pair_take;                //capture (or fold) advances fetch_pc PAST the sibling
-wire            fpc_selbr = !tgt_pend && (redir_eff || tgt_fire); //fetch_pc source: branch target (over pc+2)
-//fetch_pc's next value, its late arm apart: an EX branch's target (redir_target, from the forwarded register) crosses
-//one 2:1 at the D pin; the rest (exception redirect, predicted target, sequential/ahead) is merged ahead of it.
-wire            fpc_br   = fpc_selbr && !i_REDIRECT_VALID && !pt_fire;
-(* keep *) wire [31:0] fpc_rest = i_REDIRECT_VALID ? i_REDIRECT_PC :
-                                  (pt_fire || bp_fire) ? (pt_fire ? pt_tgt : bp_tgt) :   //(pt_fire: from registers)
-                                  ahead_fire       ? fetch_pc_ahead + 32'd2 :   //fired sibling + 2: true next = its sibling
-                                                     fetch_pc_ahead;
+//fetch_pc's next value (fpc_s, see its declaration): an EX branch's target at its redirect, unless an exception or a
+//corrected target redirects; past a fetch that fired (past its sibling too for a fetch ahead, which asked for the
+//sibling's successor: true next = its own sibling); past the sibling when a pair is taken; or as it was.
+//(EARLY_TGT = 1 is not kept up here: a tagged target needed fetch_pc to stay on the target.)
+wire            tgt_fire  = i_req_fire && br_spec;   //this edge's request is the EX branch's target (EARLY_TGT)
+wire            fpc_go    = i_req_fire && !bp_bogus;
+wire            fpc_red   = i_REDIRECT_VALID || pt_fire;                 //(registers)
+wire            fpc_br    = redir_eff && !fpc_red;
+wire    [1:0]   fpc_s_nx  = {fpc_red || redir_eff || fpc_go, fpc_br || (pair_take && !fpc_red && !fpc_go)};
+wire    [31:0]  fpc_f_nx  = i_REDIRECT_VALID ? i_REDIRECT_PC : pt_fire ? pt_tgt :
+                            (bp_sel ? bp_tgt : fetch_pc) + ((ahead_ok && !bp_sel) ? 32'd4 : 32'd2);
 //An early target fired for the branch in EX while a predicted target was still to be asked for: the prediction
 //is dropped whole (flags and all), so the stream behind F is the sequential one again.
 wire            bp_cancel = tgt_fire && arm_v;
@@ -4822,11 +4823,12 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         fetch_drop      <= 1'b0;
         tgt_pend        <= 1'b0;
         tgt_open        <= 1'b0;
-        fpc_lag         <= 1'b0;
-        fpc_lag_agu     <= 1'b0;
-        fpc_lag_idx     <= 1'b0;
         fault_hold      <= 1'b0;
-        fetch_pc        <= RESET_PC;
+        fpc_s           <= 2'd0;
+        fpc_h           <= RESET_PC;
+        fpc_t           <= 32'd0;
+        fpc_f           <= 32'd0;
+        fpc_a           <= 32'd0;
         fpp_s           <= 1'b0;
         fpp_h           <= 32'd0;
         pair_ready      <= 1'b0;
@@ -5297,7 +5299,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         else if(ifid_ld)                                   fold_last_dbr <= pd_fetch.is_dbr && !fold_rsp;
         if(pair_capture) pair_pred <= bp_p2_ok;
         pair_s         <= pair_capture;
-        pair_pc_c      <= fetch_pc_eff;    //= the sibling's PC (see the rails invariant)
+        pair_pc_c      <= fetch_pc;    //= the sibling's PC (see the rails invariant)
         pair_inst_c    <= i_rsp_sib;
         pair_pd_c      <= pd_fetch_sib;
         pair_ptgt_c    <= bq_tgt;
@@ -5329,14 +5331,11 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             pair_pred <= 1'b0;
         end
 
-        if(fpc_ce)  fetch_pc <= fpc_br ? redir_target : fpc_rest;   //the EX branch's target (late, forwarded) last
-        //fpc_lag: set by an early-target fire (fetch_pc <= target = the address just
-        //fetched), cleared by any other fetch_pc load. Same CE as fetch_pc.
-        if(fpc_ce) begin
-            fpc_lag     <= !i_REDIRECT_VALID && ((tgt_fire && !tgt_pend) || (bp_fire && !fpc_selbr));
-            fpc_lag_agu <= !i_REDIRECT_VALID && ((tgt_fire && !tgt_pend) || (bp_fire && !fpc_selbr));
-            fpc_lag_idx <= !i_REDIRECT_VALID && ((tgt_fire && !tgt_pend) || (bp_fire && !fpc_selbr));
-        end
+        fpc_s <= fpc_s_nx;
+        fpc_t <= redir_target;                         //(forwarded, late)
+        fpc_f <= fpc_f_nx;
+        fpc_a <= fetch_pc_ahead;
+        fpc_h <= fetch_pc;
         if(fp_ce)   fetch_pending <= i_req_fire;
         fpp_s <= i_req_fire;                           //fetch_pending_pc <= bp_key on a fire
         fpp_c <= bp_key;                               //(an early target's PC is fetch_pc, see ifid.pc)
