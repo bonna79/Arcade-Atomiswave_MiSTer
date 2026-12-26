@@ -405,10 +405,13 @@ logic           ma_second_pending_agu; //the MAC/RMW second access is presenting
 //and flips fwd_dep_*; a longer-held consumer keeps reading the shadow. No live
 //cache/completion term enters any of these CEs, D-legs, or selects.
 fwd_lane_t      fwd_lane_a, fwd_lane_b, fwd_lane_st;    //EX-head patch source per port
-logic           fwd_wbsel_a, fwd_wbsel_b, fwd_wbsel_st; //REGISTERED "read the WB view" pick:
-                                                        //set at issue for a load release, or at
-                                                        //the producer's drain edge (exma_allow)
-                                                        //under a held consumer; self-holding
+//2026-12-26: a lane of these three turns to FWD_WB itself, set at issue for a load release or at the producer's drain
+//edge (exma_allow) under a held consumer; self-holding. So the operand's select is the two flip-flops of its lane (it was three, a gate
+//more). fwd_g1_*: the producer's word is the packet's gpr1_data.
+wire            fwd_wbsel_a  = fwd_lane_a  == FWD_WB;    //reads the WB view
+wire            fwd_wbsel_b  = fwd_lane_b  == FWD_WB;
+wire            fwd_wbsel_st = fwd_lane_st == FWD_WB;
+logic           fwd_g1_a, fwd_g1_b, fwd_g1_st;
 logic           fwd_dep_a, fwd_dep_b, fwd_dep_st;       //WB word deposited in the shadow
                                                         //(= wbsel one held-cycle later)
 logic   [31:0]  fwd_shadow_a, fwd_shadow_b, fwd_shadow_st; //deposited operand words
@@ -448,6 +451,8 @@ assign  gpr_read_address_b = (fold_rd_id && ifid.pd.need_a) ? fold_src_id :
 assign  gpr_read0_address  = ifid.pd.need_a ? gpr_read_address_a : fold_rd_id ? fold_src_id : gpr_read_address_b;
 assign  gpr_read1_address  = gpr_read_address_b;
 
+logic           fcq_we, fcq_t;       //an FCMP's T: due in the running T; the comparator's, taken every clock
+wire            wb_fcq = mawb.inst[15:12] == 4'hF && mawb.inst[3:1] == 3'b010;    //an FCMP in WB
 always_comb begin
     //ctrl_reg samples the registered WB packet on its own enabled edge.
     o_CTRL_WE  = wb_valid && !i_REDIRECT_VALID && !mawb.fault &&
@@ -457,8 +462,10 @@ always_comb begin
 
     o_SR_T_WE  = wb_valid && !i_REDIRECT_VALID && !mawb.fault &&
                  mawb.ctrl_dst == CTRL_NONE && mawb.t_we;
-    //a double FCMP's T is u_dpu's (dpu_t, held until the clock after its next start), not the packet's (2026-12-14)
-    o_SR_T     = mawb.inst[15:12] == 4'hF && mawb.inst[3:1] == 3'b010 && wb_pr ? dpu_t : mawb.t_data;
+    //a double FCMP's T is u_dpu's (dpu_t, held until the clock after its next start), not the packet's (2026-12-14); a
+    //single one's is fcq_t, taken from the comparator at the edge the FCMP leaves MA (2026-12-26)
+    o_SR_T     = !wb_fcq ? mawb.t_data :
+                 wb_pr ? dpu_t : fcq_t;
     o_SR_S_WE  = wb_valid && !i_REDIRECT_VALID && !mawb.fault &&
                  mawb.ctrl_dst == CTRL_NONE && mawb.s_we;
     o_SR_S     = mawb.s_data;
@@ -1977,8 +1984,8 @@ always_comb begin
         SIZE_WORD: id_mem_step = 32'd2;
         default:   id_mem_step = 32'd4;
     endcase
-    //Route the decoded operation to one of the four EX result units.
-    id_decode.alu_class = alu_class_of(id_decode.alu_op);
+    //Which adder's result EX takes, if any (MAC.L and MAC.W carry PASS_A).
+    id_decode.alu_class = id_decode.mem_op == MEM_MAC ? ALU_CLASS_MAC : alu_class_of(id_decode.alu_op);
 end
 
 
@@ -2669,28 +2676,7 @@ logic           r_s;                  //running SR.S register read by EX/MAC; la
 logic           ex_m, ex_q;           //newest visible SR.M/Q division state
 logic           r_m, r_q;             //running SR.M/Q registers read by EX/DIV1; latched at EX/MA
 
-//Four parallel DEU units; a 4-to-1 mux on alu_class drives the captured result.
-logic   [31:0]  arith_result;         //adder/subtractor group; shares one carry chain
-logic   [31:0]  logic_result;         //bitwise group
-logic   [31:0]  shift_result;         //constant shifts plus the SHAD/SHLD barrel shifter
-logic   [31:0]  misc_result;          //bypass and byte-steering group
-logic   [31:0]  alu_result;           //selected EX result captured into EX/MA
-
-//T candidates from each producing unit; the T selector picks the active one.
-logic           arith_t_we, arith_t_value; //carry, overflow, or zero from the adder
-logic           shift_t_we, shift_t_value; //bit shifted out of the shifter
-logic           ceu_t_we, ceu_t_value;     //compare and TST results
-logic           div_t_we, div_t_value;     //DIV initialization or step result
-logic           alu_t_we, alu_t_value;     //final SR.T update for this instruction
-logic   [32:0]  alu_wide;             //extra bit captures addition carry
-logic   [31:0]  div_result;            //DIV1 shifted add/subtract result
-logic   [32:0]  div_wide;              //carry or no-borrow from DIV1 carry chain
-logic   [32:0]  div_wide_t0, div_wide_t1; //duplicated DIV1 sums; area for late T mux
-logic   [32:0]  addc_wide_t0, addc_wide_t1; //duplicated ADDC sums; area for late T mux
-logic   [32:0]  subc_wide_t0, subc_wide_t1; //duplicated SUBC sums; area for late T mux
-logic   [32:0]  negc_wide_t0, negc_wide_t1; //duplicated NEGC sums; area for late T mux
 logic   [1:0]   div_mq_we, div_mq_data;//SR.M/Q updates from divide instructions
-logic           div_add, div_event;    //DIV1 operation direction and carry/borrow event
 
 logic   [31:0]  effective_addr;        //first byte address sent to MA
 logic   [31:0]  effective_addr_second; //second MAC.W/MAC.L byte address
@@ -2718,29 +2704,20 @@ dbus_req_pkt_t  early_bus_d_req;      //unified D request from u_ma_seq (EX or s
 logic           ma_flush;             //redirect or recognized WB fault clears the sequencer
 logic           ma_active;            //held MA packet may drive a second access
 logic   [31:0]  ma_capture_value;     //first-response value latched by the sequencer
-//SHAD/SHLD dynamic shifter; one logarithmic right barrel shared via bit reversal.
-logic   [4:0]   shdyn_amt;            //right-shift magnitude 0..31 driving the barrel
-logic           shdyn_left;           //Rm>=0 selects a left shift (reversed operand)
-logic           shdyn_fill;           //bit shifted in: sign for SHAD right, else zero
-logic           shdyn_full32;         //Rm<0 with Rm[4:0]==0 means a full 32-bit shift
-logic   [31:0]  shdyn_in;             //operand entering the right barrel, pre-reversed
-logic   [31:0]  shdyn_s0, shdyn_s1, shdyn_s2, shdyn_s3, shdyn_s4; //barrel stages
-logic   [31:0]  shdyn_shifted;        //barrel output before output reversal
-logic   [31:0]  shdyn_result;         //final SHAD/SHLD result in natural bit order
-//SHAD/SHLD in EX (alu_class follows alu_op: SHIFT): their result is only a GPR's, not PR's or a control register's
-//(alu_result's other load, pr_data, is read only under pr_we; a control write takes gpr0_data, never SHAD's)
+//SHAD/SHLD in EX: their result is only a GPR's, not PR's or a control register's
 wire            ex_dyn = idex.alu_op == ALU_SHAD || idex.alu_op == ALU_SHLD;
 
 //EX-head operand patch - the registered forward lanes replace the old ID-mux LIVE
 //legs (the ex_result ALU tail and the ld_word aligner).
 //WB-view leg per port: the producer's word read from the registered mawb packet on
 //its one live cycle (lane FWD_WB at issue = load release; or a G0/G1 producer that
-//drained under a held consumer - fwd_wbsel_* REGISTERS that decision at the drain
-//edge), then from the deposited shadow. Selects are single FFs and the data legs
+//drained under a held consumer - the lane turns to FWD_WB at the drain edge),
+//then from the deposited shadow. Selects are single FFs and the data legs
 //are FFs, so the hot G0/G1/idex legs cross ONE 4:1 level and the WB leg two.
-wire    [31:0]  fwd_mawb_word_a  = fwd_lane_a  == FWD_EXMA_G1 ? mawb.gpr1_data : mawb.gpr0_data;
-wire    [31:0]  fwd_mawb_word_b  = fwd_lane_b  == FWD_EXMA_G1 ? mawb.gpr1_data : mawb.gpr0_data;
-wire    [31:0]  fwd_mawb_word_st = fwd_lane_st == FWD_EXMA_G1 ? mawb.gpr1_data : mawb.gpr0_data;
+fwd_lane_t      fwd_lane_a_d, fwd_lane_b_d, fwd_lane_st_d;   //the lanes of the next clock (g_lane_rail, below)
+wire    [31:0]  fwd_mawb_word_a  = fwd_g1_a  ? mawb.gpr1_data : mawb.gpr0_data;
+wire    [31:0]  fwd_mawb_word_b  = fwd_g1_b  ? mawb.gpr1_data : mawb.gpr0_data;
+wire    [31:0]  fwd_mawb_word_st = fwd_g1_st ? mawb.gpr1_data : mawb.gpr0_data;
 wire    [31:0]  fwd_wb_a  = fwd_dep_a  ? fwd_shadow_a  : fwd_mawb_word_a;
 wire    [31:0]  fwd_wb_b  = fwd_dep_b  ? fwd_shadow_b  : fwd_mawb_word_b;
 wire    [31:0]  fwd_wb_st = fwd_dep_st ? fwd_shadow_st : fwd_mawb_word_st;
@@ -2756,19 +2733,19 @@ wire    [11:0]  agu_wb_a_idx = fwd_dep_a_idx ? fwd_shadow_a[11:0] :
 wire    [11:0]  agu_wb_b_idx = fwd_dep_b_idx ? fwd_shadow_b[11:0] :
                               (fwd_lane_b_idx == FWD_EXMA_G1 ? mawb.gpr1_data[11:0] : mawb.gpr0_data[11:0]);
 always_comb begin
-    case(fwd_wbsel_a ? FWD_WB : fwd_lane_a)
+    case(fwd_lane_a)
         FWD_EXMA_G0: ex_a = exma.gpr0_data;      //producer result, one stage ahead
         FWD_EXMA_G1: ex_a = exma.gpr1_data;      //producer address update
         FWD_WB:      ex_a = fwd_wb_a;            //mawb word / deposited shadow
         default:     ex_a = idex.src_a_value;    //ID-resolved operand
     endcase
-    case(fwd_wbsel_b ? FWD_WB : fwd_lane_b)
+    case(fwd_lane_b)
         FWD_EXMA_G0: ex_b = exma.gpr0_data;
         FWD_EXMA_G1: ex_b = exma.gpr1_data;
         FWD_WB:      ex_b = fwd_wb_b;
         default:     ex_b = idex.src_b_value;
     endcase
-    case(fwd_wbsel_st ? FWD_WB : fwd_lane_st)
+    case(fwd_lane_st)
         FWD_EXMA_G0: ex_store = exma.gpr0_data;
         FWD_EXMA_G1: ex_store = exma.gpr1_data;
         FWD_WB:      ex_store = fwd_wb_st;
@@ -2800,39 +2777,28 @@ always_comb begin
     ex_m = r_m;
     ex_q = r_q;
 
-    div_result  = ex_a;
-    div_add     = ex_q ^ ex_m;
-    div_wide_t0 = div_add ? {1'b0, ex_a[30:0], 1'b0} + {1'b0, ex_b} :
-                            {1'b0, ex_a[30:0], 1'b0} + {1'b0, ~ex_b} + 33'd1;
-    div_wide_t1 = div_add ? {1'b0, ex_a[30:0], 1'b1} + {1'b0, ex_b} :
-                            {1'b0, ex_a[30:0], 1'b1} + {1'b0, ~ex_b} + 33'd1;
-    div_wide    = ex_t ? div_wide_t1 : div_wide_t0;
-    div_event   = div_add ? div_wide[32] : !div_wide[32];
+end
+
+//DIV1's step, one carry chain: {Rn[30:0], T} plus Rm (Q != M) or minus it. Its T is Q' == M.
+wire            div_sub  = ex_q ~^ ex_m;
+wire    [33:0]  div_w    = {1'b0, ex_a[30:0], ex_t, 1'b1} + {1'b0, ex_b ^ {32{div_sub}}, div_sub};
+wire            div_step = idex.div_op == DIV_STEP;
+always_comb begin
     div_mq_we   = 2'b00;
     div_mq_data = {ex_m, ex_q};
-    div_t_we    = 1'b0;
-    div_t_value = ex_t;
-
     case(idex.div_op)
         DIV_INIT_UNSIGNED: begin
             div_mq_we   = 2'b11;
             div_mq_data = 2'b00;
-            div_t_we    = 1'b1;
-            div_t_value = 1'b0;
         end
         DIV_INIT_SIGNED: begin
             div_mq_we   = 2'b11;
             div_mq_data = {ex_b[31], ex_a[31]};
-            div_t_we    = 1'b1;
-            div_t_value = ex_b[31] ^ ex_a[31];
         end
         DIV_STEP: begin
-            div_result     = div_wide[31:0];
             div_mq_we      = 2'b01;
             //Manual p.174 captures Q from Rn[31] before shifting Rn.
-            div_mq_data[0] = div_event ^ ex_a[31] ^ ex_m;
-            div_t_we       = 1'b1;
-            div_t_value    = div_mq_data[0] == ex_m;
+            div_mq_data[0] = div_w[33] ^ div_sub ^ ex_a[31] ^ ex_m;
         end
         default: begin end
     endcase
@@ -2844,220 +2810,225 @@ always_comb begin
     ex_s = r_s;
 end
 
+//EX's result and T (2026-12-26). The worst paths of the CPU ran from a forwarded operand into exma.gpr0_data: through
+//SHAD/SHLD's shifter (reversed, shifted right in five steps, reversed again), or an adder of a dozen behind the case of
+//its operation, the class select and two selects more. Now each result bit has the shifter in its last gate and the
+//adders in the one before it (alu_other).
+//
+//The adder: x + y + carry in, one chain for all of them. y is Rm, ~Rm, 0 with Rn inverted (NEG, NEGC: -Rm comes on
+//the a side) or -1 (DT); the 34th bit is the carry out.
+wire            ad_sub   = idex.alu_op == ALU_SUB || idex.alu_op == ALU_SUBC || idex.alu_op == ALU_SUBV;
+wire            ad_neg   = idex.alu_op == ALU_NEG || idex.alu_op == ALU_NEGC;
+wire    [1:0]   ad_m     = {ad_neg || idex.alu_op == ALU_DT, ad_sub || idex.alu_op == ALU_DT};
+wire            ad_t     = idex.alu_op == ALU_ADDC || idex.alu_op == ALU_SUBC || idex.alu_op == ALU_NEGC;
+wire            ad_v     = idex.alu_op == ALU_ADDV || idex.alu_op == ALU_SUBV;
+wire            ad_ci    = (ad_t && ex_t) ^ (ad_sub || ad_neg);
+wire    [31:0]  ad_x     = ex_a ^ {32{ad_m == 2'b10}};
+wire    [31:0]  ad_y     = (ex_b & {32{!ad_m[1]}}) ^ {32{ad_m[0]}};
+wire    [33:0]  ad_w     = {1'b0, ad_x, 1'b1} + {1'b0, ad_y, ad_ci};
+//T: carry, borrow; or the signed overflow
+wire            arith_t_value = ad_v ? !(ex_a[31] ^ ex_b[31] ^ ad_sub) && (ex_a[31] ^ ad_w[32])
+                                : ad_w[33] ^ (ad_sub || ad_neg);
+
+//SHAD/SHLD: both directions are one rotation to the left by Rm[4:0] (right by 32 - Rm[4:0] when Rm < 0). A left shift by
+//n keeps bits n and up of it, a right one the bits below n (none when n is 0: the shift by 32); the others take the
+//fill, SHAD's sign on the way right.
+logic   [31:0]  rot_1, rot_2;         //rotated by Rm[1:0], and by Rm[3:2]
+logic   [31:0]  sh_ge;                //bit i: i >= Rm[4:0]
 always_comb begin
-    //ARITH unit: the ADD/SUB family, NEG, and DT all reuse one carry chain.
-    //ADDC/SUBC/NEGC fold SR.T into the carry; ADDV/SUBV detect signed overflow.
-    arith_result  = ex_a + ex_b;
-    arith_t_we    = 1'b0;
-    arith_t_value = 1'b0;
-    alu_wide      = 33'd0;
-    addc_wide_t0  = {1'b0, ex_a} + {1'b0, ex_b};
-    addc_wide_t1  = {1'b0, ex_a} + {1'b0, ex_b} + 33'd1;
-    subc_wide_t0  = {1'b0, ex_a} + {1'b0, ~ex_b} + 33'd1;
-    subc_wide_t1  = {1'b0, ex_a} + {1'b0, ~ex_b};
-    negc_wide_t0  = {1'b0, 32'd0} + {1'b0, ~ex_a} + 33'd1;
-    negc_wide_t1  = {1'b0, 32'd0} + {1'b0, ~ex_a};
+    for(int i = 0; i < 32; i++) begin
+        case(ex_b[1:0])
+            2'd0:    rot_1[i] = ex_a[i];
+            2'd1:    rot_1[i] = ex_a[(i + 31) % 32];
+            2'd2:    rot_1[i] = ex_a[(i + 30) % 32];
+            default: rot_1[i] = ex_a[(i + 29) % 32];
+        endcase
+        sh_ge[i] = 1'b0;
+        for(int j = 0; j <= i; j++) if(ex_b[4:0] == j[4:0]) sh_ge[i] = 1'b1;
+    end
+end
+always_comb begin
+    for(int i = 0; i < 32; i++)
+        case(ex_b[3:2])
+            2'd0:    rot_2[i] = rot_1[i];
+            2'd1:    rot_2[i] = rot_1[(i + 28) % 32];
+            2'd2:    rot_2[i] = rot_1[(i + 24) % 32];
+            default: rot_2[i] = rot_1[(i + 20) % 32];
+        endcase
+end
+wire            sh_fill  = idex.alu_op == ALU_SHAD && ex_b[31] && ex_a[31];
+
+//Everything else: ORed from terms that are 0 unless their operation is in EX. rl_t: the truth table of a gate of Rn and
+//Rm, {~a~b, ~ab, a~b, ab}, for the logic operations and the moves (an operation not named here passes Rn).
+logic   [3:0]   rl_hi, rl_mid, rl_lo;         //bits 31:16, 15:8, 7:0
+always_comb begin
     case(idex.alu_op)
-        ALU_ADD: arith_result = ex_a + ex_b;
-        ALU_ADDC: begin
-            //The 33rd sum bit becomes T; see ADDC in manual table 2.7.
-            alu_wide      = ex_t ? addc_wide_t1 : addc_wide_t0;
-            arith_result  = alu_wide[31:0];
-            arith_t_we    = 1'b1;
-            arith_t_value = alu_wide[32];
-        end
-        ALU_ADDV: begin
-            arith_result  = ex_a + ex_b;
-            arith_t_we    = 1'b1;
-            arith_t_value = (~(ex_a[31] ^ ex_b[31])) & (ex_a[31] ^ arith_result[31]);
-        end
-        ALU_SUB: arith_result = ex_a - ex_b;
-        ALU_SUBC: begin
-            alu_wide      = ex_t ? subc_wide_t1 : subc_wide_t0;
-            arith_result  = alu_wide[31:0];
-            arith_t_we    = 1'b1;
-            arith_t_value = !alu_wide[32];
-        end
-        ALU_SUBV: begin
-            arith_result  = ex_a - ex_b;
-            arith_t_we    = 1'b1;
-            arith_t_value = (ex_a[31] ^ ex_b[31]) & (ex_a[31] ^ arith_result[31]);
-        end
-        ALU_NEG:  arith_result = 32'd0 - ex_a;
-        ALU_NEGC: begin
-            alu_wide      = ex_t ? negc_wide_t1 : negc_wide_t0;
-            arith_result  = alu_wide[31:0];
-            arith_t_we    = 1'b1;
-            arith_t_value = ex_a != 32'd0 || ex_t;
-        end
-        ALU_DT: begin
-            arith_result  = ex_a - 32'd1;
-            arith_t_we    = 1'b1;
-            arith_t_value = arith_result == 32'd0;
-        end
-        ALU_DIV1: arith_result = div_result;
-        default: arith_result = ex_a + ex_b;
+        ALU_AND:            rl_lo = 4'b0001;
+        ALU_OR:             rl_lo = 4'b0111;
+        ALU_XOR:            rl_lo = 4'b0110;
+        ALU_NOT:            rl_lo = 4'b1100;
+        ALU_PASS_B:         rl_lo = 4'b0101;
+        ALU_MOVT, ALU_SWAP_B, ALU_SWAP_W, ALU_XTRCT, ALU_SHLL, ALU_SHLR, ALU_SHAR, ALU_ROTL, ALU_ROTR, ALU_ROTCL, ALU_ROTCR,
+        ALU_SHLL2, ALU_SHLL8, ALU_SHLL16, ALU_SHLR2, ALU_SHLR8, ALU_SHLR16, ALU_SHAD, ALU_SHLD:
+                            rl_lo = 4'b0000;
+        default:            rl_lo = 4'b0011;
     endcase
+    rl_mid = (idex.alu_op == ALU_EXTU_B || idex.alu_op == ALU_EXTS_B) ? 4'b0000 : rl_lo;
+    rl_hi  = (idex.alu_op == ALU_EXTU_W || idex.alu_op == ALU_EXTS_W) ? 4'b0000 :
+             idex.alu_op == ALU_SWAP_B ? 4'b0011 : rl_mid;
 end
+wire            rs_l1    = idex.alu_op == ALU_SHLL || idex.alu_op == ALU_ROTL || idex.alu_op == ALU_ROTCL;
+wire            rs_r1    = idex.alu_op == ALU_SHLR || idex.alu_op == ALU_SHAR || idex.alu_op == ALU_ROTR ||
+                           idex.alu_op == ALU_ROTCR;
+wire            rs_l2    = idex.alu_op == ALU_SHLL2;
+wire            rs_r2    = idex.alu_op == ALU_SHLR2;
+wire            rs_l8    = idex.alu_op == ALU_SHLL8;
+wire            rs_r8    = idex.alu_op == ALU_SHLR8;
+wire            rs_l8m   = rs_l8 || idex.alu_op == ALU_SWAP_B;            //into bits 15:8
+wire            rs_r8l   = rs_r8 || idex.alu_op == ALU_SWAP_B;            //into bits 7:0
+wire            rs_l16   = idex.alu_op == ALU_SHLL16 || idex.alu_op == ALU_SWAP_W;
+wire            rs_r16   = idex.alu_op == ALU_SHLR16 || idex.alu_op == ALU_SWAP_W || idex.alu_op == ALU_XTRCT;
+wire            rs_xt    = idex.alu_op == ALU_XTRCT;
+wire            rs_b31   = (idex.alu_op == ALU_SHAR && ex_a[31]) || (idex.alu_op == ALU_ROTR && ex_a[0]) ||
+                           (idex.alu_op == ALU_ROTCR && ex_t);
+wire            rs_b0    = (idex.alu_op == ALU_ROTL && ex_a[31]) ||
+                           ((idex.alu_op == ALU_ROTCL || idex.alu_op == ALU_MOVT) && ex_t);
+wire            rx_b     = idex.alu_op == ALU_EXTS_B && ex_a[7];
+wire            rx_w     = rx_b || (idex.alu_op == ALU_EXTS_W && ex_a[15]);
+function automatic logic [31:0] tt_ab(input logic [31:0] a, input logic [31:0] b, input logic [3:0] t);
+    tt_ab = ({32{t[0]}} & a & b) | ({32{t[1]}} & a & ~b) | ({32{t[2]}} & ~a & b) | ({32{t[3]}} & ~a & ~b);
+endfunction
+wire    [31:0]  rt_hi    = tt_ab(ex_a, ex_b, rl_hi);
+wire    [31:0]  rt_mid   = tt_ab(ex_a, ex_b, rl_mid);
+wire    [31:0]  rt_lo    = tt_ab(ex_a, ex_b, rl_lo);
+wire    [31:0]  alu_rest =
+    {rt_hi[31:16], rt_mid[15:8], rt_lo[7:0]} |
+    ({32{rs_l1}} & {ex_a[30:0], 1'b0}) | ({32{rs_r1}} & {1'b0, ex_a[31:1]}) | ({32{rs_l2}} & {ex_a[29:0], 2'd0}) |
+    ({32{rs_r2}} & {2'd0, ex_a[31:2]}) |
+    ({{16{rs_l8}}, {16{rs_l8m}}} & {ex_a[23:0], 8'd0}) | ({{24{rs_r8}}, {8{rs_r8l}}} & {8'd0, ex_a[31:8]}) |
+    {({16{rs_l16}} & ex_a[15:0]) | ({16{rs_xt}} & ex_b[15:0]), {16{rs_r16}} & ex_a[31:16]} |
+    {{16{rx_w}}, {8{rx_b}}, 8'd0} | {rs_b31, 30'd0, rs_b0} | {32{sh_fill}};
 
+//alu_other: every result but SHAD/SHLD's kept bits. Kept, so that the shifter stays in the last gate alone.
+(* keep *) wire [31:0] alu_other = idex.alu_class == ALU_CLASS_SUM ? ad_w[32:1] :
+                                  idex.alu_class == ALU_CLASS_DIV ? div_w[32:1] :
+                                  idex.alu_class == ALU_CLASS_MAC ? address_update : alu_rest;
+wire    [31:0]  sh_keep  = sh_ge ^ {32{ex_b[31]}};
+wire    [31:0]  sh_rot   = ex_b[4] ? {rot_2[15:0], rot_2[31:16]} : rot_2;
+wire    [31:0]  ex_gpr0  = ({32{ex_dyn}} & sh_keep & sh_rot) | (~({32{ex_dyn}} & sh_keep) & alu_other);
+
+//EX's T as the running T takes it (2026-12-05). The magnitude compares, CMP/PZ and CMP/PL (against 0) are the carry of
+//one chain (t_mag): Rn - Rm, less one for a "greater than"; a signed compare is the unsigned one with both signs turned
+//over. The register's input chooses it last (r_t_d). Every other T from EX is t_ex_rest; the adder's late ones aside.
+wire            cmp_z    = idex.alu_op == ALU_CMP_PZ || idex.alu_op == ALU_CMP_PL;
+wire            cmp_gt   = idex.alu_op == ALU_CMP_HI || idex.alu_op == ALU_CMP_GT || idex.alu_op == ALU_CMP_PL;
+wire            cmp_sgn  = idex.alu_op == ALU_CMP_GE || idex.alu_op == ALU_CMP_GT || cmp_z;
+wire            cmp_mag  = idex.alu_op == ALU_CMP_HS || idex.alu_op == ALU_CMP_HI || cmp_sgn;
+wire    [31:0]  cmp_y    = ~(ex_b & {32{!cmp_z}});
+wire    [33:0]  cmp_w    = {1'b0, ex_a[31] ^ cmp_sgn, ex_a[30:0], 1'b1} +
+                           {1'b0, cmp_y[31] ^ cmp_sgn, cmp_y[30:0], !cmp_gt};
+(* keep *) wire t_mag    = cmp_w[33];
+//TST, CMP/EQ, CMP/STR, DT: 32 bits against 0, each its own difference
+wire            zt_xor   = idex.alu_op == ALU_CMP_EQ || idex.alu_op == ALU_CMP_STR;
+wire            zt_and   = idex.alu_op == ALU_TST;
+wire            zt_use   = zt_xor || zt_and || idex.alu_op == ALU_DT;
+wire    [31:0]  zt_d     = zt_xor ? ex_a ^ ex_b : zt_and ? ex_a & ex_b : {ex_a[31:1], !ex_a[0]};
+wire    [3:0]   zt_b     = {zt_d[31:24] == 8'd0, zt_d[23:16] == 8'd0, zt_d[15:8] == 8'd0, zt_d[7:0] == 8'd0};
+wire            zt_t     = idex.alu_op == ALU_CMP_STR ? |zt_b : &zt_b;
+//the fixed shifts' bit out, DIV0S, DIV0U; the decode's own
+wire            te_31    = idex.alu_op == ALU_SHLL || idex.alu_op == ALU_ROTL || idex.alu_op == ALU_ROTCL;
+wire            te_0     = idex.alu_op == ALU_SHLR || idex.alu_op == ALU_SHAR || idex.alu_op == ALU_ROTR ||
+                           idex.alu_op == ALU_ROTCR;
+//T written: SETT/CLRT, or the operation's
+wire            alu_t_we = idex.t_write_decode || idex.div_op != DIV_NONE || ar_late || cmp_mag || zt_use || te_31 || te_0;
+wire            t_early  = te_31 ? ex_a[31] : te_0 ? ex_a[0] :
+                           idex.div_op == DIV_INIT_SIGNED ? ex_a[31] ^ ex_b[31] :
+                           idex.div_op != DIV_INIT_UNSIGNED && idex.t_decode_value;
+(* keep *) wire t_ex_rest = div_step ? !(div_w[33] ^ div_sub ^ ex_a[31]) : zt_use ? zt_t : t_early;
+wire            t_ex     = cmp_mag ? t_mag : t_ex_rest;
+
+// synthesis translate_off
+//The results as the manual has them, one line each (what the units above replaced), against EX's every clock.
+logic   [32:0]  ref_w;
+logic   [31:0]  ref_alu;
+logic           ref_t_we, ref_t;
+wire    [4:0]   ref_n = ex_b[4:0];
 always_comb begin
-    //LOGIC unit: each bitwise op is one 6-LUT deep with no carry chain.
+    ref_alu  = ex_a;
+    ref_w    = 33'd0;
+    ref_t_we = idex.t_write_decode;
+    ref_t    = idex.t_decode_value;
+    if(idex.div_op != DIV_NONE) begin
+        ref_t_we = 1'b1;
+        ref_t    = idex.div_op == DIV_INIT_SIGNED && (ex_a[31] ^ ex_b[31]);
+    end
     case(idex.alu_op)
-        ALU_OR:  logic_result = ex_a | ex_b;
-        ALU_XOR: logic_result = ex_a ^ ex_b;
-        ALU_NOT: logic_result = ~ex_a;
-        default: logic_result = ex_a & ex_b; //ALU_AND
-    endcase
-end
-
-/*
-    SHAD/SHLD dynamic shifter. A naive case infers four separate 32-bit barrels
-    (<<<, >>>, <<, >>) and muxes them, the dominant EX critical path. Instead one
-    logarithmic right barrel serves every case: left shifts feed the bit-reversed
-    operand and reverse the result, so only five 2:1 mux stages sit on the path.
-    Negative Rm right-shifts by magnitude (~Rm[4:0]+1); Rm<0 with Rm[4:0]==0 is a
-    full 32-bit shift producing pure fill. See software manual pp.244 (SHAD), 248.
-*/
-always_comb begin
-    shdyn_left   = ~ex_b[31];                       //Rm>=0 selects a left shift
-    shdyn_full32 = ex_b[31] & (ex_b[4:0] == 5'd0);  //Rm<0, low bits zero -> shift by 32
-    shdyn_amt    = ex_b[31] ? ((~ex_b[4:0]) + 5'd1) : ex_b[4:0];
-    //SHAD right shift fills the sign bit; left shifts and SHLD always fill zero.
-    shdyn_fill   = (idex.alu_op == ALU_SHAD) & ex_b[31] & ex_a[31];
-
-    //Left shifts reuse the right barrel by reversing the operand into it.
-    shdyn_in = shdyn_left ? shift_reverse32(ex_a) : ex_a;
-
-    shdyn_s0 = shdyn_amt[0] ? {{1{shdyn_fill}},  shdyn_in[31:1]}  : shdyn_in;
-    shdyn_s1 = shdyn_amt[1] ? {{2{shdyn_fill}},  shdyn_s0[31:2]}  : shdyn_s0;
-    shdyn_s2 = shdyn_amt[2] ? {{4{shdyn_fill}},  shdyn_s1[31:4]}  : shdyn_s1;
-    shdyn_s3 = shdyn_amt[3] ? {{8{shdyn_fill}},  shdyn_s2[31:8]}  : shdyn_s2;
-    shdyn_s4 = shdyn_amt[4] ? {{16{shdyn_fill}}, shdyn_s3[31:16]} : shdyn_s3;
-
-    shdyn_shifted = shdyn_full32 ? {32{shdyn_fill}} : shdyn_s4;
-    //Reverse left-shift results back to natural order; right shifts pass through.
-    shdyn_result  = shdyn_left ? shift_reverse32(shdyn_shifted) : shdyn_shifted;
-end
-
-always_comb begin
-    //SHIFT unit: constant shifts are wiring; only SHAD/SHLD need the barrel
-    //shifter, computed once above and selected here for both directions.
-    shift_t_we    = 1'b0;
-    shift_t_value = 1'b0;
-    case(idex.alu_op)
-        ALU_SHLL:  begin shift_result = {ex_a[30:0], 1'b0};     shift_t_we = 1'b1; shift_t_value = ex_a[31]; end
-        ALU_SHLR:  begin shift_result = {1'b0, ex_a[31:1]};     shift_t_we = 1'b1; shift_t_value = ex_a[0];  end
-        ALU_SHAR:  begin shift_result = {ex_a[31], ex_a[31:1]}; shift_t_we = 1'b1; shift_t_value = ex_a[0];  end
-        ALU_ROTL:  begin shift_result = {ex_a[30:0], ex_a[31]}; shift_t_we = 1'b1; shift_t_value = ex_a[31]; end
-        ALU_ROTR:  begin shift_result = {ex_a[0], ex_a[31:1]};  shift_t_we = 1'b1; shift_t_value = ex_a[0];  end
-        ALU_ROTCL: begin shift_result = {ex_a[30:0], ex_t};     shift_t_we = 1'b1; shift_t_value = ex_a[31]; end
-        ALU_ROTCR: begin shift_result = {ex_t, ex_a[31:1]};     shift_t_we = 1'b1; shift_t_value = ex_a[0];  end
-        ALU_SHLL2:       shift_result = ex_a << 2;
-        ALU_SHLL8:       shift_result = ex_a << 8;
-        ALU_SHLL16:      shift_result = ex_a << 16;
-        ALU_SHLR2:       shift_result = ex_a >> 2;
-        ALU_SHLR8:       shift_result = ex_a >> 8;
-        ALU_SHLR16:      shift_result = ex_a >> 16;
-        //SHAD/SHLD: the barrel's result (shdyn_result) joins at EX/MA's own select instead (ex_dyn, at ex_result),
-        //one LUT before the register rather than this case, the class select and MAC's (2026-12-04, build b's
-        //forwarded operand -> shifter -> exma.gpr0_data path); the value here is never written for them
-        default:         shift_result = ex_a;
-    endcase
-end
-
-always_comb begin
-    //MISC unit: bypass, MOVT, sign/zero extension, byte/word swap, and extract.
-    case(idex.alu_op)
-        ALU_PASS_B: misc_result = ex_b;
-        ALU_MOVT:   misc_result = {31'd0, ex_t};
-        ALU_EXTU_B: misc_result = {24'd0, ex_a[7:0]};
-        ALU_EXTU_W: misc_result = {16'd0, ex_a[15:0]};
-        ALU_EXTS_B: misc_result = {{24{ex_a[7]}}, ex_a[7:0]};
-        ALU_EXTS_W: misc_result = {{16{ex_a[15]}}, ex_a[15:0]};
-        ALU_SWAP_B: misc_result = {ex_a[31:16], ex_a[7:0], ex_a[15:8]};
-        ALU_SWAP_W: misc_result = {ex_a[15:0], ex_a[31:16]};
-        ALU_XTRCT:  misc_result = {ex_b[15:0], ex_a[31:16]};
-        default:    misc_result = ex_a; //ALU_PASS_A and operand-A default
-    endcase
-end
-
-always_comb begin
-    //CEU: condition evaluation produces SR.T only and writes no register result.
-    //CMP_STR sets T when any byte pair matches; TST tests a bitwise AND for zero.
-    ceu_t_we    = 1'b0;
-    ceu_t_value = 1'b0;
-    case(idex.alu_op)
-        ALU_TST:     begin ceu_t_we = 1'b1; ceu_t_value = (ex_a & ex_b) == 32'd0; end
-        ALU_CMP_EQ:  begin ceu_t_we = 1'b1; ceu_t_value = ex_a == ex_b; end
-        ALU_CMP_HS:  begin ceu_t_we = 1'b1; ceu_t_value = ex_a >= ex_b; end
-        ALU_CMP_GE:  begin ceu_t_we = 1'b1; ceu_t_value = $signed(ex_a) >= $signed(ex_b); end
-        ALU_CMP_HI:  begin ceu_t_we = 1'b1; ceu_t_value = ex_a > ex_b; end
-        ALU_CMP_GT:  begin ceu_t_we = 1'b1; ceu_t_value = $signed(ex_a) > $signed(ex_b); end
-        ALU_CMP_PZ:  begin ceu_t_we = 1'b1; ceu_t_value = !ex_a[31]; end
-        ALU_CMP_PL:  begin ceu_t_we = 1'b1; ceu_t_value = !ex_a[31] && ex_a != 32'd0; end
+        ALU_ADD:    ref_alu = ex_a + ex_b;
+        ALU_ADDC:   begin ref_w = {1'b0, ex_a} + {1'b0, ex_b} + {32'd0, ex_t}; ref_alu = ref_w[31:0]; ref_t_we = 1'b1; ref_t = ref_w[32]; end
+        ALU_ADDV:   begin ref_alu = ex_a + ex_b; ref_t_we = 1'b1; ref_t = ex_a[31] == ex_b[31] && ref_alu[31] != ex_a[31]; end
+        ALU_SUB:    ref_alu = ex_a - ex_b;
+        ALU_SUBC:   begin ref_w = {1'b0, ex_a} - {1'b0, ex_b} - {32'd0, ex_t}; ref_alu = ref_w[31:0]; ref_t_we = 1'b1; ref_t = ref_w[32]; end
+        ALU_SUBV:   begin ref_alu = ex_a - ex_b; ref_t_we = 1'b1; ref_t = ex_a[31] != ex_b[31] && ref_alu[31] != ex_a[31]; end
+        ALU_NEG:    ref_alu = 32'd0 - ex_a;
+        ALU_NEGC:   begin ref_alu = 32'd0 - ex_a - {31'd0, ex_t}; ref_t_we = 1'b1; ref_t = ex_a != 32'd0 || ex_t; end
+        ALU_DT:     begin ref_alu = ex_a - 32'd1; ref_t_we = 1'b1; ref_t = ref_alu == 32'd0; end
+        ALU_DIV1:   begin
+            ref_w   = ex_q == ex_m ? {1'b0, ex_a[30:0], ex_t} - {1'b0, ex_b} : {1'b0, ex_a[30:0], ex_t} + {1'b0, ex_b};
+            ref_alu = ref_w[31:0];
+            ref_t   = (ref_w[32] ^ ex_a[31] ^ ex_m) == ex_m;
+        end
+        ALU_AND:    ref_alu = ex_a & ex_b;
+        ALU_OR:     ref_alu = ex_a | ex_b;
+        ALU_XOR:    ref_alu = ex_a ^ ex_b;
+        ALU_NOT:    ref_alu = ~ex_a;
+        ALU_PASS_B: ref_alu = ex_b;
+        ALU_MOVT:   ref_alu = {31'd0, ex_t};
+        ALU_EXTU_B: ref_alu = {24'd0, ex_a[7:0]};
+        ALU_EXTU_W: ref_alu = {16'd0, ex_a[15:0]};
+        ALU_EXTS_B: ref_alu = {{24{ex_a[7]}}, ex_a[7:0]};
+        ALU_EXTS_W: ref_alu = {{16{ex_a[15]}}, ex_a[15:0]};
+        ALU_SWAP_B: ref_alu = {ex_a[31:16], ex_a[7:0], ex_a[15:8]};
+        ALU_SWAP_W: ref_alu = {ex_a[15:0], ex_a[31:16]};
+        ALU_XTRCT:  ref_alu = {ex_b[15:0], ex_a[31:16]};
+        ALU_SHLL:   begin ref_alu = {ex_a[30:0], 1'b0};     ref_t_we = 1'b1; ref_t = ex_a[31]; end
+        ALU_SHLR:   begin ref_alu = {1'b0, ex_a[31:1]};     ref_t_we = 1'b1; ref_t = ex_a[0];  end
+        ALU_SHAR:   begin ref_alu = {ex_a[31], ex_a[31:1]}; ref_t_we = 1'b1; ref_t = ex_a[0];  end
+        ALU_ROTL:   begin ref_alu = {ex_a[30:0], ex_a[31]}; ref_t_we = 1'b1; ref_t = ex_a[31]; end
+        ALU_ROTR:   begin ref_alu = {ex_a[0], ex_a[31:1]};  ref_t_we = 1'b1; ref_t = ex_a[0];  end
+        ALU_ROTCL:  begin ref_alu = {ex_a[30:0], ex_t};     ref_t_we = 1'b1; ref_t = ex_a[31]; end
+        ALU_ROTCR:  begin ref_alu = {ex_t, ex_a[31:1]};     ref_t_we = 1'b1; ref_t = ex_a[0];  end
+        ALU_SHLL2:  ref_alu = ex_a << 2;
+        ALU_SHLL8:  ref_alu = ex_a << 8;
+        ALU_SHLL16: ref_alu = ex_a << 16;
+        ALU_SHLR2:  ref_alu = ex_a >> 2;
+        ALU_SHLR8:  ref_alu = ex_a >> 8;
+        ALU_SHLR16: ref_alu = ex_a >> 16;
+        ALU_SHAD:   if(!ex_b[31]) ref_alu = ex_a << ref_n; else ref_alu = $signed(ex_a) >>> (6'd32 - {1'b0, ref_n});
+        ALU_SHLD:   if(!ex_b[31]) ref_alu = ex_a << ref_n; else ref_alu = ex_a >> (6'd32 - {1'b0, ref_n});
+        ALU_TST:    begin ref_t_we = 1'b1; ref_t = (ex_a & ex_b) == 32'd0; end
+        ALU_CMP_EQ: begin ref_t_we = 1'b1; ref_t = ex_a == ex_b; end
+        ALU_CMP_HS: begin ref_t_we = 1'b1; ref_t = ex_a >= ex_b; end
+        ALU_CMP_GE: begin ref_t_we = 1'b1; ref_t = $signed(ex_a) >= $signed(ex_b); end
+        ALU_CMP_HI: begin ref_t_we = 1'b1; ref_t = ex_a > ex_b; end
+        ALU_CMP_GT: begin ref_t_we = 1'b1; ref_t = $signed(ex_a) > $signed(ex_b); end
+        ALU_CMP_PZ: begin ref_t_we = 1'b1; ref_t = !ex_a[31]; end
+        ALU_CMP_PL: begin ref_t_we = 1'b1; ref_t = !ex_a[31] && ex_a != 32'd0; end
         ALU_CMP_STR: begin
-            ceu_t_we    = 1'b1;
-            ceu_t_value = (ex_a[31:24] == ex_b[31:24]) || (ex_a[23:16] == ex_b[23:16]) ||
-                          (ex_a[15:8] == ex_b[15:8]) || (ex_a[7:0] == ex_b[7:0]);
+            ref_t_we = 1'b1;
+            ref_t    = ex_a[31:24] == ex_b[31:24] || ex_a[23:16] == ex_b[23:16] ||
+                       ex_a[15:8] == ex_b[15:8] || ex_a[7:0] == ex_b[7:0];
         end
         default: begin end
     endcase
 end
-
-always_comb begin
-    //Final 4-to-1 result mux; alu_class is the two-bit selector decoded in ID.
-    //Four 32-bit inputs and two selects map to one 6-LUT per result bit.
-    case(idex.alu_class)
-        ALU_CLASS_ARITH: alu_result = arith_result;
-        ALU_CLASS_LOGIC: alu_result = logic_result;
-        ALU_CLASS_SHIFT: alu_result = shift_result;
-        default:         alu_result = misc_result;
-    endcase
+always_ff @(posedge i_CLK) if(i_RST_n && cen && idex.valid) begin
+    if(ex_gpr0 !== (idex.mem_op == MEM_MAC ? address_update : ref_alu))
+        $fatal(1, "EX's result %08x, not %08x: alu_op=%0d a=%08x b=%08x t=%b", ex_gpr0, ref_alu, idex.alu_op, ex_a, ex_b, ex_t);
+    if(alu_t_we !== ref_t_we || (ar_late ? arith_t_value : ref_t_we ? t_ex : ref_t) !== ref_t)
+        $fatal(1, "EX's T: we %b/%b, late %b %b, %b, not %b: alu_op=%0d a=%08x b=%08x", alu_t_we, ref_t_we, ar_late, arith_t_value,
+               t_ex, ref_t, idex.alu_op, ex_a, ex_b);
 end
-
-always_comb begin
-    //T selector: SETT/CLRT from decode, otherwise the active unit's flag.
-    //Exactly one source asserts its write enable for any given instruction.
-    alu_t_we = idex.t_write_decode | arith_t_we | shift_t_we | ceu_t_we | div_t_we;
-    if(arith_t_we)      alu_t_value = arith_t_value;
-    else if(shift_t_we) alu_t_value = shift_t_value;
-    else if(ceu_t_we)   alu_t_value = ceu_t_value;
-    else if(div_t_we)   alu_t_value = div_t_value;
-    else                alu_t_value = idex.t_decode_value;
-end
-
-//EX's T as the running T takes it (2026-12-05). Build p's worst CPU paths ran from a forwarded operand through a
-//CMP/HS, HI, GE or GT, the CEU's case and the selector above into r_t: five gates after the comparison. The four
-//magnitude compares come here from two subtractions on the carry chain (the borrow of a - b is a < b, of b - a is
-//a > b, unsigned; a signed compare is the unsigned one turned over when the signs differ) and one gate (t_mag), which
-//the register's input chooses last (r_t_d). Every other T from EX (t_ex_rest) is the selector above with the CEU's
-//other compares (ceu_rest). alu_t_value stays as the reference the simulation checks t_ex against.
-wire    [32:0]  cmp_ab  = {1'b0, ex_a} - {1'b0, ex_b};
-wire    [32:0]  cmp_ba  = {1'b0, ex_b} - {1'b0, ex_a};
-wire            cmp_mag = idex.alu_op == ALU_CMP_HS || idex.alu_op == ALU_CMP_HI ||
-                          idex.alu_op == ALU_CMP_GE || idex.alu_op == ALU_CMP_GT;
-wire            cmp_gt  = idex.alu_op == ALU_CMP_HI || idex.alu_op == ALU_CMP_GT;
-wire            cmp_sgn = idex.alu_op == ALU_CMP_GE || idex.alu_op == ALU_CMP_GT;
-(* keep *) wire t_mag   = (cmp_gt ? cmp_ba[32] : !cmp_ab[32]) ^ (cmp_sgn && (ex_a[31] ^ ex_b[31]));
-logic           ceu_rest, t_ex_rest_c;
-always_comb begin
-    case(idex.alu_op)
-        ALU_TST:     ceu_rest = (ex_a & ex_b) == 32'd0;
-        ALU_CMP_EQ:  ceu_rest = ex_a == ex_b;
-        ALU_CMP_PZ:  ceu_rest = !ex_a[31];
-        ALU_CMP_PL:  ceu_rest = !ex_a[31] && ex_a != 32'd0;
-        ALU_CMP_STR: ceu_rest = (ex_a[31:24] == ex_b[31:24]) || (ex_a[23:16] == ex_b[23:16]) ||
-                                (ex_a[15:8] == ex_b[15:8]) || (ex_a[7:0] == ex_b[7:0]);
-        default:     ceu_rest = 1'b0;
-    endcase
-    if(arith_t_we && !ar_late) t_ex_rest_c = ex_a == 32'd1;     //(only DT's is not late: a - 1 is 0)
-    else if(shift_t_we) t_ex_rest_c = shift_t_value;
-    else if(ceu_t_we)   t_ex_rest_c = ceu_rest;
-    else if(div_t_we)   t_ex_rest_c = div_t_value;
-    else                t_ex_rest_c = idex.t_decode_value;
-end
-(* keep *) wire t_ex_rest = t_ex_rest_c;
-wire            t_ex    = cmp_mag ? t_mag : t_ex_rest;
+// synthesis translate_on
 
 always_comb begin
     //Address modes implement manual table 2.2, pp.28-31.
@@ -3339,10 +3310,10 @@ wire            pq_spc = ifid_ptgt == i_SPC[31:1];
 wire            pq_imm = ifid_ptgt == idex.immediate[31:1];
 logic           pq_a, pred_eq;
 always_comb begin
-    case(fwd_wbsel_a ? FWD_WB : fwd_lane_a)     //ex_a's own pick
+    case(fwd_lane_a)     //ex_a's own pick
         FWD_EXMA_G0: pq_a = pq_x0;
         FWD_EXMA_G1: pq_a = pq_x1;
-        FWD_WB:      pq_a = fwd_dep_a ? pq_sh : (fwd_lane_a == FWD_EXMA_G1 ? pq_m1 : pq_m0);
+        FWD_WB:      pq_a = fwd_dep_a ? pq_sh : (fwd_g1_a ? pq_m1 : pq_m0);
         default:     pq_a = pq_src;
     endcase
     case(idex.branch_op)
@@ -3416,7 +3387,7 @@ always_comb begin
     ex_result.delay_slot    = idex.delay_slot;
     ex_result.gpr0_we       = idex.gpr0_we;
     ex_result.gpr0_dst      = idex.gpr0_dst;
-    ex_result.gpr0_data     = idex.mem_op == MEM_MAC ? address_update : ex_dyn ? shdyn_result : alu_result;
+    ex_result.gpr0_data     = ex_gpr0;
     ex_result.gpr1_we       = idex.gpr1_we;
     ex_result.gpr1_dst      = idex.gpr1_dst;
     ex_result.gpr1_data     = idex.mem_op == MEM_MAC ? address_update_second : idex.fold ? fold_value : address_update;
@@ -3451,7 +3422,7 @@ always_comb begin
     ex_result.s_data        = idex.s_decode_value;
     ex_result.mq_we         = div_mq_we;
     ex_result.mq_data       = div_mq_data;
-    ex_result.fpu_op        = idex.fpu_op;     //SH-4 port; data rides gpr0_data (alu_result / load)
+    ex_result.fpu_op        = idex.fpu_op;     //SH-4 port; data rides gpr0_data (EX's result / load)
     ex_result.fpu_dst       = idex.fpu_dst;
     ex_result.fpu_wm        = fpu_wmask(idex.fpu_op, idex.fpu_dst);
     ex_result.event_trapa   = idex.event_trapa;
@@ -3518,74 +3489,77 @@ end
     p.25. Stores also wait for acknowledgement before retirement.
 */
 
-logic   [31:0]  load_value;
-logic   [7:0]   selected_byte; //addressed byte from the returned longword
 logic   [31:0]  memory_read_addr;
-logic   [7:0]   sel_byte_hit, sel_byte_miss;  //per-source addressed byte
-logic   [15:0]  sel_word_hit, sel_word_miss;  //per-source addressed halfword
 logic   [31:0]  load_hit,     load_miss;      //per-source aligned/extended load word
 
-//DUAL ALIGNER: lane-select + sign-extend computed ONCE PER SOURCE (the CEN_n-late cache
-//hit word and the CEN_p-early registered miss word), and the hit select re-applied at the
-//END. Every aligner select (address low bits, size, sign) is an early registered field,
-//so the late word crosses the same two mux levels the early word does - in parallel -
-//instead of stacking the cache 2:1 UNDER the aligner. Boolean-identical: the aligner is
+//DUAL ALIGNER: lane-select + sign-extend computed ONCE PER SOURCE (the cache hit word and
+//the early registered miss word), and the hit select re-applied at the END. Every aligner
+//select (address low bits, size) is an early registered field. Boolean-identical: the aligner is
 //pure per-bit muxing, so align(hit ? A : B) == hit ? align(A) : align(B).
-function automatic logic [7:0] pick_byte(input logic [31:0] w, input logic [1:0] a);
-    case(a)
-        2'd0: pick_byte = BIG_ENDIAN ? w[31:24] : w[7:0];
-        2'd1: pick_byte = BIG_ENDIAN ? w[23:16] : w[15:8];
-        2'd2: pick_byte = BIG_ENDIAN ? w[15:8]  : w[23:16];
-        default: pick_byte = BIG_ENDIAN ? w[7:0] : w[31:24];
+//2026-12-26: the low byte is one of the word's four (a longword's own, a halfword's low one), the sign one of their four
+//top bits, by two bits each made here; a halfword or a byte is always sign-extended (p.25). A load reads at
+//exma.mem_addr alone: MAC's second address has its own aligner below.
+wire            ld_byte   = exma.mem_size == SIZE_BYTE;
+wire            ld_word   = exma.mem_size == SIZE_WORD;
+wire            ld_hw_hi  = BIG_ENDIAN ^ exma.mem_addr[1];                     //the halfword in bits 31:16
+wire    [1:0]   ld_lane   = ld_byte ? exma.mem_addr[1:0] ^ {2{BIG_ENDIAN}} : {ld_word && ld_hw_hi, 1'b0};
+wire    [1:0]   ld_slane  = {ld_hw_hi, ld_byte ? ld_lane[0] : 1'b1};
+function automatic logic pick_lane(input logic [3:0] b, input logic [1:0] l);
+    case(l)
+        2'd0:    pick_lane = b[0];
+        2'd1:    pick_lane = b[1];
+        2'd2:    pick_lane = b[2];
+        default: pick_lane = b[3];
     endcase
 endfunction
-
-function automatic logic [15:0] pick_word(input logic [31:0] w, input logic a1);
-    pick_word = (BIG_ENDIAN ^ a1) ? w[31:16] : w[15:0];
-endfunction
-
-function automatic logic [31:0] ld_extend(
-    input logic [31:0] w,       //full source word
-    input logic [7:0]  b,       //its addressed byte
-    input logic [15:0] h,       //its addressed halfword
-    input mem_size_t   sz,
-    input logic        sgn
-);
-    //SH register loads sign-extend byte and word operands; see p.25.
-    case(sz)
-        SIZE_BYTE: ld_extend = sgn ? {{24{b[7]}},  b} : {24'd0, b};
-        SIZE_WORD: ld_extend = sgn ? {{16{h[15]}}, h} : {16'd0, h};
-        default:   ld_extend = w;
-    endcase
+function automatic logic [31:0] ld_align(input logic [31:0] w, input logic [1:0] lane, input logic [1:0] slane,
+                                         input logic is_b, input logic is_w);
+    logic sgn;
+    begin
+        sgn = pick_lane({w[31], w[23], w[15], w[7]}, slane);
+        for(int i = 0; i < 8; i++) ld_align[i] = pick_lane({w[24+i], w[16+i], w[8+i], w[i]}, lane);
+        ld_align[15:8]  = is_b ? {8{sgn}} : lane[1] ? w[31:24] : w[15:8];
+        ld_align[31:16] = (is_b || is_w) ? {16{sgn}} : w[31:16];
+    end
 endfunction
 
 always_comb begin
     memory_read_addr = exma.mem_op == MEM_MAC && ma_second_access ?
                        exma.mem_addr_second : exma.mem_addr;
-    //Address bits select lanes differently for big-endian and little-endian memory.
-    sel_byte_hit  = pick_byte(L_BUS.rsp_rdata_hit,  memory_read_addr[1:0]);
-    sel_byte_miss = pick_byte(L_BUS.rsp_rdata_miss, memory_read_addr[1:0]);
-    sel_word_hit  = pick_word(L_BUS.rsp_rdata_hit,  memory_read_addr[1]);
-    sel_word_miss = pick_word(L_BUS.rsp_rdata_miss, memory_read_addr[1]);
-    load_hit  = ld_extend(L_BUS.rsp_rdata_hit,  sel_byte_hit,  sel_word_hit,
-                          exma.mem_size, exma.load_signed);
-    load_miss = ld_extend(L_BUS.rsp_rdata_miss, sel_byte_miss, sel_word_miss,
-                          exma.mem_size, exma.load_signed);
-    load_value    = L_BUS.rsp_hit_d ? load_hit     : load_miss;
-    selected_byte = L_BUS.rsp_hit_d ? sel_byte_hit : sel_byte_miss;
+    load_hit  = ld_align(L_BUS.rsp_rdata_hit,  ld_lane, ld_slane, ld_byte, ld_word);
+    load_miss = ld_align(L_BUS.rsp_rdata_miss, ld_lane, ld_slane, ld_byte, ld_word);
 end
 
-//MAC-leg twin of load_value, word/long ONLY: MAC.W/MAC.L never issue byte reads, so the
-//shared aligner's byte-extend stage is unreachable on this leg (= load_value whenever
-//exma.mem_op==MEM_MAC, the only condition both consumers test). keep hands the fitter a
-//copy it can place at the DSP columns (fit8: byp_q/bram_addr -> dsp_b, 13/20 top paths).
-wire    [15:0]  mac_word_sel = L_BUS.rsp_hit_d ? sel_word_hit : sel_word_miss;
-(* keep *) wire [31:0] mac_load_value =
-    exma.mem_size == SIZE_WORD ? 
-                         (exma.load_signed ? 
-                             {{16{mac_word_sel[15]}}, mac_word_sel} : 
-                              {16'd0, mac_word_sel}) : 
-                         (L_BUS.rsp_hit_d ? L_BUS.rsp_rdata_hit : L_BUS.rsp_rdata_miss);
+//MAC.W/MAC.L's operand: a halfword (always signed) or a longword, at the first address or the second.
+wire            mac_w     = exma.mem_size == SIZE_WORD;
+wire            mac_hw_hi = mac_w && (BIG_ENDIAN ^ (ma_second_access ? exma.mem_addr_second[1] : exma.mem_addr[1]));
+function automatic logic [31:0] mac_align(input logic [31:0] w, input logic hi, input logic is_w);
+    mac_align = {is_w ? {16{hi ? w[31] : w[15]}} : w[31:16], hi ? w[31:16] : w[15:0]};
+endfunction
+wire    [31:0]  mac_hit   = mac_align(L_BUS.rsp_rdata_hit,  mac_hw_hi, mac_w);
+wire    [31:0]  mac_miss  = mac_align(L_BUS.rsp_rdata_miss, mac_hw_hi, mac_w);
+wire    [31:0]  mac_load_value = L_BUS.rsp_hit_d ? mac_hit : mac_miss;
+//the multiplier's operand but for the cache's word, which the hit picks at the register (mac_operand_b); kept, so it does
+(* keep *) wire [31:0] mac_b_early = exma.mem_op == MEM_MAC ? mac_miss : exma.mac_b;
+
+// synthesis translate_off
+//the aligners against the manual's words (section 2.2)
+wire    [31:0]  ref_ldw = L_BUS.rsp_hit_d ? L_BUS.rsp_rdata_hit : L_BUS.rsp_rdata_miss;
+wire    [31:0]  ref_ldr = BIG_ENDIAN ? ref_ldw << {memory_read_addr[1:0], 3'd0}      //the addressed byte at the top
+                                     : {ref_ldw[7:0], ref_ldw[15:8], ref_ldw[23:16], ref_ldw[31:24]} << {memory_read_addr[1:0], 3'd0};
+wire    [15:0]  ref_ldh = BIG_ENDIAN ? ref_ldr[31:16] : {ref_ldr[23:16], ref_ldr[31:24]};
+wire    [31:0]  ref_ldv = exma.mem_size == SIZE_BYTE ? {{24{ref_ldr[31]}}, ref_ldr[31:24]} :
+                          exma.mem_size == SIZE_WORD ? {{16{ref_ldh[15]}}, ref_ldh} : ref_ldw;
+always_ff @(posedge i_CLK) if(i_RST_n && cen && exma.valid && !exma.fault && L_BUS.rsp_valid) begin
+    if(exma.mem_op == MEM_LOAD && (!exma.load_signed || (L_BUS.rsp_hit_d ? load_hit : load_miss) !== ref_ldv))
+        $fatal(1, "load value %08x of %08x at %0d, size %0d", ref_ldv, ref_ldw, exma.mem_addr[1:0], exma.mem_size);
+    if(exma.mem_op == MEM_MAC && (!exma.load_signed || exma.mem_size == SIZE_BYTE || mac_load_value !== ref_ldv ||
+                                  mac_operand_b !== ref_ldv))
+        $fatal(1, "MAC operand %08x of %08x, size %0d", ref_ldv, ref_ldw, exma.mem_size);
+    if(exma.mem_op == MEM_RMW && !ma_second_access && ma_capture_value !== {24'd0, ref_ldr[31:24]})
+        $fatal(1, "RMW byte %02x of %08x at %0d, size %0d", ma_capture_value, ref_ldw, exma.mem_addr[1:0], exma.mem_size);
+end
+// synthesis translate_on
 
 //MA sequencer: owns the second-access phase and builds the one D request. The
 //first access of every memory op is the EX primary (ex_req); the sequencer issues
@@ -3595,7 +3569,8 @@ wire    [15:0]  mac_word_sel = L_BUS.rsp_hit_d ? sel_word_hit : sel_word_miss;
 (* keep *) wire wb_kill_ma = wb_valid && mawb.fault;
 assign  ma_flush         = i_REDIRECT_VALID || wb_kill_ma;
 assign  ma_active        = exma.valid && !exma.fault && !fault_hold && !wb_kill_ma;
-assign  ma_capture_value = exma.mem_op == MEM_MAC ? mac_load_value : {24'd0, selected_byte};
+assign  ma_capture_value = exma.mem_op == MEM_MAC ? mac_load_value :
+                           {24'd0, L_BUS.rsp_hit_d ? load_hit[7:0] : load_miss[7:0]};     //a byte RMW's
 
 ma_seq #(.BIG_ENDIAN(BIG_ENDIAN)) u_ma_seq (
     .i_CLK          (i_CLK                ),
@@ -4175,6 +4150,15 @@ assign  o_INT_NEXT_PC = arch_next_pc;
 //former o_I_REQ_RAW cold-accept sideband died with the cache's reqn machinery (the single
 //clock accepts live - accept and fire are the same edge decision, no phase race remains).
 
+//WB's word: the cache's, which the hit picks at the register; else the early ones (ma_gpr0_early), kept apart for that.
+(* keep *) logic [31:0] ma_gpr0_early;
+always_comb begin
+    if(exma.mem_op == MEM_LOAD)        ma_gpr0_early = load_miss;
+    else if(exma.fpu_op != FOP_ARITH)  ma_gpr0_early = exma.gpr0_data;
+    else ma_gpr0_early = ma_dbl ? dpu_res[31:0] : fpu_res;
+end
+wire    [31:0]  ma_gpr0 = (L_BUS.rsp_hit_d && exma.mem_op == MEM_LOAD) ? load_hit : ma_gpr0_early;
+
 always_comb begin
     //MA substitutes formatted load data, then copies all other pending commit fields.
     ma_result = '0;
@@ -4191,13 +4175,11 @@ always_comb begin
     ma_result.mem_done      = exma.valid && !exma.fault && exma.mem_op != MEM_NONE;
     ma_result.gpr0_we       = exma.gpr0_we;
     ma_result.gpr0_dst      = exma.gpr0_dst;
-    ma_result.gpr0_data     = exma.mem_op == MEM_LOAD ? load_value : exma.gpr0_data;
+    ma_result.gpr0_data     = ma_gpr0;     //the load word, an FPU result, or EX's
     ma_result.gpr1_we       = exma.gpr1_we;
     ma_result.gpr1_dst      = exma.gpr1_dst;
     ma_result.gpr1_data     = exma.gpr1_data;
     ma_result.mac_cmd       = exma.mac_cmd;
-    ma_result.mac_a         = exma.mem_op == MEM_LOAD ? load_value : exma.mac_a;
-    ma_result.mac_b         = exma.mac_b;
     ma_result.mac_saturate  = exma.mac_saturate;
     //PR/ctrl memory sources are LDS.L / LDC.L ONLY (longword, manual sec 6: no .B/.W memory
     //forms), so the raw response word == load_value here - skipping the byte/word aligner
@@ -4218,14 +4200,11 @@ always_comb begin
     ma_result.fschg         = exma.fschg;
     //SH-4 port: FPU arithmetic leaves MA with its result (the done clock completes MA)
     if(exma.fpu_op == FOP_ARITH) begin
-        ma_result.gpr0_data = fpu_res;
         if(fpu_is_fcmp(exma.inst)) begin
             ma_result.fpu_op = FOP_NONE;
-            ma_result.t_we   = 1'b1;
-            ma_result.t_data = fcmp_t;
+            ma_result.t_we   = 1'b1;     //(its T: fcq_t in WB, a double's dpu_t)
         end
         else if(ma_dbl) begin                                //double precision: FTRC's FPUL, the others' pair
-            ma_result.gpr0_data = dpu_res[31:0];
             ma_result.fpu_op    = ma_dtrc ? FOP_DATA : FOP_INT;
         end
         else if(fpu_bg_op) ma_result.fpu_op = FOP_NONE;     //the result comes from the background
@@ -4694,7 +4673,7 @@ assign  mac_capture  = exma.valid && !exma.fault && mac_dsp_operation &&
                         (ma_second_access && data_response && !d_rsp_fault));
 assign  mac_start     = mac_armed;
 assign  mac_operand_a = exma.mem_op == MEM_MAC ? ma_first_value : exma.mac_a;
-assign  mac_operand_b = exma.mem_op == MEM_MAC ? mac_load_value : exma.mac_b;
+assign  mac_operand_b = (L_BUS.rsp_hit_d && exma.mem_op == MEM_MAC) ? mac_hit : mac_b_early;
 
 assign  mac_commit = !i_REDIRECT_VALID && wb_valid && !mawb.fault &&
                      mawb.mac_cmd != MAC_NONE;
@@ -4714,7 +4693,7 @@ mac_dsp u_mac_dsp (
     .i_WORD                 (dsp_word                                       ),
     .i_SIGNED               (dsp_signed                                     ),
     .i_SATURATE             (dsp_sat                                        ),
-    .i_LOAD_DATA            (mawb.mac_a                                     ),
+    .i_LOAD_DATA            (mawb.gpr0_data                                 ),
     .i_A                    (dsp_a                                          ),
     .i_B                    (dsp_b                                          ),
     .o_DONE                 (mac_dsp_done                                   ),
@@ -4770,9 +4749,9 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         fwd_lane_b_agu      <= FWD_NONE;
         fwd_lane_a_idx      <= FWD_NONE;
         fwd_lane_b_idx      <= FWD_NONE;
-        fwd_wbsel_a         <= 1'b0;
-        fwd_wbsel_b         <= 1'b0;
-        fwd_wbsel_st        <= 1'b0;
+        fwd_g1_a            <= 1'b0;
+        fwd_g1_b            <= 1'b0;
+        fwd_g1_st           <= 1'b0;
         fwd_wbsel_a_agu     <= 1'b0;
         fwd_wbsel_b_agu     <= 1'b0;
         fwd_wbsel_a_idx     <= 1'b0;
@@ -5007,9 +4986,9 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             fwd_lane_b_agu<= FWD_NONE;
             fwd_lane_a_idx<= FWD_NONE;
             fwd_lane_b_idx<= FWD_NONE;
-            fwd_wbsel_a   <= 1'b0;
-            fwd_wbsel_b   <= 1'b0;
-            fwd_wbsel_st  <= 1'b0;
+            fwd_g1_a      <= 1'b0;
+            fwd_g1_b      <= 1'b0;
+            fwd_g1_st     <= 1'b0;
             fwd_wbsel_a_agu <= 1'b0;
             fwd_wbsel_b_agu <= 1'b0;
             fwd_wbsel_a_idx <= 1'b0;
@@ -5084,14 +5063,13 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 end
             end
 
-            //MA/WB is a real stage register; WB commits the previous packet.
-            if(ma_complete) begin
-                mawb       <= ma_result;
-                mawb.valid <= exma.valid;
-            end
-            else begin
-                mawb <= '0;
-            end
+            //MA/WB is a real stage register; WB commits the previous packet. It loads every clock (2026-12-26): while MA
+            //waits the packet is empty, its valid and register writes clear, and nobody reads the rest of it. So the
+            //operand cache's hit (ma_complete) reaches three flip-flops, not the clear of 300.
+            mawb         <= ma_result;
+            mawb.valid   <= ma_complete && exma.valid;
+            mawb.gpr0_we <= ma_complete && ma_result.gpr0_we;
+            mawb.gpr1_we <= ma_complete && ma_result.gpr1_we;
 
             //EX/MA advances after non-memory work or a completed memory response.
             //EX/MA uses exma_allow as a direct clock-enable and loads ex_result
@@ -5245,28 +5223,27 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                                                            : exma.mem_addr)
                                            : id_src_a_value;
 
-            //EX-head forward state. Lanes latch at issue. fwd_wbsel_* REGISTERS the
-            //"read the WB view" pick so the operand/AGU mux selects are single FFs:
+            //EX-head forward state. Lanes latch at issue; FWD_WB, the WB view, is
             //set at issue for a load release (id_lane == FWD_WB), or at the
             //producer's drain edge (exma_allow under a held consumer; self-holds).
             //The shadow captures the mawb word on the first wbsel cycle (reg->reg,
             //CE from FFs only); fwd_dep_* = wbsel one held-cycle later flips the
             //fold from the one-live-cycle mawb word to the parked shadow. The deep
             //idex_allow/exma_allow cones ride ONLY these 1-bit Ds.
+            fwd_lane_a      <= fwd_lane_a_d;        //(id_lane_* at issue, else FWD_WB at the drain edge)
+            fwd_lane_b      <= fwd_lane_b_d;
+            fwd_lane_st     <= fwd_lane_st_d;
             if(!fwd_dep_a  && fwd_wbsel_a ) fwd_shadow_a  <= fwd_mawb_word_a;
             if(!fwd_dep_b  && fwd_wbsel_b ) fwd_shadow_b  <= fwd_mawb_word_b;
             if(!fwd_dep_st && fwd_wbsel_st) fwd_shadow_st <= fwd_mawb_word_st;
             if(idex_allow) begin
-                fwd_lane_a      <= id_lane_a;
-                fwd_lane_b      <= id_lane_b;
-                fwd_lane_st     <= id_lane_st;
+                fwd_g1_a        <= id_lane_a  == FWD_EXMA_G1;
+                fwd_g1_b        <= id_lane_b  == FWD_EXMA_G1;
+                fwd_g1_st       <= id_lane_st == FWD_EXMA_G1;
                 fwd_lane_a_agu  <= id_lane_a;
                 fwd_lane_b_agu  <= id_lane_b;
                 fwd_lane_a_idx  <= id_lane_a;
                 fwd_lane_b_idx  <= id_lane_b;
-                fwd_wbsel_a     <= id_lane_a  == FWD_WB;
-                fwd_wbsel_b     <= id_lane_b  == FWD_WB;
-                fwd_wbsel_st    <= id_lane_st == FWD_WB;
                 fwd_wbsel_a_agu <= id_lane_a  == FWD_WB;
                 fwd_wbsel_b_agu <= id_lane_b  == FWD_WB;
                 fwd_wbsel_a_idx <= id_lane_a  == FWD_WB;
@@ -5280,12 +5257,9 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 fwd_dep_b_idx   <= 1'b0;
             end
             else begin
-                //held consumer: the drain edge switches the port to the WB view
-                if(fwd_lane_a  != FWD_NONE && exma_allow) begin
-                    fwd_wbsel_a <= 1'b1; fwd_wbsel_a_agu <= 1'b1; fwd_wbsel_a_idx <= 1'b1; end
-                if(fwd_lane_b  != FWD_NONE && exma_allow) begin
-                    fwd_wbsel_b <= 1'b1; fwd_wbsel_b_agu <= 1'b1; fwd_wbsel_b_idx <= 1'b1; end
-                if(fwd_lane_st != FWD_NONE && exma_allow) fwd_wbsel_st <= 1'b1;
+                //held consumer: the drain edge switches the port to the WB view (the lanes themselves: fwd_lane_*_d)
+                if(fwd_lane_a  != FWD_NONE && exma_allow) begin fwd_wbsel_a_agu <= 1'b1; fwd_wbsel_a_idx <= 1'b1; end
+                if(fwd_lane_b  != FWD_NONE && exma_allow) begin fwd_wbsel_b_agu <= 1'b1; fwd_wbsel_b_idx <= 1'b1; end
                 if(fwd_wbsel_a ) begin fwd_dep_a  <= 1'b1; fwd_dep_a_agu <= 1'b1; fwd_dep_a_idx <= 1'b1; end
                 if(fwd_wbsel_b ) begin fwd_dep_b  <= 1'b1; fwd_dep_b_agu <= 1'b1; fwd_dep_b_idx <= 1'b1; end
                 if(fwd_wbsel_st) fwd_dep_st <= 1'b1;
@@ -5309,9 +5283,9 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 fwd_lane_b_agu<= FWD_NONE;
                 fwd_lane_a_idx<= FWD_NONE;
                 fwd_lane_b_idx<= FWD_NONE;
-                fwd_wbsel_a   <= 1'b0;
-                fwd_wbsel_b   <= 1'b0;
-                fwd_wbsel_st  <= 1'b0;
+                fwd_g1_a      <= 1'b0;
+                fwd_g1_b      <= 1'b0;
+                fwd_g1_st     <= 1'b0;
                 fwd_wbsel_a_agu <= 1'b0;
                 fwd_wbsel_b_agu <= 1'b0;
                 fwd_wbsel_a_idx <= 1'b0;
@@ -5482,6 +5456,32 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
     end end
 end
 
+//The forward lanes (2026-12-26): latched at issue (idex_allow); a held one turns to FWD_WB when its producer leaves MA
+//(exma_allow). The two late inputs of both, the completion in MA and the cache's ready, pick among the four values made
+//from the early terms, in one gate at the register.
+logic   [1:0]   rl_lane_a [0:3], rl_lane_b [0:3], rl_lane_st [0:3];
+genvar g_ln;
+generate for(g_ln = 0; g_ln < 4; g_ln = g_ln + 1) begin : g_lane_rail
+    localparam MC = (g_ln >= 2), ACC = (g_ln % 2 == 1);    //{ma_complete, ex_d_ready}
+    wire exma_allow_n = !exma.valid || MC;
+    wire idex_allow_n = !idex.valid || (exma_allow_n && !ex_dbr_wait && (!early_d_req_wait || ACC));
+    assign rl_lane_a[g_ln]  = idex_allow_n ? id_lane_a  : (exma_allow_n && fwd_lane_a  != FWD_NONE) ? FWD_WB : fwd_lane_a;
+    assign rl_lane_b[g_ln]  = idex_allow_n ? id_lane_b  : (exma_allow_n && fwd_lane_b  != FWD_NONE) ? FWD_WB : fwd_lane_b;
+    assign rl_lane_st[g_ln] = idex_allow_n ? id_lane_st : (exma_allow_n && fwd_lane_st != FWD_NONE) ? FWD_WB : fwd_lane_st;
+end endgenerate
+wire    [1:0]   lane_late = {ma_complete, ex_d_ready};
+assign  fwd_lane_a_d   = fwd_lane_t'(rl_lane_a[lane_late]);
+assign  fwd_lane_b_d   = fwd_lane_t'(rl_lane_b[lane_late]);
+assign  fwd_lane_st_d  = fwd_lane_t'(rl_lane_st[lane_late]);
+// synthesis translate_off
+//against idex_allow and exma_allow themselves
+always_ff @(posedge i_CLK) if(i_RST_n && cen &&
+       (fwd_lane_a_d  !== (idex_allow ? id_lane_a  : (fwd_lane_a  != FWD_NONE && exma_allow) ? FWD_WB : fwd_lane_a) ||
+        fwd_lane_b_d  !== (idex_allow ? id_lane_b  : (fwd_lane_b  != FWD_NONE && exma_allow) ? FWD_WB : fwd_lane_b) ||
+        fwd_lane_st_d !== (idex_allow ? id_lane_st : (fwd_lane_st != FWD_NONE && exma_allow) ? FWD_WB : fwd_lane_st)))
+    $fatal(1, "a forward lane differs from the original: %0d %0d %0d", fwd_lane_a_d, fwd_lane_b_d, fwd_lane_st_d);
+// synthesis translate_on
+
 //Running SR.T (r_t, and its copies for the branch's AGU and index clusters). Each leaving instruction deposits its T
 //at its own boundary so the next EX reads r_t as a plain register (no forward), and it holds across bubbles. A drained
 //pipeline (nothing in MA/WB) resyncs to the committed SR.T; ALU/compare T is known leaving EX; byte-RMW and FCMP T only
@@ -5507,7 +5507,6 @@ wire            rmw_t    = exma.byte_op == BYTE_TST ? (ma_first_value[7:0] & exm
 //reader sees the difference: one waits in ID while the FCMP is in EX or MA (id_hazard_early), so it reaches EX a
 //clock after the FCMP leaves MA at the soonest, when the deposit is in. A newer writer wins over the late deposit: EX's
 //T at the edge the FCMP leaves (fcq_we not set), or any writer of the clock after (redirect, RTE, EX, MA's RMW).
-logic           fcq_we, fcq_t;
 logic           arq_we, arq_t;     //the adder's T due (ar_late), a clock after it left EX
 //
 //THE ADVANCE RAILS (from the NAOMI core's int_pipe, 2026-12-05 there; ported 2026-12-15 with this core's late FCMP
@@ -5599,10 +5598,10 @@ always_ff @(posedge i_CLK) if(i_RST_n && cen && commit_fire && rdir_use && rdir_
 always_ff @(posedge i_CLK) if(i_RST_n && cen) begin
     if(pt_fire && !i_REDIRECT_VALID && !wb_fault_kill && idex.valid && (idex.branch_op != BR_NONE || !idex.delay_slot))
         $fatal(1, "a late target redirect with something other than the slot in EX: pc=%08x", idex.pc);
-    if(ex_advance && idex.pr_we && !idex.pr_link && idex.mem_op == MEM_NONE && alu_result !== ex_a)
+    if(ex_advance && idex.pr_we && !idex.pr_link && idex.mem_op == MEM_NONE && ref_alu !== ex_a)
         $fatal(1, "PR's value is not the operand: pc=%08x", idex.pc);
 end
-//the order above against the original's statements, every clock: EX's T from the selector (alu_t_value), MA's from
+//the order above against the original's statements, every clock: EX's T from the reference (ref_t), MA's from
 //ma_result (whose FCMP T is fcmp_t: its operands are checked against the scalar port's where they are made)
 //The original order on a shadow of its own (r_t_old: T deposited as the FCMP leaves MA). The running T is the
 //shadow's except while a late FCMP deposit is due (fcq_we), and no T reader is in EX then.
@@ -5631,8 +5630,8 @@ always_comb begin
         if(!exma.valid && !mawb.valid) r_t_ref = i_SR[0];
         if(ma_complete && exma.valid && !exma.fault && !wb_fault_pending &&
            (exma.mem_op == MEM_RMW || (exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst))) && ma_result.t_we)
-            r_t_ref = (exma.mem_op != MEM_RMW && ma_pr) ? dpu_t : ma_result.t_data;
-        if(ex_advance && alu_t_we) r_t_ref = alu_t_value;
+            r_t_ref = (exma.mem_op != MEM_RMW && ma_pr) ? dpu_t : exma.mem_op != MEM_RMW ? fcmp_t : ma_result.t_data;
+        if(ex_advance && ref_t_we) r_t_ref = ref_t;
         if(ex_advance && idex.event_rte) r_t_ref = i_SSR[0];
     end
 end
@@ -5640,8 +5639,8 @@ end
 pd_route_t      pd_ex_ref;
 assign          pd_ex_ref = pd_route(idex.inst);
 always_ff @(posedge i_CLK) begin
-    if(i_RST_n && cen && ex_advance && alu_t_we && !ar_late && t_ex !== alu_t_value)
-        $fatal(1, "EX's T differs from the selector's: t_ex=%b alu_t_value=%b alu_op=%0d", t_ex, alu_t_value, idex.alu_op);
+    if(i_RST_n && cen && ex_advance && ref_t_we && !ar_late && t_ex !== ref_t)
+        $fatal(1, "EX's T differs from the reference: t_ex=%b ref_t=%b alu_op=%0d", t_ex, ref_t, idex.alu_op);
 end
 // synthesis translate_on
 

@@ -105,12 +105,12 @@ typedef enum logic [5:0] {
     ALU_SHLD
 } alu_op_t;
 
-//EX result-mux selector; ID classifies each alu_op into one of four DEU units.
+//EX's result ahead of SHAD/SHLD's kept bits (2026-12-26): which of its adders, or none of them. ID decodes it.
 typedef enum logic [1:0] {
-    ALU_CLASS_ARITH, //adder/subtractor group: ADD/SUB family, NEG, DT
-    ALU_CLASS_LOGIC, //bitwise group: AND, OR, XOR, NOT
-    ALU_CLASS_SHIFT, //constant shifts plus the SHAD/SHLD barrel shifter
-    ALU_CLASS_MISC   //bypass, MOVT, sign/zero extension, byte/word swap, extract
+    ALU_CLASS_REST,  //moves, extensions, swaps, logic, fixed shifts; SHAD/SHLD's fill
+    ALU_CLASS_MAC,   //MAC.L/MAC.W: the first pointer's update
+    ALU_CLASS_SUM,   //adder/subtractor group: ADD/SUB family, NEG, DT
+    ALU_CLASS_DIV    //DIV1's step
 } alu_class_t;
 
 //DIV means divide; this compact command controls SR.M/Q/T initialization or one step.
@@ -468,8 +468,6 @@ typedef struct packed {
 
     //Final dedicated-register and SR values
     mac_cmd_t       mac_cmd;        //MACH/MACL command applied at writeback
-    logic   [31:0]  mac_a;          //multiplicand, or load data for LDS to MACH/MACL
-    logic   [31:0]  mac_b;          //multiplier operand
     logic           mac_saturate;   //captured SR.S for MAC.W/MAC.L saturation
     logic           pr_we;
     logic   [31:0]  pr_data;
@@ -865,19 +863,15 @@ function automatic ctrl_dst_t control_destination(input logic [2:0] selector);
 endfunction
 
 function automatic alu_class_t alu_class_of(input alu_op_t op);
-    //Each op routes to exactly one EX unit; compares write no result, so use MISC.
+    //The compares write no result.
     case(op)
         ALU_ADD, ALU_ADDC, ALU_ADDV, ALU_SUB, ALU_SUBC, ALU_SUBV,
-        ALU_NEG, ALU_NEGC, ALU_DT, ALU_DIV1:
-            alu_class_of = ALU_CLASS_ARITH;
-        ALU_AND, ALU_OR, ALU_XOR, ALU_NOT:
-            alu_class_of = ALU_CLASS_LOGIC;
-        ALU_SHLL, ALU_SHLR, ALU_SHAR, ALU_ROTL, ALU_ROTR, ALU_ROTCL, ALU_ROTCR,
-        ALU_SHLL2, ALU_SHLL8, ALU_SHLL16, ALU_SHLR2, ALU_SHLR8, ALU_SHLR16,
-        ALU_SHAD, ALU_SHLD:
-            alu_class_of = ALU_CLASS_SHIFT;
+        ALU_NEG, ALU_NEGC, ALU_DT:
+            alu_class_of = ALU_CLASS_SUM;
+        ALU_DIV1:
+            alu_class_of = ALU_CLASS_DIV;
         default:
-            alu_class_of = ALU_CLASS_MISC;
+            alu_class_of = ALU_CLASS_REST;
     endcase
 endfunction
 
@@ -973,11 +967,6 @@ function automatic logic ma_take_only(
                         exma.mem_op != MEM_LOAD &&
                         exma.gpr0_we && exma.gpr0_dst == source_id);
     end
-endfunction
-
-function automatic logic [31:0] shift_reverse32(input logic [31:0] x);
-    //Bit-reverse is pure wiring; it lets one right barrel also perform left shifts.
-    for(int i = 0; i < 32; i = i + 1) shift_reverse32[i] = x[31 - i];
 endfunction
 
 function automatic logic [63:0] accumulated_result(
