@@ -1,7 +1,7 @@
 // tb_core.cpp: bench for aw2d_core. Builds random scenes (rectangles and triangles over a handful of textures in
 // every supported format), renders both fields in the RTL and in the model below, and compares every pixel.
 //
-// usage: Vaw2d_core [-scenes n] [-prims n] [-seed n] [-busy percent] [-alias] [-books] [-ppm file] [-quiet]
+// usage: Vaw2d_core [-scenes n] [-prims n] [-seed n] [-busy percent] [-alias] [-books] [-pairs] [-ppm file] [-quiet]
 //        Vaw2d_core -dump frame.bin [-ta] [-ppm file] [-lmlat clocks] [-txlat clocks]    a game's frame (../work/awprof/tool)
 //        -ta: the lists come from the frame's raw polygon stream through the list builder's model (lbmodel.h),
 //        not from the profiler's parsed strips through the floating-point code below
@@ -186,9 +186,12 @@ struct Tex { uint32_t addr; int fmt, su, sv; bool vq, twid, vqmip = false; };
 static std::vector<Tex> texs;
 
 static bool aliasTex, manyBooks;
+static bool pairs;                          // -pairs: most primitives such as the walker takes two pixels a step of
 static void makeTextures()
 {
     for (auto& b : vram) b = (uint8_t)rnd();
+    // -pairs: whole bytes of transparent, black and opaque texels
+    if (pairs) for (auto& b : vram) { const int k = rndi(0, 5); if (k < 2) b = 0; else if (k == 2) b = 0xff; else if (k == 3) b |= 0xf0; }
     for (auto& e : pal) e = rnd();
     texs.clear();
     uint32_t a = 0x1000;        // in 8-byte units
@@ -283,6 +286,30 @@ static Prim makePrim(int n)
                 p.ddx[k] = rndi(-(1 << 21), 1 << 21);
                 p.ddy[k] = rndi(-(1 << 21), 1 << 21);
             }
+        }
+    }
+    if (pairs && rndi(0, 9) < 8) {
+        // two pixels a step: translucent, flat, not filtered, source factor 1 or the alpha, destination factor 1 or
+        // its inverse, at most a texel a pixel in u and in v; now and then just past one of the limits
+        p.translucent = true; p.tex = rndi(0, 15) != 0; p.grad = p.ofs = p.zg = p.persp = false; p.zmax = 0;
+        p.bil = p.bilv = p.fill = p.vcl = p.ucl = false;
+        p.src = rndi(0, 1) ? 4 : 1; p.dst = rndi(0, 1) ? 5 : 1;
+        for (int k = 0; k < 2; k++) {
+            static const int edge[] = { 65536, -65536, 65535, -65535, 65537, -65537, 0, 32768 };
+            p.ddx[k] = rndi(0, 2) == 0 ? edge[rndi(0, 7)] : rndi(-65536, 65536);
+        }
+        switch (rndi(0, 24)) {
+            case 0: p.grad = true; break;
+            case 1: p.ofs = true; break;
+            case 2: p.bil = p.bilv = true; break;
+            case 3: p.bilv = true; break;
+            case 4: p.fill = true; break;
+            case 5: p.vcl = true; break;
+            case 6: p.ucl = true; break;
+            case 7: p.dst = rndi(0, 7); break;
+            case 8: p.src = rndi(0, 7); break;
+            case 9: p.translucent = false; p.src = 1; p.dst = 0; break;
+            default: break;
         }
     }
     (void)n;
@@ -890,6 +917,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-txlat")) txLat = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-alias")) aliasTex = true;
         else if (!strcmp(argv[i], "-books")) manyBooks = true;
+        else if (!strcmp(argv[i], "-pairs")) pairs = true;
         else if (!strcmp(argv[i], "-quiet")) quiet = true;
         else if (!strcmp(argv[i], "-ta")) useTa = true;
         else if (!strcmp(argv[i], "-smallcull")) smallCull = true;
@@ -941,6 +969,7 @@ int main(int argc, char **argv)
     for (int s = 0; s < scenes; s++) {
         makeTextures();
         palCtrl = rndi(0, 3);
+        if (pairs) preSort = rndi(0, 2) == 0;
         bgArgb = rnd(); float bz = 0.0005f; memcpy(&bgDepth, &bz, 4);
         prims.clear();
         for (int i = 0; i < nprims; i++) prims.push_back(makePrim(i));

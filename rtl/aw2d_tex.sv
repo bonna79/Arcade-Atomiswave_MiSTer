@@ -50,6 +50,9 @@ module aw2d_tex #(
     input      [23:0] i_u,          // texel coordinates, signed, 8 fraction bits
     input      [23:0] i_v,
     input   [SBW-1:0] i_sb,
+    input             i_pair,       // two pixels: the second one's texel is i_du, i_dv (-1, 0, 1) texels on. Only for a
+    input       [1:0] i_du,         // primitive without filtering and without c_fill
+    input       [1:0] i_dv,
     // the primitive's texture
     input      [20:0] c_addr,       // texture address in units of 8 bytes
     input       [2:0] c_fmt,        // 0 ARGB1555, 1 RGB565, 2 ARGB4444, 5 palette 4 bits, 6 palette 8 bits
@@ -86,6 +89,7 @@ module aw2d_tex #(
     output            o_en_lo,      // the stages after the core's tile buffer read advance (with hold: a bubble in)
     output            o_valid,
     output reg [31:0] o_argb,       // white for a pixel without texture
+    output reg [31:0] o_argb1,      // a pair's second pixel's
     output  [SBW-1:0] o_sb,
     output            busy,         // a pixel is inside
     output            f_busy,       // a pixel is in the front (F0), before the queue
@@ -148,19 +152,27 @@ module aw2d_tex #(
     wire  [7:0] fv_w = c_bilv ? i_v[7:0] : 8'd0;
     wire [15:0] iu0  = i_u[23:8];
     wire [15:0] iv0  = i_v[23:8];
-    wire [15:0] iu1  = (fu_w != 8'd0) ? iu0 + 16'd1 : iu0;
-    wire [15:0] iv1  = (fv_w != 8'd0) ? iv0 + 16'd1 : iv0;
+    // (a pair: texel 1's place is the second pixel's; not further than the filter's, so never two entries of the
+    // codebook in one lane)
+    wire [15:0] iu1  = iu0 + (i_pair ? {{14{i_du[1]}}, i_du} : {15'd0, fu_w != 8'd0});
+    wire [15:0] iv1  = iv0 + (i_pair ? {{14{i_dv[1]}}, i_dv} : {15'd0, fv_w != 8'd0});
+    wire  [9:0] tu0_w = wrap(iu0, c_su, c_clampu, c_flipu);
+    wire  [9:0] tu1_w = wrap(iu1, c_su, c_clampu, c_flipu);
     wire  [9:0] tv0_w = wrap(iv0, c_sv, c_clampv, c_flipv);
     wire  [9:0] tv1_w = wrap(iv1, c_sv, c_clampv, c_flipv);
     reg         f0_v, f0_tex;
     reg   [7:0] fu, fv;
     reg   [9:0] tu0, tu1, tv0, tv1;
+    reg   [9:0] tu01, tu10;         // texel 1's and texel 2's u: u1 and u0, but in a pair u0 and u1: texels 0 and 1 are
+                                    // the first pixel's, 2 and 3 (the filter's row 1) the second's
     reg [SBW-1:0] f0_sb;
     always_ff @(posedge clk) begin
         if (i_ready) begin
             f0_tex <= i_tex; f0_sb <= i_sb; fu <= fu_w; fv <= fv_w;
-            tu0 <= wrap(iu0, c_su, c_clampu, c_flipu);
-            tu1 <= wrap(iu1, c_su, c_clampu, c_flipu);
+            tu0 <= tu0_w;
+            tu1 <= tu1_w;
+            tu01 <= i_pair ? tu0_w : tu1_w;
+            tu10 <= i_pair ? tu1_w : tu0_w;
             tv0 <= tv0_w;
             tv1 <= tv1_w;
         end
@@ -190,7 +202,7 @@ module aw2d_tex #(
     wire  [3:0] nib0;
     wire  [7:0] quad0;
     generate for (gj = 0; gj < 4; gj = gj + 1) begin : g_addr
-        wire  [9:0] u   = (gj & 1) ? tu1 : tu0;
+        wire  [9:0] u   = gj == 0 ? tu0 : gj == 1 ? tu01 : gj == 2 ? tu10 : tu1;
         wire  [9:0] v   = (gj & 2) ? tv1 : tv0;
         wire [19:0] itw = twiddle(u, v, nu, nv);
         wire [19:0] ilin = ({10'd0, v} << nu) | {10'd0, u};
@@ -651,6 +663,7 @@ module aw2d_tex #(
                 // B7 -> B8
                 v8 <= v7; sb8 <= sbq;
                 o_argb <= {outn[3], outn[2], outn[1], outn[0]};
+                o_argb1 <= {h1[3][15:8], h1[2][15:8], h1[1][15:8], h1[0][15:8]};      // (a pair is not filtered)
             end
         end
     end
