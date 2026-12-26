@@ -649,7 +649,7 @@ module aw2d_tex #(
             end
             if (!hold) begin
                 // B2 -> B3 (a bubble while B2 waits)
-                v3 <= v2 && !a_miss; t3 <= t2; nib3 <= nib2; quad3 <= quad2; fu3 <= fu2; fv3 <= fv2; kc3 <= kc2;
+                v3 <= v2 && !a_miss && !clr; t3 <= t2; nib3 <= nib2; quad3 <= quad2; fu3 <= fu2; fv3 <= fv2; kc3 <= kc2;
                 for (int i = 0; i < 4; i = i + 1) begin
                     d3[i]  <= ispal2 ? {8'd0, ba[i]} : wa[i];
                     cba[i] <= {cb_cur[kbk2], cbc[i]};

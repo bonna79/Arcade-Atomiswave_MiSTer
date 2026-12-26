@@ -1056,6 +1056,7 @@ module aw2d_core #(
         if (rst) begin
             cb_need_q <= 1'b0;
             st <= S_IDLE; busy <= 1'b0; lm_req <= 1'b0; rbuf <= 1'b0; kb <= 1'b0;
+            fs <= F_IDLE;       // (2026-12-26: left out until now, a reset while the front waited for its words stopped it for good)
             pf <= P_IDLE; pf_run <= 1'b0; pf_b <= 4'd0; rv_b <= 4'd0; rv_i <= 5'd0; n_buf <= 5'd0; n_rq <= 5'd0;
             rb_ok <= 16'd0; h_ok <= 16'd0;
             ub <= 4'd0; su <= 1'b0; u_end <= 1'b0; uv <= 1'b0; nx_ok <= 1'b0;
