@@ -1,7 +1,7 @@
 // tb_core.cpp: bench for aw2d_core. Builds random scenes (rectangles and triangles over a handful of textures in
 // every supported format), renders both fields in the RTL and in the model below, and compares every pixel.
 //
-// usage: Vaw2d_core [-scenes n] [-prims n] [-seed n] [-busy percent] [-alias] [-books] [-pairs] [-ppm file] [-quiet]
+// usage: Vaw2d_core [-scenes n] [-prims n] [-seed n] [-busy percent] [-alias] [-books] [-pairs] [-tiny] [-modes] [-ppm file] [-quiet]
 //        Vaw2d_core -dump frame.bin [-ta] [-ppm file] [-lmlat clocks] [-txlat clocks]    a game's frame (../work/awprof/tool)
 //        -ta: the lists come from the frame's raw polygon stream through the list builder's model (lbmodel.h),
 //        not from the profiler's parsed strips through the floating-point code below
@@ -316,6 +316,41 @@ static Prim makePrim(int n)
     return p;
 }
 
+// -tiny: groups of up to 40 primitives with equal settings, a few pixels wide, on nearly the same spot (one takes over
+// from the last while its pixels are on their way); -modes: every depth test, shading and blend of the pairs
+static bool tiny, modes;
+static void makeTiny(int nprims)
+{
+    static const float zs[] = { 0.0005f, 0.001f, 0.0015f, 0.002f, 0.0025f, 0.003f };
+    while ((int)prims.size() < nprims) {
+        pairs = true;
+        Prim b = makePrim(0);
+        const bool op = rndi(0, 9) == 0;
+        b.tri = b.zg = b.persp = b.grad = b.ofs = b.bil = b.bilv = b.fill = b.vcl = b.ucl = false; b.tex = true; b.zmax = 0;
+        b.translucent = !op; b.src = op ? 1 : rndi(0, 1) ? 4 : 1; b.dst = op ? 0 : rndi(0, 1) ? 5 : 1;
+        b.zmode = op ? 7 : rndi(0, 2) ? rndi(0, 7) : 7; b.nozw = rndi(0, 3) == 0; b.shade = rndi(0, 3); b.usea = rndi(0, 1); b.igna = rndi(0, 2) == 0;
+        const float z = zs[rndi(0, 5)]; memcpy(&b.depth, &z, 4);
+        const int cx = 200 + rndi(0, 7) * 4 + 32 * rndi(0, 2), cy = 200 + rndi(0, 20);
+        const int w = rndi(1, 7), n = rndi(1, 40), wob = rndi(0, 3);
+        const uint32_t ru = b.ref[0], rv = b.ref[1];
+        for (int i = 0; i < n; i++) {
+            Prim p = b;
+            p.x0 = cx + rndi(0, wob); p.y0 = cy + rndi(0, 1); p.x1 = p.x0 + (rndi(0, 5) ? rndi(1, w) : rndi(1, 20)) - 1; p.y1 = p.y0 + rndi(0, rndi(0, 4) ? 1 : 6);
+            p.flat = rnd(); if (rndi(0, 2) == 0) p.flat |= 0xff000000; if (rndi(0, 4) == 0) p.flat &= 0x00ffffff;
+            for (int k = 0; k < 2; k++) {
+                p.ref[k] = (k ? rv : ru) + rndi(-300000, 300000);
+                p.ddx[k] = rndi(0, 9) ? rndi(-65536, 65536) : 70000; p.ddy[k] = rndi(-90000, 90000);
+            }
+            if (rndi(0, 5) == 0) p.grad = true;
+            if (rndi(0, 3) == 0) {
+                p.tri = true;
+                for (int k = 6; k < 9; k++) { p.ddx[k] = rndi(-400, 400); p.ddy[k] = rndi(-400, 400); p.ref[k] = rndi(-300, 1600); }
+            }
+            prims.push_back(p);
+        }
+    }
+}
+
 // record -> list memory; returns {address, beats}
 static std::pair<uint32_t, int> writeRecord(const Prim& p)
 {
@@ -471,7 +506,7 @@ static void renderModel(int field, std::vector<uint32_t>& img)
         }
         for (int y = 0; y < 32; y++) if ((y & 1) == field)
             for (int x = 0; x < 32; x++)
-                img[(ty0 + y) * W + tx0 + x] = (tile[y][x].valid ? tile[y][x].argb : bgArgb) & 0xffffff;
+                img[(ty0 + y) * W + tx0 + x] = (tile[y][x].valid ? tile[y][x].argb : bgArgb);
     }
 }
 
@@ -792,6 +827,7 @@ static int busyPct;
 static int lmLat = -1, txLat = -1;      // clocks to the first beat; -1: a few, at random
 // where the clocks go: per sequencer state, and what holds the walker or the back of the texture unit
 static uint64_t prof[16], profWalkHeld, profBack, profBook;
+static uint64_t cvHold[4][4], cvViol, cvCombo[2048][2], cvPairs, cvStall;
 static uint64_t laneClash;      // clocks a pixel spent in B2 with its lines there but a lane needed at two words
 static const char *stName[16] = { "idle", "next tile", "entry", "settle", "walk", "drain", "tile end", "last", "swap",
     "", "", "", "", "", "", "" };
@@ -839,16 +875,39 @@ static void tick()
         if (r->aw2d_core__DOT__u_tex__DOT__v2 && r->aw2d_core__DOT__u_tex__DOT__t2 && r->aw2d_core__DOT__u_tex__DOT__ben &&
             r->aw2d_core__DOT__u_tex__DOT__clash) laneClash++;
     }
+    {
+        const auto *r = top->rootp;
+#define S(n) r->aw2d_core__DOT__##n
+        auto kind = [](int a, int p) { return p ? 2 : a & 1; };
+        auto ov = [](int a, int p, int b, int q) { return (a >> 1) == (b >> 1) && ((a & 1) == (b & 1) || p || q); };
+        // stage 6 reads its place as it moves on: nobody ahead may still have to write it
+        if (S(p6_v) && !S(hold)) {
+            if (S(p7_v) && ov(S(p7_a), S(pr7), S(p6_a), S(pr6))) cvViol++;
+            if (S(p8_v) && ov(S(p8_a), S(pr8), S(p6_a), S(pr6))) cvViol++;
+            if (S(p9_we_e) && ov(S(p9_a) & ~1, 0, S(p6_a), S(pr6))) cvViol++;
+            if (S(p9_we_o) && ov(S(p9_a) | 1, 0, S(p6_a), S(pr6))) cvViol++;
+        }
+        if (S(hold) && S(p6_v)) {
+            if (S(p7_v)) cvHold[kind(S(p6_a), S(pr6))][kind(S(p7_a), S(pr7))]++;
+            cvStall++;
+        }
+        if (S(p8_v) && S(pr8)) {
+            cvPairs++;
+            const uint64_t c = S(bk_ctl)[S(k8)];
+            const int id = ((c >> 13) & 7) | ((c >> 12) & 1) << 3 | ((c >> 4) & 3) << 4 | ((c >> 16) & 3) << 6 | ((c >> 8) & 1) << 8 | ((c >> 11) & 1) << 9 | top->presort << 10;
+            cvCombo[id][S(zpass1) ? 1 : 0]++;
+        }
+    }
     top->clk = 1; top->eval();
     cycles++;
     if (top->fb_valid) {
         uint32_t i = top->fb_y * W + top->fb_x;
-        if (i < rtlImg.size()) rtlImg[i] = top->fb_rgb;
+        if (i < rtlImg.size()) rtlImg[i] = top->fb_rgb | (uint32_t)top->fb_a << 24;
         if (rowT && top->fb_y < 480) { auto &f = rowFirst[top->fb_y & 1][top->fb_y / 32]; if (!f) f = cycles; rowLast[top->fb_y & 1][top->fb_y / 32] = cycles; }
     }
 }
 
-static uint64_t differ, checked;
+static uint64_t differ, checked, alphaOnly;
 static bool quiet;
 
 // both fields of the scene in prims: the RTL against the model
@@ -871,8 +930,9 @@ static void runScene(int s, const char *ppm)
         uint64_t d = 0;
         for (int i = 0; i < W * H; i++) {
             if (model[i] != rtlImg[i]) {
+                if (!((model[i] ^ rtlImg[i]) & 0xffffff)) alphaOnly++;
                 if (d < 5 && !quiet)
-                    printf("  scene %d field %d (%d,%d): model %06x rtl %06x\n", s, field, i % W, i / W, model[i], rtlImg[i]);
+                    printf("  scene %d field %d (%d,%d): model %08x rtl %08x\n", s, field, i % W, i / W, model[i], rtlImg[i]);
                 d++;
             }
             if (((i / W) & 1) == field) frame[i] = rtlImg[i];
@@ -918,6 +978,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-alias")) aliasTex = true;
         else if (!strcmp(argv[i], "-books")) manyBooks = true;
         else if (!strcmp(argv[i], "-pairs")) pairs = true;
+        else if (!strcmp(argv[i], "-tiny")) tiny = pairs = true;
+        else if (!strcmp(argv[i], "-modes")) modes = pairs = true;
         else if (!strcmp(argv[i], "-quiet")) quiet = true;
         else if (!strcmp(argv[i], "-ta")) useTa = true;
         else if (!strcmp(argv[i], "-smallcull")) smallCull = true;
@@ -972,12 +1034,23 @@ int main(int argc, char **argv)
         if (pairs) preSort = rndi(0, 2) == 0;
         bgArgb = rnd(); float bz = 0.0005f; memcpy(&bgDepth, &bz, 4);
         prims.clear();
-        for (int i = 0; i < nprims; i++) prims.push_back(makePrim(i));
+        if (tiny) { float z = 0.0005f * rndi(1, 6); memcpy(&bgDepth, &z, 4); preSort = rndi(0, 1); makeTiny(nprims); }
+        else for (int i = 0; i < nprims; i++) {
+            prims.push_back(makePrim(i));
+            if (modes) { Prim& p = prims.back(); if (!p.zg) { float z = 0.0005f * rndi(1, 6); memcpy(&p.depth, &z, 4); } p.zmode = rndi(0, 7); p.nozw = rndi(0, 1); p.shade = rndi(0, 3); p.usea = rndi(0, 1); p.igna = rndi(0, 1); }
+        }
+        if (modes) { float z = 0.0005f * rndi(1, 6); memcpy(&bgDepth, &z, 4); preSort = rndi(0, 1); }
         runScene(s, ppm && s == scenes - 1 ? ppm : nullptr);
         mostEntries = std::max(mostEntries, maxEntries);
     }
     printf("%d scenes of %d primitives, %llu pixels checked, %llu differ; %llu clocks; at most %d entries a tile\n", scenes,
            nprims, (unsigned long long)checked, (unsigned long long)differ, (unsigned long long)cycles, mostEntries);
+    int nc = 0, np = 0, nf = 0; for (auto& c : cvCombo) { nc += c[0] || c[1]; np += c[1] != 0; nf += c[0] != 0; }
+    printf("alpha-only %llu; pairs through stage 8 %llu, settings hit %d (lane 1 passed in %d, failed in %d); hazard violations %llu; %s\n",
+        (unsigned long long)alphaOnly, (unsigned long long)cvPairs, nc, np, nf, (unsigned long long)cvViol, top->busy ? "HUNG" : "idle");
+    printf("holds [stage 6 even/odd/pair][stage 7 even/odd/pair]:");
+    for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) printf(" %llu", (unsigned long long)cvHold[i][j]);
+    printf("; clocks held %llu\n", (unsigned long long)cvStall);
     delete top;
-    return differ ? 1 : 0;
+    return differ || cvViol ? 1 : 0;
 }
