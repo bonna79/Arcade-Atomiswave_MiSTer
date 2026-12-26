@@ -416,9 +416,9 @@ module aw2d_core #(
     reg          c_pm;
     wire         w_two  = c_pm && !wx[0];
     wire         w_pair = w_two && !last_x && !x_out1;
-    wire         pr_end = w_two && covered && xe[0] && wx[9:1] == xe[9:1];      // the pair holds the line's last pixel
+    wire         pr_end = w_two && covered && xe[0] && wx[4:1] == xe[4:1];      // the pair holds the line's last pixel
     wire         line_end = last_x || x_out || x_out1 || g_end || ez_end || pr_end;
-    wire         step2  = w_two && covered && !skip8 && !skip4;                 // (where the line does not end)
+    wire         step2  = w_two && covered;             // (where the line does not end, and after skip8 and skip4)
     // how many texels on the second pixel's is: the difference's low two bits
     wire  [17:0] pr_u = cur[0][17:0] + ddx[0][17:0], pr_v = cur[1][17:0] + ddx[1][17:0];
     wire   [1:0] pr_du = pr_u[17:16] - cur[0][17:16], pr_dv = pr_v[17:16] - cur[1][17:16];
