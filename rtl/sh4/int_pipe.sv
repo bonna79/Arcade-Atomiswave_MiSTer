@@ -3210,8 +3210,8 @@ always @(posedge i_CLK) if(cen && i_RST_n) begin
     if(idex.is_data && !(wb_valid && mawb.fault) && (idex_en_agu !== idex.agu_en_mode[0] || idex_en_idx !== idex_en_agu))
         $fatal(1, "idex_en_agu differs from idex.agu_en_mode, inst %04x", idex.inst);
     if(l_addr_idx !== ea_addr_sum[11:0]) $fatal(1, "the index slice differs from the AGU");
-    if(fwd_lane_a_agu !== {fwd_lane_a != FWD_NONE, fwd_lane_a == FWD_EXMA_G1} ||
-       fwd_lane_b_agu !== {fwd_lane_b != FWD_NONE, fwd_lane_b == FWD_EXMA_G1})
+    if(fwd_lane_a_agu !== {fwd_lane_a != FWD_NONE, fwd_g1_a} || fwd_lane_b_agu !== {fwd_lane_b != FWD_NONE, fwd_g1_b} ||
+       fwd_wbsel_a_agu !== fwd_wbsel_a || fwd_wbsel_b_agu !== fwd_wbsel_b)
         $fatal(1, "the AGU's forward lanes differ from EX's");
     if(ea_addr_addend !== ex_b || (idex.valid && !(wb_valid && mawb.fault) && ea_addr_base !== ex_a))
         $fatal(1, "the AGU's operands differ from EX's, inst %04x", idex.inst);
@@ -5227,11 +5227,13 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
 
             //MA/WB is a real stage register; WB commits the previous packet. It loads every clock (2026-12-26): while MA
             //waits the packet is empty, its valid and register writes clear, and nobody reads the rest of it. So the
-            //operand cache's hit (ma_complete) reaches three flip-flops, not the clear of 300.
+            //operand cache's hit (ma_complete) reaches five flip-flops, not the clear of 300.
             mawb         <= ma_result;
             mawb.valid   <= ma_complete && exma.valid;
             mawb.gpr0_we <= ma_complete && ma_result.gpr0_we;
             mawb.gpr1_we <= ma_complete && ma_result.gpr1_we;
+            mawb.fw_he   <= ma_complete && ma_result.fw_he;     //(the FPU registers' forwards take these without valid)
+            mawb.fw_ho   <= ma_complete && ma_result.fw_ho;
 
             //EX/MA advances after non-memory work or a completed memory response.
             //EX/MA uses exma_allow as a direct clock-enable and loads ex_result
