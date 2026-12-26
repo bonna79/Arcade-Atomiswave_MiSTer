@@ -3210,6 +3210,7 @@ always @(posedge i_CLK) if(cen && i_RST_n) begin
     if(idex.is_data && !(wb_valid && mawb.fault) && (idex_en_agu !== idex.agu_en_mode[0] || idex_en_idx !== idex_en_agu))
         $fatal(1, "idex_en_agu differs from idex.agu_en_mode, inst %04x", idex.inst);
     if(l_addr_idx !== ea_addr_sum[11:0]) $fatal(1, "the index slice differs from the AGU");
+    if(ma_second_access && idex.valid) $fatal(1, "a packet in EX during a second access");
     if(fwd_lane_a_agu !== {fwd_lane_a != FWD_NONE, fwd_g1_a} || fwd_lane_b_agu !== {fwd_lane_b != FWD_NONE, fwd_g1_b} ||
        fwd_wbsel_a_agu !== fwd_wbsel_a || fwd_wbsel_b_agu !== fwd_wbsel_b)
         $fatal(1, "the AGU's forward lanes differ from EX's");
@@ -5034,6 +5035,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         mawb.mq_we        <= 2'd0;
         mawb.mq_data      <= 2'd0;
         mawb.fpu_op       <= FOP_NONE;
+        mawb.fw_he        <= 1'b0;     //(read without valid)
+        mawb.fw_ho        <= 1'b0;
         mawb.fpu_dst      <= 6'd0;
         mawb.fpu_first    <= 1'b0;
         mawb.fschg          <= 1'b0;
