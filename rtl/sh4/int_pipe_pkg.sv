@@ -793,19 +793,20 @@ function automatic pd_route_t pd_route(input logic [15:0] inst);
         pd_route.fbg_pair = hi == 4'hF && ((lo == 4'hD && inst[7:4] == 4'hF && !inst[8]) || lo == 4'hC);
         //What the readers read: FMOV stores FRm (DRm, XDm); FADD..FCMP/GT FRn and FRm, FMAC FR0 too; FTRC, FSQRT,
         //FSRRA FRn; FIPR FVn and FVm; FTRV FVn and XMTRX (every pair). FLOAT, FSCA and STS(.L) FPUL read FPUL;
-        //STS(.L) FPSCR only FPSCR.
-        if(hi == 4'hF && (lo == 4'h7 || lo == 4'hA || lo == 4'hB || lo <= 4'h5 || lo == 4'hE))
+        //STS(.L) FPSCR only FPSCR. frd_pairs is read with fpu_rd or fpu_rd_ma alone, so F.x against the STS(.L) is bit
+        //15, and every F.x with FRm but F.D's may count (2026-12-26: these bits come straight off the cache's RAM).
+        if(inst[15] && lo != 4'hD)
             pd_route.frd_pairs[inst[7:5]] = 1'b1;
-        if(hi == 4'hF && (lo <= 4'h5 || lo == 4'hE ||
+        if(inst[15] && (lo <= 4'h5 || lo == 4'hE ||
                           (lo == 4'hD && (inst[7:4] == 4'h3 || inst[7:4] == 4'h6 || inst[7:4] == 4'h7))))
             pd_route.frd_pairs[inst[11:9]] = 1'b1;
-        if(hi == 4'hF && lo == 4'hE)
+        if(inst[15] && lo == 4'hE)
             pd_route.frd_pairs[0] = 1'b1;
-        if(hi == 4'hF && lo == 4'hD && inst[7:4] == 4'hE) begin
+        if(inst[15] && lo == 4'hD && inst[7:4] == 4'hE) begin
             pd_route.frd_pairs[{inst[11:10], 1'b0}] = 1'b1; pd_route.frd_pairs[{inst[11:10], 1'b1}] = 1'b1;
             pd_route.frd_pairs[{inst[9:8], 1'b0}]   = 1'b1; pd_route.frd_pairs[{inst[9:8], 1'b1}]   = 1'b1;
         end
-        if(hi == 4'hF && inst[9:0] == 10'h1FD)
+        if(inst[15] && inst[8:0] == 9'h1FD)     //(F3FD, FBFD read none)
             pd_route.frd_pairs = 8'hFF;
         pd_route.frd_vec = hi == 4'hF && lo == 4'hD && (inst[7:4] == 4'hE || inst[9:0] == 10'h1FD);
         pd_route.frd_ul = (hi == 4'hF && lo == 4'hD && (inst[7:4] == 4'h2 || (inst[7:4] == 4'hF && !inst[8]))) ||

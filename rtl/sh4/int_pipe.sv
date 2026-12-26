@@ -307,11 +307,11 @@ logic   [1:0]   br_mode_q;
 //idles (drain). Next-sequential ONLY, killed on every redirect: architecturally the
 //same class as IF/ID itself, so it needs no store/eviction coherency (SH prefetch law).
 logic           pair_ready;       //slot holds the next-in-order opcode
-logic           pair_s;           //pair_pc, _inst, _pd, _ptgt, _pstrong: their last clock had a capture (above)
-logic   [31:0]  pair_pc_c, pair_pc_h;
+logic           pair_s;           //pair_pc, _inst, _pd, _ptgt, _pstrong, _pred: their last clock had a capture (above)
+logic   [31:0]  pair_pc_h;        //(pair_pc's, _ptgt's and _pstrong's candidates are fpc_h, bq_tgt_h and bq_strong_h: the same words)
 logic   [15:0]  pair_inst_c, pair_inst_h;
 pd_route_t      pair_pd_c, pair_pd_h;
-wire    [31:0]  pair_pc   = pair_s ? pair_pc_c : pair_pc_h;
+wire    [31:0]  pair_pc   = pair_s ? fpc_h : pair_pc_h;
 wire    [15:0]  pair_inst = pair_s ? pair_inst_c : pair_inst_h;
 pd_route_t      pair_pd;          //sibling predecode, computed once at capture
 assign          pair_pd   = pair_s ? pair_pd_c : pair_pd_h;
@@ -333,13 +333,14 @@ wire            bq_strong = bq_s ? bq_strong_c : bq_strong_h;
 wire    [31:1]  bq_tgt    = bq_s ? bq_tgt_c : bq_tgt_h;
 logic           arm_v;            //the next fetch goes to arm_tgt (F is delivered, its target not yet asked for)
 logic           arm_s;
-logic   [31:1]  arm_tgt_c, arm_tgt_h;
-wire    [31:1]  arm_tgt   = arm_s ? arm_tgt_c : arm_tgt_h;
-logic           pair_pred;
-logic           pair_pstrong_c, pair_pstrong_h;
-logic   [31:1]  pair_ptgt_c, pair_ptgt_h;
-wire            pair_pstrong = pair_s ? pair_pstrong_c : pair_pstrong_h;
-wire    [31:1]  pair_ptgt    = pair_s ? pair_ptgt_c : pair_ptgt_h;
+logic   [31:1]  arm_tgt_h;
+wire    [31:1]  arm_tgt   = arm_s ? bq_tgt_h : arm_tgt_h;     //(bq_tgt_h: bq_tgt of the clock before)
+logic           pair_pred_c, pair_pred_h;
+wire            pair_pred = pair_s ? pair_pred_c : pair_pred_h;
+logic           pair_pstrong_h;
+logic   [31:1]  pair_ptgt_h;
+wire            pair_pstrong = pair_s ? bq_strong_h : pair_pstrong_h;
+wire    [31:1]  pair_ptgt    = pair_s ? bq_tgt_h : pair_ptgt_h;
 logic   [31:1]  ifid_ptgt;
 logic           ifid_frd;         //dual issue: a fold source read rides IF/ID's ports (fold_rd_spec at capture; also when it did not fold)
 logic           ifid_fold;        //dual issue: IF/ID's packet holds a folded second instruction (ifid_finst, at pc+2)
@@ -348,7 +349,8 @@ logic           fold_last_dbr;    //the last instruction into IF/ID was a delaye
 logic           ifid_pstrong;
 logic           idex_pred;        //in EX: pred, to be checked here
 logic   [31:0]  idex_pr;          //in EX: PR as ID read it (pr_id), an RTS's target
-logic           idex_pred_m;      //and it is a BT/BF whose target is ptgt
+logic   [3:0]   idex_pm;          //and it is a BT/BF whose target is ptgt (compared in four parts)
+wire            idex_pred_m = &idex_pm;
 logic           idex_pstrong;
 logic   [10:0]  bt_meta_q;        //the table (bp_mlab): valid, strong, F's bit 1, F's bits 17:10
 logic   [31:1]  bt_tgt_q;         //and the target
@@ -822,6 +824,9 @@ wire            id_consume     = id_issue && !id_split_first;
 //split_taken carry the slot marking to the second half.
 wire            split_keep     = id_issue && id_split_first;
 logic           split_slot, split_taken;
+logic           split_q_nx;
+//Whatever issues behind a delayed branch in EX issues as the branch leaves: branch_event && branch_delayed at an issue.
+wire            iss_dbr        = idex.valid && idex.branch_op != BR_NONE && idex.branch_delayed;
 
 //An FPU store's data word, on the store-data mux (early_st_final): FRm, or the pair half this
 //micro-op writes (@-Rn writes FR(2m+1) first), or FPUL / FPSCR for STS.L.
@@ -870,10 +875,9 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         split_taken <= 1'b0;
     end
     else if(cen) begin
-        if(ifid_zero || ifid_ld || pair_serve) split_q <= 1'b0;     //IF/ID emptied or replaced
-        else if(split_keep) begin
-            split_q     <= 1'b1;
-            split_slot  <= branch_event && branch_delayed;
+        split_q <= split_q_nx;                          //(see "The fetch side's advance picks")
+        if(!split_q) begin                              //read only with split_q: no term of the issue's
+            split_slot  <= iss_dbr;
             split_taken <= branch_taken;
         end
     end
@@ -2196,6 +2200,9 @@ wire            fpu_val_hz =
 always @(posedge i_CLK) if(i_RST_n && cen && ifid.valid && ma_fpu_wr !==
     fpu_writes_read(exma.valid && !(id_fop && exma.fschg), exma.fpu_op, exma.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul))
     $fatal(1, "exma.fpu_wm differs from fpu_dst");
+always @(posedge i_CLK) if(i_RST_n && cen && ifid.valid && (ifid.pd.fpu_rd || ifid.pd.fpu_rd_ma) &&
+                           (ifid.inst[15:12] != 4'hF || ifid.inst[7:0] == 8'hFD && !ifid.inst[8]) && ifid.pd.frd_pairs != 8'd0)
+    $fatal(1, "frd_pairs of an instruction that reads no FR: %04x", ifid.inst);
 //synthesis translate_on
 //A load or WB move in MA (an FR, not FPSCR) does not hold a scalar arithmetic reader (2026-12-05): its word
 //reaches the units' operand latch from WB (wbf_*, fpu_opnd), while the reader is in EX, or in MA (no go then:
@@ -2380,10 +2387,27 @@ assign  idex_allow  = !idex.valid || ex_go;
 //LUT with ~1060 loads placed at the whole-pipe centroid (fit4 fanout table).
 (* keep *) wire wb_kill_issue = wb_valid && mawb.fault;
 
-assign  id_issue   = ifid.valid && idex_allow && !id_hazard &&
-                     !fault_hold && !wb_kill_issue && !pt_fire &&
-                     !(btbf_cancel_base && exma_allow);
-assign  ex_advance = idex.valid && ex_go && !wb_kill_issue;
+//ID issues and EX advances with the operand cache's two late inputs (ma_complete, ex_d_ready) in one gate with early
+//terms (2026-12-26): both in time (adv_go), or not needed (go_ma, go_d), and what else either one needs (id_go1, ex_go1).
+//With EX full an issue needs exma_allow, which is no load left in MA: the MA load's interlock counts with EX empty only.
+//EX's own wait for its slot is id_go1's hazard again, and a cancelled issue has a branch in EX.
+(* keep *) wire go_ma  = idex.valid ? !exma.valid : !hz_ld_exma_hit;
+wire            go_d   = !early_d_req_wait;                             //(0 with EX empty)
+wire            adv_go = (go_ma || ma_complete) && (go_d || ex_d_ready);
+(* keep *) wire id_go1 = ifid.valid && !id_hazard_early && !fault_hold && !wb_kill_issue && !pt_fire && !btbf_cancel_base;
+(* keep *) wire ex_go1 = idex.valid && !ex_dbr_wait && !wb_kill_issue;
+assign  id_issue   = adv_go && id_go1;
+assign  ex_advance = adv_go && ex_go1;
+// synthesis translate_off
+always @(posedge i_CLK) if(cen && i_RST_n) begin
+    if(id_issue !== (ifid.valid && idex_allow && !id_hazard && !fault_hold && !wb_kill_issue && !pt_fire &&
+                     !(btbf_cancel_base && exma_allow)))
+        $fatal(1, "id_issue differs from its terms");
+    if(ex_advance !== (idex.valid && ex_go && !wb_kill_issue)) $fatal(1, "ex_advance differs from its terms");
+    if(split_keep && iss_dbr !== (branch_event && branch_delayed)) $fatal(1, "a pair's first half: slot %b", iss_dbr);
+    if(id_issue && (iss_dbr && branch_taken) !== (branch_event && branch_delayed && branch_taken)) $fatal(1, "iss_dbr");
+end
+// synthesis translate_on
 
 logic   [31:0]  id_src_a_value, id_src_b_value, id_store_value;
 logic   [31:0]  id_mem_step;     //decoded transfer byte count for predecrement
@@ -3301,21 +3325,28 @@ always_comb begin
     //(one 2-input add). Register/return targets (JMP/JSR/RTS/RTE) are plain register reads.
     branch_taken   = 1'b0;
     branch_delayed = idex.branch_delayed;
-    branch_target  = idex.immediate;            //PC-relative full target, precomputed in ID
     case(idex.branch_op)
         BR_BT:   branch_taken = ex_t;
         BR_BF:   branch_taken = !ex_t;
         BR_BRA:  branch_taken = 1'b1;
         BR_BSR:  branch_taken = 1'b1;
-        BR_BRAF: begin branch_taken = 1'b1; branch_target = idex.immediate + ex_a; end  //pc+4 + Rn
-        BR_BSRF: begin branch_taken = 1'b1; branch_target = idex.immediate + ex_a; end  //pc+4 + Rn
-        BR_JMP:  begin branch_taken = 1'b1; branch_target = ex_a; end
-        BR_JSR:  begin branch_taken = 1'b1; branch_target = ex_a; end
-        BR_RTS:  begin branch_taken = 1'b1; branch_target = idex_pr; end
-        BR_RTE:  begin branch_taken = 1'b1; branch_target = i_SPC; end
-        default: begin branch_taken = 1'b0; branch_target = idex.pc + 32'd4; end
+        BR_BRAF: branch_taken = 1'b1;
+        BR_BSRF: branch_taken = 1'b1;
+        BR_JMP:  branch_taken = 1'b1;
+        BR_JSR:  branch_taken = 1'b1;
+        BR_RTS:  branch_taken = 1'b1;
+        BR_RTE:  branch_taken = 1'b1;
+        default: branch_taken = 1'b0;
     endcase
 end
+//The target: three sources off the operand's forward (one gate: op[3] is JSR, RTS, RTE, and JSR takes ex_a), then ex_a,
+//then BRAF/BSRF's sum (pc+4 in immediate). With no branch in EX it is not read.
+wire    [3:0]   br_opb     = idex.branch_op;
+wire            ex_braf    = idex.branch_op == BR_BRAF || idex.branch_op == BR_BSRF;
+wire            ex_jreg    = idex.branch_op == BR_JMP || idex.branch_op == BR_JSR;
+wire    [31:0]  br_oth     = !br_opb[3] ? idex.immediate : br_opb[1] ? i_SPC : idex_pr;
+wire    [31:0]  br_sum     = idex.immediate + ex_a;
+assign  branch_target      = ex_braf ? br_sum : ex_jreg ? ex_a : br_oth;
 
 assign branch_event    = ex_advance && idex.branch_op != BR_NONE;
 assign branch_redirect = branch_event && branch_taken;
@@ -3325,58 +3356,70 @@ wire            ex_nd_br   = (idex.branch_op == BR_BT || idex.branch_op == BR_BF
 wire            pred_ok_nd = idex.valid && idex_pred && idex_pred_m && branch_taken;
 //BRAF/BSRF's target is an add of a forwarded register: checking a prediction against it was the CPU clock's longest
 //path, so those two never count as predicted (a predicted one redirects as a wrong target does). For the others the
-//predicted target is compared with every word the operand's forward could pick (all registers) beside that pick, and
-//the pick selects one bit: the compare is not behind ex_a's mux.
-wire            ex_braf    = idex.branch_op == BR_BRAF || idex.branch_op == BR_BSRF;
-wire            pq_x0  = ifid_ptgt == exma.gpr0_data[31:1];
-wire            pq_x1  = ifid_ptgt == exma.gpr1_data[31:1];
-wire            pq_m0  = ifid_ptgt == mawb.gpr0_data[31:1];
-wire            pq_m1  = ifid_ptgt == mawb.gpr1_data[31:1];
-wire            pq_sh  = ifid_ptgt == fwd_shadow_a[31:1];
-wire            pq_src = ifid_ptgt == idex.src_a_value[31:1];
-wire            pq_pr  = ifid_ptgt == idex_pr[31:1];
-wire            pq_spc = ifid_ptgt == i_SPC[31:1];
-wire            pq_imm = ifid_ptgt == idex.immediate[31:1];
-logic           pq_a, pred_eq;
+//compare is with ex_a and with the other sources, in four parts, each to a register (2026-12-26: it was one compare a
+//source, nine, and all of it in this clock); the parts meet in pt_fire's gate.
+logic   [3:0]   pt_ne_d;
 always_comb begin
-    case(fwd_wbsel_a ? FWD_WB : fwd_lane_a)     //ex_a's own pick
-        FWD_EXMA_G0: pq_a = pq_x0;
-        FWD_EXMA_G1: pq_a = pq_x1;
-        FWD_WB:      pq_a = fwd_dep_a ? pq_sh : (fwd_lane_a == FWD_EXMA_G1 ? pq_m1 : pq_m0);
-        default:     pq_a = pq_src;
-    endcase
-    case(idex.branch_op)
-        BR_JMP, BR_JSR: pred_eq = pq_a;
-        BR_RTS:         pred_eq = pq_pr;
-        BR_RTE:         pred_eq = pq_spc;
-        default:        pred_eq = pq_imm;
-    endcase
+    pt_ne_d[0] = ex_jreg ? ifid_ptgt[8:1]   != ex_a[8:1]   : ifid_ptgt[8:1]   != br_oth[8:1];
+    pt_ne_d[1] = ex_jreg ? ifid_ptgt[16:9]  != ex_a[16:9]  : ifid_ptgt[16:9]  != br_oth[16:9];
+    pt_ne_d[2] = ex_jreg ? ifid_ptgt[24:17] != ex_a[24:17] : ifid_ptgt[24:17] != br_oth[24:17];
+    pt_ne_d[3] = ex_jreg ? ifid_ptgt[31:25] != ex_a[31:25] : ifid_ptgt[31:25] != br_oth[31:25];
 end
 //A delayed branch whose slot was predicted goes on as if the target were right (pred_go_d); the compare ends in a
 //register, and a wrong target redirects a clock later (pt_fire): what follows the slot has not left IF/ID by then.
 //A slot that issues in two halves keeps IF/ID for the second one: pt_fire waits for it (split_q).
 wire            pred_go_d  = idex.branch_delayed && idex.branch_op != BR_NONE && branch_taken && !ex_braf &&
                              ifid.valid && ifid.pred;
-logic           pt_bad;       //a wrong predicted target, not redirected yet
+logic           pt_c;         //a delayed branch left EX, its slot predicted; pt_ne: the target in parts, wrong if any
+logic   [3:0]   pt_ne;
+wire            pt_bad     = pt_c && |pt_ne;   //a wrong predicted target, not redirected yet
 logic   [31:0]  pt_tgt;       //the branch's own target
-logic           tr_neq;       //the training packet's target was not the predicted one
-assign          pt_fire    = pt_bad && !split_q;
+logic           tr_dbr;
+wire            tr_neq     = tr_dbr && |pt_ne; //the training packet's target was not the predicted one (read if it had one)
+assign          pt_fire    = pt_c && |pt_ne && !split_q;
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin
-        pt_bad <= 1'b0;
-        tr_neq <= 1'b0;
+        pt_c   <= 1'b0;
+        pt_ne  <= 4'd0;
+        tr_dbr <= 1'b0;
     end
     else if(cen) begin
-        tr_neq <= idex.branch_delayed && !pred_eq;
-        if(i_REDIRECT_VALID || wb_fault_kill) pt_bad <= 1'b0;
-        else if(pt_bad)                       pt_bad <= split_q;
-        else                                  pt_bad <= branch_redirect && pred_go_d && !pred_eq;
+        tr_dbr <= idex.branch_delayed;
+        if(!pt_bad) pt_ne <= pt_ne_d;
+        if(i_REDIRECT_VALID || wb_fault_kill) pt_c <= 1'b0;
+        else if(pt_bad)                       pt_c <= split_q;
+        else                                  pt_c <= branch_redirect && pred_go_d;
     end
 end
 always_ff @(posedge i_CLK) if(cen && !pt_bad) pt_tgt <= branch_target;
 wire            ex_repair  = idex.valid && idex_pred && !(ex_nd_br && branch_taken);
 wire            redir_eff  = (branch_redirect && !pred_ok_nd && !pred_go_d) || (ex_advance && ex_repair) || pt_fire;
 wire    [31:0]  redir_target = ex_repair ? idex.pc + (idex.fold ? 32'd4 : 32'd2) : branch_target;
+//what redirects as EX advances, for the fetch side's picks
+wire            red1       = (ex_go1 && ((idex.branch_op != BR_NONE && branch_taken && !pred_ok_nd && !pred_go_d) || ex_repair)) || pt_fire;
+// synthesis translate_off
+//pt_bad, tr_neq and branch_target as they were made
+logic   [31:0]  bt_ref;
+always_comb case(idex.branch_op)
+    BR_BRAF, BR_BSRF: bt_ref = idex.immediate + ex_a;
+    BR_JMP, BR_JSR:   bt_ref = ex_a;
+    BR_RTS:           bt_ref = idex_pr;
+    BR_RTE:           bt_ref = i_SPC;
+    default:          bt_ref = idex.immediate;
+endcase
+logic           pt_bad_ref, tr_neq_ref;
+always_ff @(posedge i_CLK or negedge i_RST_n)
+    if(!i_RST_n) begin pt_bad_ref <= 1'b0; tr_neq_ref <= 1'b0; end
+    else if(cen) begin
+        tr_neq_ref <= idex.branch_delayed && ifid_ptgt != bt_ref[31:1];
+        if(i_REDIRECT_VALID || wb_fault_kill) pt_bad_ref <= 1'b0;
+        else if(pt_bad_ref)                   pt_bad_ref <= split_q;
+        else                                  pt_bad_ref <= branch_redirect && pred_go_d && ifid_ptgt != bt_ref[31:1];
+        if(pt_bad !== pt_bad_ref) $fatal(1, "pt_bad %b for %b", pt_bad, pt_bad_ref);
+        if(tr_v && tr_meta[9] && tr_neq !== tr_neq_ref) $fatal(1, "tr_neq %b for %b", tr_neq, tr_neq_ref);
+        if(idex.branch_op != BR_NONE && branch_target !== bt_ref) $fatal(1, "branch_target %08x for %08x", branch_target, bt_ref);
+    end
+// synthesis translate_on
 wire    [31:0]  id_bt_tgt  = ifid.pc + 32'd4 + {{23{ifid.inst[7]}}, ifid.inst[7:0], 1'b0};
 
 /*
@@ -3659,10 +3702,22 @@ wire            agu_hold_mac  = exma.mem_op == MEM_MAC;   //2nd-addr source sele
 //The drop/redirect consume legs stay pair-blind.
 //A tagged target response is held until its branch redirects (tgt_open, or the redirect
 //edge itself); after that it inserts under the normal IF/ID-free rule.
-assign  i_rsp_ready = fetch_pending &&
-                      (fetch_drop || ((!ifid.valid || id_consume) && !pair_ready && !(tgt_pend && !tgt_open)) ||
-                       i_REDIRECT_VALID || (redir_eff && !(split_keep && tgt_pend)));
-assign  if_accept   = i_rsp_valid && i_rsp_ready;
+//The fetch side's advance picks (2026-12-26). Whether ID issues and EX advances (adv_go, the operand cache's hit)
+//went one after the other through the consume, the response's ready, its accept, the fetch and each register's own
+//terms. Here all of that is made twice, for adv_go = 1 (_1) and 0 (_0), and adv_go picks at the end of each net and
+//in the register's gate. (EARLY_TGT = 0: br_spec and tgt_pend are 0 and left out.) Checked against the originals below.
+wire            fkill      = i_REDIRECT_VALID || wb_fault_kill;
+wire            cons_1     = id_go1 && !id_split_first;
+//A redirect or a fault (fkill, late too: the interrupt's accept) overrides the rest in each register, in front of
+//adv_go's pick alone: take_1 and take_0, the accept as it is without a redirect, are read with none.
+wire            rdy_1e     = fetch_drop || ((!ifid.valid || cons_1) && !pair_ready) || red1;
+wire            rdy_0e     = fetch_drop || (!ifid.valid && !pair_ready) || pt_fire;
+wire            take_1     = fetch_pending && i_rsp_valid && rdy_1e;
+wire            take_0     = fetch_pending && i_rsp_valid && rdy_0e;
+(* keep *) wire rdy_1      = fetch_pending && (rdy_1e || i_REDIRECT_VALID);
+(* keep *) wire rdy_0      = fetch_pending && (rdy_0e || i_REDIRECT_VALID);
+assign  i_rsp_ready = adv_go ? rdy_1 : rdy_0;
+assign  if_accept   = i_rsp_valid && (adv_go ? rdy_1 : rdy_0);
 
 //Prediction, fetch side. bp_byp: the outstanding response delivers F first, so a fetch fired as it is accepted goes
 //to the target (registers only: such a fetch fires only with the accept). An early target of the branch in EX
@@ -3723,8 +3778,14 @@ wire            rsp_pair_ok = i_rsp_valid && L_IBUS.rsp_pair && !i_rsp_fault &&
 
 //Pipelined fetch "want to issue". A wrong-path fetch is marked via fetch_drop and its
 //line fill aborted (o_I_SQUASH).
-assign  early_i_req_raw_valid = (!fetch_pending || if_accept) && (!rsp_pair_ok || (bp_byp && !br_spec) || (bp_byp2 && !br_spec) || (ahead_ok && !br_spec)) &&
-                                !i_REDIRECT_VALID && !fault_hold && !wb_fault_kill;
+//rsp_pair_ok never holds a fetch back with the fetch ahead on: a pair answers an even fetch, which has an entry of its
+//own (bp_byp, bp_byp2) or is ahead_ok; arm_v is not up with a fetch outstanding. (Checked below, i_raw_ref.)
+wire            pair_hold  = !FETCH_AHEAD && L_IBUS.rsp_pair && !i_rsp_fault && !fetch_drop && !(bp_byp || bp_byp2);
+wire            raw_1e     = !fault_hold && (!fetch_pending || (take_1 && !(pair_hold && !red1)));      //(without fkill, as take_1)
+wire            raw_0e     = !fault_hold && (!fetch_pending || (take_0 && !(pair_hold && !pt_fire)));
+(* keep *) wire raw_1      = raw_1e && !fkill;
+(* keep *) wire raw_0      = raw_0e && !fkill;
+assign  early_i_req_raw_valid = adv_go ? raw_1 : raw_0;
 //SH-4 port: on its own bus a fetch fires whatever the data side does, except an early branch target, which needs the
 //AGU a data access has (with HS3's one bus, lbus_merge's ready carries HS3's !l_is_data).
 wire            i_req_agu   = br_spec && l_is_data;
@@ -3749,7 +3810,6 @@ wire            bp_p1_bad = pd_fetch.is_dbr || i_rsp_fault;
 wire            bp_p1_ok  = bq_first && !br_spec && !bp_p1_bad;
 wire            bp_bogus  = i_req_fire && !br_spec && !arm_v && ((bp_byp && bp_p1_bad) ||
                             (bp_byp2 && (pd_fetch_sib.is_dbr || i_rsp_fault || !L_IBUS.rsp_pair)));   //F turned out no F
-wire            bp_fire   = i_req_fire && !br_spec && bp_sel && !bp_bogus;
 `ifdef AW_FOLD
 localparam bit  FOLD = 1'b1;
 `else
@@ -3762,9 +3822,7 @@ wire            fold_rsp     = FOLD && L_IBUS.rsp_pair && !i_rsp_fault && !bq_fi
                                fold_pair(i_rsp_inst, i_rsp_sib, pd_fetch);
 wire            pair_take    = ifid_ld && L_IBUS.rsp_pair && !bp_p1_ok;    //the sibling is taken (slot or fold)
 wire            pair_capture = pair_take && !fold_rsp;                     //... into the pair slot
-wire            bp_p2_ok  = bq_second && !br_spec && pair_capture && !pd_fetch_sib.is_dbr;   //F is the sibling
 wire            bp_p2_any = bq_second && !br_spec && pair_take && !pd_fetch_sib.is_dbr;      //... in the slot or folded
-wire            bp_p2_arm = bp_p2_any && !(i_req_fire && !br_spec);                          //target not asked for yet
 wire            pair_serve   = pair_ready && !i_REDIRECT_VALID && !wb_fault_kill && !ifid_clr &&
                                (!ifid.valid || id_consume);
 wire            ifid_zero = i_REDIRECT_VALID || wb_fault_kill ||
@@ -3792,6 +3850,47 @@ wire            fp_ce     = i_req_fire || if_accept;                //fetch_pend
 //already lags past the target then, so the pending fetch is the only copy of it.
 wire            tgt_kill  = ma_second_access && tgt_pend && idex.br_mode[1] &&
                             fetch_pending && !if_accept;
+
+//The registers' next values, both ways (see "The fetch side's advance picks").
+wire            bogus_c    = !arm_v && ((bp_byp && bp_p1_bad) ||
+                                        (bp_byp2 && (pd_fetch_sib.is_dbr || i_rsp_fault || !L_IBUS.rsp_pair)));  //bp_bogus at a fire
+wire            arm_c      = bp_p1_ok || (bq_second && L_IBUS.rsp_pair && !pd_fetch_sib.is_dbr);    //F comes with this response
+wire            cap_c      = L_IBUS.rsp_pair && !bp_p1_ok && !fold_rsp;                             //pair_capture at an insert
+logic   [1:0]   nx_free, nx_pend, nx_drop, nx_arm_s, nx_arm_v, nx_pair_s, nx_valid;
+genvar g_fp;
+generate for(g_fp = 0; g_fp < 2; g_fp = g_fp + 1) begin : g_fetch_pick
+    wire cons  = (g_fp == 1) ? cons_1 : 1'b0;
+    wire keep  = (g_fp == 1) ? id_go1 && id_split_first : 1'b0;
+    wire red   = (g_fp == 1) ? red1 : pt_fire;
+    //(all of these with fkill down)
+    wire acc   = (g_fp == 1) ? take_1 : take_0;
+    wire fire  = ((g_fp == 1) ? raw_1e : raw_0e) && L_IBUS.req_ready;
+    wire ins   = acc && !fetch_drop && !red;                      //ifid_ld
+    wire serve = pair_ready && !red && (!ifid.valid || cons);     //pair_serve
+    wire drop  = acc ? fire && (red || bogus_c) : red ? fetch_pending || fire : fetch_drop;
+    wire arm   = ins && !fire && arm_c;
+    assign nx_free[g_fp]   = !fetch_pending || acc || (i_rsp_valid && i_REDIRECT_VALID);
+    assign nx_pend[g_fp]   = i_REDIRECT_VALID ? fetch_pending && !i_rsp_valid :
+                             (fire && !wb_fault_kill) || (fetch_pending && !acc);
+    assign nx_drop[g_fp]   = i_REDIRECT_VALID ? fetch_pending && !i_rsp_valid :
+                             wb_fault_kill    ? fetch_pending : drop;
+    assign nx_arm_s[g_fp]  = !fkill && arm;
+    assign nx_arm_v[g_fp]  = !fkill && (arm || (arm_v && !fire && !red));
+    assign nx_pair_s[g_fp] = !fkill && ins && cap_c;
+    assign nx_valid[g_fp]  = !fkill && (red ? keep : ins || serve || (ifid.valid && !cons));
+end endgenerate
+wire            fetch_free       = nx_free[adv_go];      //none outstanding, or it is answered: a fetch may fire
+wire            fetch_pending_nx = nx_pend[adv_go];
+wire            fetch_drop_nx    = nx_drop[adv_go];
+wire            arm_s_nx         = nx_arm_s[adv_go];
+wire            arm_v_nx         = nx_arm_v[adv_go];
+wire            pair_s_nx        = nx_pair_s[adv_go];
+wire            ifid_valid_nx    = nx_valid[adv_go];
+//With split_q EX holds the first half or nothing: no branch redirects, and only the second half's issue empties IF/ID.
+(* keep *) wire split_1          = !fkill && (id_go1 ? id_split_first : split_q);
+(* keep *) wire split_0          = !fkill && split_q;
+assign          split_q_nx       = adv_go ? split_1 : split_0;
+//fetch_drop's enable and next value as they were, for the check of the picks alone (below; synthesis drops them)
 wire            drop_ce   = i_REDIRECT_VALID || wb_fault_kill || redir_eff || if_accept || tgt_kill;
 
 //accept arm: a request FIRED at a branch-redirect edge still carries the old fetch_pc
@@ -3845,6 +3944,28 @@ wire            bank1_nx  = (rte_pre_wb || rte_wr_wb || o_RTE_VALID)
                                         ? (i_SSR[30] && i_SSR[29]) :
                             sr_wr_wb    ? (mawb.gpr0_data[30] && mawb.gpr0_data[29]) :
                                           gpr_active_bank1;
+
+// synthesis translate_off
+//The fetch side's advance picks against the original expressions
+wire            i_rdy_ref  = fetch_pending &&
+                      (fetch_drop || ((!ifid.valid || id_consume) && !pair_ready && !(tgt_pend && !tgt_open)) ||
+                       i_REDIRECT_VALID || (redir_eff && !(split_keep && tgt_pend)));
+wire            i_raw_ref  = (!fetch_pending || if_accept) && (!rsp_pair_ok || (bp_byp && !br_spec) || (bp_byp2 && !br_spec) || (ahead_ok && !br_spec)) &&
+                             !i_REDIRECT_VALID && !fault_hold && !wb_fault_kill;
+wire            bp_fire    = i_req_fire && !br_spec && bp_sel && !bp_bogus;
+wire            bp_p2_arm  = bp_p2_any && !(i_req_fire && !br_spec);
+wire            arm_clr_ref= i_REDIRECT_VALID || wb_fault_kill || redir_eff || tgt_fire || (bp_fire && arm_v);
+wire            arm_set_ref= (ifid_ld && bp_p1_ok && !i_req_fire) || bp_p2_arm;
+always @(posedge i_CLK) if(cen && i_RST_n) begin
+    if(i_rsp_ready !== i_rdy_ref || early_i_req_raw_valid !== i_raw_ref) $fatal(1, "fetch picks: ready, request");
+    if(fetch_free !== (!fetch_pending || if_accept) || fetch_pending_nx !== (fp_ce ? i_req_fire : fetch_pending) ||
+       fetch_drop_nx !== (drop_ce ? drop_d : fetch_drop)) $fatal(1, "fetch picks: pending, drop");
+    if(arm_s_nx !== (!arm_clr_ref && arm_set_ref) || arm_v_nx !== (!arm_clr_ref && (arm_set_ref || arm_v)) ||
+       pair_s_nx !== pair_capture) $fatal(1, "fetch picks: arm, pair");
+    if(ifid_valid_nx !== (!ifid_zero && (ifid_ld || pair_serve || ifid.valid))) $fatal(1, "fetch picks: ifid.valid");
+    if(split_q_nx !== (!(ifid_zero || ifid_ld || pair_serve) && (split_keep || split_q))) $fatal(1, "fetch picks: split_q");
+end
+// synthesis translate_on
 
 //r_bank1 declared at the GPR section; SR resets to MD=1/RB=1 (ctrl_reg 32'h7000_00F0).
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
@@ -4934,14 +5055,15 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         arm_v           <= 1'b0;
         arm_s           <= 1'b0;
         arm_tgt_h       <= '0;
-        pair_pred       <= 1'b0;
+        pair_pred_c     <= 1'b0;
+        pair_pred_h     <= 1'b0;
         pair_pstrong_h  <= 1'b0;
         pair_ptgt_h     <= '0;
         ifid.pred       <= 1'b0;
         ifid_ptgt       <= '0;
         ifid_pstrong    <= 1'b0;
         idex_pred       <= 1'b0;
-        idex_pred_m     <= 1'b0;
+        idex_pm         <= 4'd0;
         idex_pstrong    <= 1'b0;
         mac_armed         <= 1'b0;
         agu_base_q        <= 32'd0;
@@ -5175,11 +5297,13 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 //Prediction: checked in EX unless this is the slot of a branch that is taken at this edge (then the
                 //branch has checked it, or redirects); a pair's first half leaves it to the second.
                 idex_pred        <= id_issue && ifid.pred && !id_split_first &&
-                                    !(branch_event && branch_delayed && branch_taken) &&
+                                    !(iss_dbr && branch_taken) &&
                                     !(split_q && split_slot && split_taken);
-                idex_pred_m      <= ifid.pred && !id_decode.branch_delayed &&
-                                    (id_decode.branch_op == BR_BT || id_decode.branch_op == BR_BF) &&
-                                    (ifid_ptgt == id_bt_tgt[31:1]);
+                idex_pm          <= {ifid_ptgt[31:25] == id_bt_tgt[31:25], ifid_ptgt[24:17] == id_bt_tgt[24:17],
+                                     ifid_ptgt[16:9]  == id_bt_tgt[16:9],
+                                     ifid.pred && !id_decode.branch_delayed &&
+                                     (id_decode.branch_op == BR_BT || id_decode.branch_op == BR_BF) &&
+                                     ifid_ptgt[8:1] == id_bt_tgt[8:1]};
                 idex_pstrong     <= ifid_pstrong;
                 idex_pr          <= pr_id;
                 //preserved AGU-only duplicate: same cone as idex.is_data above
@@ -5341,8 +5465,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         //ifid.valid (or reads junk harmlessly: the GPR read-ahead, hazard terms under
         //id_issue). The 89-bit data cluster rides the load-only enable (a placement-
         //local keep duplicate), halving the deep CE net's fanout.
-        if(ifid_zero)    ifid.valid <= 1'b0;
-        else if(ifid_ld || pair_serve) ifid.valid <= 1'b1;
+        ifid.valid <= ifid_valid_nx;
         if(pair_serve_dat) begin
             //Held sibling insert: register-sourced, exclusive with the response insert.
             ifid.pc          <= pair_pc;
@@ -5381,38 +5504,33 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         if(i_REDIRECT_VALID || wb_fault_kill || redir_eff) fold_last_dbr <= 1'b0;
         else if(pair_serve)                                fold_last_dbr <= pair_pd.is_dbr;
         else if(ifid_ld)                                   fold_last_dbr <= pd_fetch.is_dbr && !fold_rsp;
-        if(pair_capture) pair_pred <= bp_p2_ok;
-        pair_s         <= pair_capture;
-        pair_pc_c      <= fetch_pc;    //= the sibling's PC (see the rails invariant)
+        pair_s         <= pair_s_nx;                   //(at a capture fetch_pc, next clock's fpc_h, is the sibling's PC)
         pair_inst_c    <= i_rsp_sib;
         pair_pd_c      <= pd_fetch_sib;
-        pair_ptgt_c    <= bq_tgt;
-        pair_pstrong_c <= bq_strong;
+        pair_pred_c    <= bq_second && !br_spec && !pd_fetch_sib.is_dbr;   //bp_p2_ok at a capture
         pair_pc_h      <= pair_pc;
         pair_inst_h    <= pair_inst;
         pair_pd_h      <= pair_pd;
         pair_ptgt_h    <= pair_ptgt;
         pair_pstrong_h <= pair_pstrong;
+        pair_pred_h    <= pair_pred;
         //Prediction state. The entry of the fetch being fired; the target still to be asked for.
-        if(!fetch_pending || if_accept) begin     //(a fetch can fire only then; if none does, no entry is read)
+        if(fetch_free) begin                      //(a fetch can fire only then; if none does, no entry is read)
             bq_first  <= !br_spec && bt_hit && (bt_meta_q[8] == bp_key[1]);
             bq_second <= !br_spec && bt_hit && bt_meta_q[8] && !bp_key[1];
         end
-        bq_s        <= !fetch_pending || if_accept;
+        bq_s        <= fetch_free;
         bq_strong_c <= bt_meta_q[9];
         bq_tgt_c    <= bt_tgt_q;
         bq_strong_h <= bq_strong;
         bq_tgt_h    <= bq_tgt;
-        if(i_REDIRECT_VALID || wb_fault_kill || redir_eff || tgt_fire) arm_v <= 1'b0;
-        else if(bp_fire && arm_v)                                       arm_v <= 1'b0;
-        else if((ifid_ld && bp_p1_ok && !i_req_fire) || bp_p2_arm) arm_v <= 1'b1;
-        arm_s     <= !(i_REDIRECT_VALID || wb_fault_kill || redir_eff || tgt_fire) && !(bp_fire && arm_v) &&
-                     ((ifid_ld && bp_p1_ok && !i_req_fire) || bp_p2_arm);
-        arm_tgt_c <= bq_tgt;
+        arm_v     <= arm_v_nx;
+        arm_s     <= arm_s_nx;
         arm_tgt_h <= arm_tgt;
         if(bp_cancel) begin
             ifid.pred <= 1'b0;
-            pair_pred <= 1'b0;
+            pair_pred_c <= 1'b0;
+            pair_pred_h <= 1'b0;
         end
 
         fpc_s <= fpc_s_nx;
@@ -5421,12 +5539,12 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         fpc_f2 <= bp_key + 32'd4;
         fpc_a <= fetch_pc + 32'd2;
         fpc_h <= fetch_pc;
-        if(fp_ce)   fetch_pending <= i_req_fire;
-        fpp_s <= !fetch_pending || if_accept;          //fetch_pending_pc <= bp_key on a fire (or with none outstanding)
-        if(!fetch_pending || if_accept) fpp_1 <= bp_key[1];
+        fetch_pending <= fetch_pending_nx;
+        fpp_s <= fetch_free;                           //fetch_pending_pc <= bp_key on a fire (or with none outstanding)
+        if(fetch_free) fpp_1 <= bp_key[1];
         fpp_c <= bp_key;                               //(an early target's PC is fetch_pc, see ifid.pc)
         fpp_h <= fetch_pending_pc;
-        if(drop_ce) fetch_drop <= drop_d;
+        fetch_drop <= fetch_drop_nx;
         //tgt_pend: the outstanding fetch is the EX branch's target. Set by a tagged fire,
         //cleared at its accept, killed with the fetch on any flush or the stale-T guard.
         if(i_REDIRECT_VALID || wb_fault_kill || tgt_kill) begin
@@ -5518,7 +5636,7 @@ logic           arq_we, arq_t;     //the adder's T due (ar_late), a clock after 
 //fixed at 0 and 1 (rail {mc, acc}), from the early terms, and the two pick the rail in one LUT at the end. Exact
 //whatever else is late: the rail picked is the one made with the true values (Shannon), the same expressions as the
 //originals, which stay for everything else; sim-checked below against them every clock.
-logic   [3:0]   rl_t_base, rl_t_ex_we, rl_ifid_ld, rl_pair_serve;
+logic   [3:0]   rl_t_base, rl_t_ex_we;
 genvar g_rl;   //(Quartus 17: a generate region, the genvar outside it)
 generate for(g_rl = 0; g_rl < 4; g_rl = g_rl + 1) begin : g_adv_rail
     localparam MC = (g_rl >= 2), ACC = (g_rl % 2 == 1);    //rail g_rl = {mc, acc} (1-bit compares)
@@ -5528,13 +5646,6 @@ generate for(g_rl = 0; g_rl < 4; g_rl = g_rl + 1) begin : g_adv_rail
                          (!(early_d_req_wait && exma_allow_r) || ACC);
     wire idex_allow_r  = !idex.valid || (ex_complete_r && exma_allow_r);
     wire ex_advance_r  = idex.valid && ex_complete_r && exma_allow_r && !wb_kill_issue;
-    //IF/ID's data (and what follows it: the hazard ids, the GPR read addresses) loads whenever the packet in it is
-    //gone or dead at this edge: every redirect, fault or cancelled issue empties IF/ID, and what an empty IF/ID
-    //holds is not read. So its selects need none of those terms (2026-12-25), only IF/ID's valid bits do.
-    //Nor the response's own: an empty IF/ID takes whatever the instruction cache shows, answer or not, until one comes.
-    wire id_free_r     = !ifid.valid || (idex_allow_r && !id_hazard_r && !id_split_first && !fault_hold);
-    (* keep *) wire ifid_ld_r    = !pair_ready && id_free_r;
-    (* keep *) wire pair_serve_r = pair_ready && id_free_r;
     wire t_rte_r   = ex_advance_r && idex.event_rte;
     (* keep *) wire t_ex_we_r = !i_REDIRECT_VALID && !t_rte_r && ex_advance_r && alu_t_we && !ar_late;
     wire t_ma_we_r = MC && exma.valid && !exma.fault && !wb_fault_pending && ma_result.t_we;
@@ -5543,18 +5654,26 @@ generate for(g_rl = 0; g_rl < 4; g_rl = g_rl + 1) begin : g_adv_rail
                      (t_ma_we_r && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst) && ma_pr) ? dpu_t :
                      fcq_we ? fcq_t : arq_we ? arq_t :
                      (!exma.valid && !mawb.valid) ? i_SR[0] : r_t;
-    assign rl_ifid_ld[g_rl]    = ifid_ld_r;
-    assign rl_pair_serve[g_rl] = pair_serve_r;
     assign rl_t_base[g_rl]     = t_base_r;
     assign rl_t_ex_we[g_rl]    = t_ex_we_r;
 end endgenerate
 wire    [1:0]   adv_late = {ma_complete, ex_d_ready};
-assign  ifid_ld_dat    = rl_ifid_ld[adv_late];
-assign  pair_serve_dat = rl_pair_serve[adv_late];
-assign  ifid_ld_hz     = rl_ifid_ld[adv_late];
-assign  pair_serve_hz  = rl_pair_serve[adv_late];
-assign  ifid_ld_gpr    = rl_ifid_ld[adv_late];
-assign  pair_serve_gpr = rl_pair_serve[adv_late];
+//IF/ID's data (and what follows it: the hazard ids, the GPR read addresses) loads whenever the packet in it is
+//gone or dead at this edge: every redirect, fault or cancelled issue empties IF/ID, and what an empty IF/ID
+//holds is not read. So its selects need none of those terms (2026-12-25), only IF/ID's valid bits do.
+//Nor the response's own: an empty IF/ID takes whatever the instruction cache shows, answer or not, until one comes.
+//The two late inputs come in with adv_go's gate, as at id_issue (2026-12-26; they had four rails each).
+wire            id_free_1    = !ifid.valid || (!id_hazard_early && !id_split_first && !fault_hold);
+(* keep *) wire ld_free_1    = !pair_ready && id_free_1;
+(* keep *) wire serve_free_1 = pair_ready && id_free_1;
+(* keep *) wire ld_free_0    = !pair_ready && !ifid.valid;
+(* keep *) wire serve_free_0 = pair_ready && !ifid.valid;
+assign  ifid_ld_dat    = adv_go ? ld_free_1 : ld_free_0;
+assign  pair_serve_dat = adv_go ? serve_free_1 : serve_free_0;
+assign  ifid_ld_hz     = adv_go ? ld_free_1 : ld_free_0;
+assign  pair_serve_hz  = adv_go ? serve_free_1 : serve_free_0;
+assign  ifid_ld_gpr    = adv_go ? ld_free_1 : ld_free_0;
+assign  pair_serve_gpr = adv_go ? serve_free_1 : serve_free_0;
 //T: the rails pick whether EX writes it and what it is if not; both of EX's own values (t_mag, t_ex_rest) come in the
 //register's one gate (2026-12-22: t_ex_rest went through two gates more).
 (* keep *) wire t_base_l = rl_t_base[adv_late];

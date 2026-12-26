@@ -311,7 +311,7 @@ logic           bram_is_arr;        //a cache array (0xF0, 0xF1, 0xF4, 0xF5)
 logic           acc_d_q;
 logic           acc_i_q;
 logic   [31:0]  ibram_addr;         //the fetch port's access resolving this cycle
-logic           ibram_region_c;
+wire            ibram_region_c = cacheable(ibram_addr);   //(it was a register, behind the fetch address's selects)
 
 always_comb begin
     case(bram_size)
@@ -782,7 +782,6 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         i_pend        <= 1'b0;
         i_pend_st     <= S_IDLE;
         ibram_addr    <= 32'd0;
-        ibram_region_c <= 1'b0;
         cur_write     <= 1'b0;
         cur_pref      <= 1'b0;
         cur_cbop      <= 2'd0;
@@ -1396,7 +1395,6 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             acc_d_q       <= redo_d;
             acc_i_q       <= redo_i;
             ibram_addr    <= cur_iaddr;
-            ibram_region_c <= cacheable(cur_iaddr);
             redo_d        <= 1'b0;
             redo_i        <= 1'b0;
             redo_res      <= 1'b1;
@@ -1429,7 +1427,6 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             acc_d_q       <= acc_d_nx;
             acc_i_q       <= acc_i_nx;
             ibram_addr    <= ilive_addr;
-            ibram_region_c <= cacheable(ilive_addr);
         end
     end end
 end
