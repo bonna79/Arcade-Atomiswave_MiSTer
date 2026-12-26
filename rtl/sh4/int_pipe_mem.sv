@@ -7,20 +7,21 @@
     cen_n on the same two physical ports) dies with the half-clock: one edge now
     carries up to two WB writes AND two ID read-address captures. Built as a
     LIVE-VALUE-TABLE bank pair: bank0 holds lane-0 writes, bank1 lane-1 writes,
-    each duplicated per read port -> four 32x32 SIMPLE DUAL-PORT M10Ks. A 32x1
-    FF table records which bank wrote each register last; the read output is one
-    registered-select 2:1 over the two bank words (select tCO << RAM q tCO).
+    each duplicated per read port -> four 32x33 SIMPLE DUAL-PORT M10Ks. Which bank
+    wrote a register last travels with the words (2026-12-26): bit 32 of both banks'
+    words is equal if bank0 did, different if bank1. A write needs the other bank's
+    bit of its register: two 32x1 small RAMs. (It was a table of 32 flip-flops read at
+    the next read address, which comes late, in front of a registered select.)
 
     M10K is the MEASURED choice: an MLAB 2W2R LVT variant was built and fitted
     on the dclk netlist - its read (FF -> 2 MLAB cells -> lvt mux, three routed
     fabric hops) measured ~1 ns SLOWER than the M10K's self-contained ~2.3 ns
     tCO. The LVT concept was fine; the MLAB read path was not.
 
-    Same-edge W/R collision returns OLD data (RAM old-data + pre-edge LVT, a
-    consistent pair); the pipeline's WB shadow forward lanes (wb0z/wb1z in
+    A same-edge W/R collision's word is not used; the pipeline's WB shadow forward lanes (wb0z/wb1z in
     int_pipe) supply the new value, so no output bypass mux is needed here.
     Lane0/lane1 same-destination double writes are suppressed upstream in ID
-    (gpr1_we killed on gpr0_dst == gpr1_dst), so LVT write order never matters.
+    (gpr1_we killed on gpr0_dst == gpr1_dst), so the two bits never cross.
 */
 
 /* verilator lint_off DECLFILENAME */
@@ -50,31 +51,41 @@ module gpr_2r2w (
 
 //Four SDP banks: bank<lane>_r<port>. no_rw_check: collisions are architected
 //around (shadow forward upstream), so the colliding q is never consumed.
-(* ramstyle = "M10K, no_rw_check" *) logic [31:0] bank0_r0 [0:31];
-(* ramstyle = "M10K, no_rw_check" *) logic [31:0] bank0_r1 [0:31];
-(* ramstyle = "M10K, no_rw_check" *) logic [31:0] bank1_r0 [0:31];
-(* ramstyle = "M10K, no_rw_check" *) logic [31:0] bank1_r1 [0:31];
+(* ramstyle = "M10K, no_rw_check" *) logic [32:0] bank0_r0 [0:31];
+(* ramstyle = "M10K, no_rw_check" *) logic [32:0] bank0_r1 [0:31];
+(* ramstyle = "M10K, no_rw_check" *) logic [32:0] bank1_r0 [0:31];
+(* ramstyle = "M10K, no_rw_check" *) logic [32:0] bank1_r1 [0:31];
 
-logic   [31:0]  lvt;                    //1 = bank1 (lane 1) wrote this register last
-logic   [31:0]  q_b0r0, q_b0r1, q_b1r0, q_b1r1;
-logic           sel_r0, sel_r1;         //registered LVT picks, in step with the RAM q
+//Bit 32 of each bank's words once more, read as they stand at the other lane's write address
+(* ramstyle = "MLAB, no_rw_check" *) logic [0:0] tag0 [0:31];
+(* ramstyle = "MLAB, no_rw_check" *) logic [0:0] tag1 [0:31];
+wire            tag0_d = tag1[i_WADDR0][0];     //equal: bank0 wrote last
+wire            tag1_d = !tag0[i_WADDR1][0];    //different: bank1 did
+logic   [32:0]  q_b0r0, q_b0r1, q_b1r0, q_b1r1;
+wire            sel_r0 = q_b0r0[32] ^ q_b1r0[32];
+wire            sel_r1 = q_b0r1[32] ^ q_b1r1[32];
+// synthesis translate_off
+initial for(int i = 0; i < 32; i = i + 1) begin     //(RAMs start at 0 in the FPGA)
+    tag0[i] = 1'b0; tag1[i] = 1'b0;
+    bank0_r0[i] = 33'd0; bank0_r1[i] = 33'd0; bank1_r0[i] = 33'd0; bank1_r1[i] = 33'd0;
+end
+// synthesis translate_on
 
 always_ff @(posedge i_CLK) if(i_EN) begin
     if(i_WE0) begin
-        bank0_r0[i_WADDR0] <= i_WDATA0;
-        bank0_r1[i_WADDR0] <= i_WDATA0;
+        bank0_r0[i_WADDR0] <= {tag0_d, i_WDATA0};
+        bank0_r1[i_WADDR0] <= {tag0_d, i_WDATA0};
+        tag0[i_WADDR0]     <= tag0_d;
     end
     if(i_WE1) begin
-        bank1_r0[i_WADDR1] <= i_WDATA1;
-        bank1_r1[i_WADDR1] <= i_WDATA1;
+        bank1_r0[i_WADDR1] <= {tag1_d, i_WDATA1};
+        bank1_r1[i_WADDR1] <= {tag1_d, i_WDATA1};
+        tag1[i_WADDR1]     <= tag1_d;
     end
     q_b0r0 <= bank0_r0[i_RADDR0];
     q_b0r1 <= bank0_r1[i_RADDR1];
     q_b1r0 <= bank1_r0[i_RADDR0];
     q_b1r1 <= bank1_r1[i_RADDR1];
-    //Pre-edge LVT values: a same-edge write is not visible (old-data, matching the banks).
-    sel_r0 <= lvt[i_RADDR0];
-    sel_r1 <= lvt[i_RADDR1];
 end
 
 `ifdef HS3_RDW_HOSTILE_GPR
@@ -88,17 +99,12 @@ always_ff @(posedge i_CLK) if(i_EN) begin
     col_b1r0 <= i_WE1 && (i_WADDR1 == i_RADDR0);
     col_b1r1 <= i_WE1 && (i_WADDR1 == i_RADDR1);
 end
-assign  o_RDATA0 = sel_r0 ? (col_b1r0 ? ~q_b1r0 : q_b1r0) : (col_b0r0 ? ~q_b0r0 : q_b0r0);
-assign  o_RDATA1 = sel_r1 ? (col_b1r1 ? ~q_b1r1 : q_b1r1) : (col_b0r1 ? ~q_b0r1 : q_b0r1);
+assign  o_RDATA0 = sel_r0 ? (col_b1r0 ? ~q_b1r0[31:0] : q_b1r0[31:0]) : (col_b0r0 ? ~q_b0r0[31:0] : q_b0r0[31:0]);
+assign  o_RDATA1 = sel_r1 ? (col_b1r1 ? ~q_b1r1[31:0] : q_b1r1[31:0]) : (col_b0r1 ? ~q_b0r1[31:0] : q_b0r1[31:0]);
 `else
-assign  o_RDATA0 = sel_r0 ? q_b1r0 : q_b0r0;
-assign  o_RDATA1 = sel_r1 ? q_b1r1 : q_b0r1;
+assign  o_RDATA0 = sel_r0 ? q_b1r0[31:0] : q_b0r0[31:0];
+assign  o_RDATA1 = sel_r1 ? q_b1r1[31:0] : q_b0r1[31:0];
 `endif
-
-always_ff @(posedge i_CLK) if(i_EN) begin
-    if(i_WE0) lvt[i_WADDR0] <= 1'b0;
-    if(i_WE1) lvt[i_WADDR1] <= 1'b1;
-end
 
 // synthesis translate_off
 //Behavioral mirror for testbench probing (cpu_core_tb gpr()/bank checks read .ram).
@@ -107,6 +113,21 @@ logic   [31:0]  ram [0:31];
 always_ff @(posedge i_CLK) if(i_EN) begin
     if(i_WE0) ram[i_WADDR0] <= i_WDATA0;
     if(i_WE1) ram[i_WADDR1] <= i_WDATA1;
+end
+//The word read is the last one written before the read (a collision's is not used)
+logic   [31:0]  ref_r0, ref_r1, ref_v;
+logic           ref_c0, ref_c1;
+initial begin ref_v = 32'd0; ref_c0 = 1'b1; ref_c1 = 1'b1; end
+always_ff @(posedge i_CLK) if(i_EN) begin
+    if(i_WE0) ref_v[i_WADDR0] <= 1'b1;
+    if(i_WE1) ref_v[i_WADDR1] <= 1'b1;
+    ref_r0 <= ram[i_RADDR0];
+    ref_r1 <= ram[i_RADDR1];
+    ref_c0 <= !ref_v[i_RADDR0] || (i_WE0 && i_WADDR0 == i_RADDR0) || (i_WE1 && i_WADDR1 == i_RADDR0);
+    ref_c1 <= !ref_v[i_RADDR1] || (i_WE0 && i_WADDR0 == i_RADDR1) || (i_WE1 && i_WADDR1 == i_RADDR1);
+    if(!ref_c0 && o_RDATA0 !== ref_r0) $fatal(1, "GPR port 0 reads %08x for %08x", o_RDATA0, ref_r0);
+    if(!ref_c1 && o_RDATA1 !== ref_r1) $fatal(1, "GPR port 1 reads %08x for %08x", o_RDATA1, ref_r1);
+    if(i_WE0 && i_WE1 && i_WADDR0 == i_WADDR1) $fatal(1, "both lanes write GPR %0d", i_WADDR0);
 end
 // synthesis translate_on
 

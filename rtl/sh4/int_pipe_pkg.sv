@@ -351,7 +351,6 @@ typedef struct packed {
 
     //Serialized events handled by the future CPU-state controller
     logic           event_trapa;
-    logic   [7:0]   trapa_imm;
     logic           event_rte;
     logic           event_sleep;
     logic           event_ldtlb;
@@ -426,7 +425,6 @@ typedef struct packed {
 
     //CPU-state events
     logic           event_trapa;
-    logic   [7:0]   trapa_imm;
     logic           event_rte;
     logic           event_sleep;
     logic           event_ldtlb;
@@ -494,7 +492,6 @@ typedef struct packed {
 
     //Retirement events for external state control
     logic           event_trapa;
-    logic   [7:0]   trapa_imm;
     logic           event_rte;
     logic           event_sleep;
     logic           event_ldtlb;
@@ -655,6 +652,7 @@ function automatic pd_route_t pd_route(input logic [15:0] inst);
                     4'h0, 4'h1, 4'h2: begin pd_route.st_used = 1'b1; pd_route.st_sel = PD_SRC_R0; end //MOV.x R0,@(disp,GBR)
                     4'h8, 4'h9, 4'hA, 4'hB, 4'hC, 4'hD, 4'hE, 4'hF: begin //imm logic / byte GBR RMW on R0
                         pd_route.a_used = 1'b1; pd_route.a_sel = PD_SRC_R0;
+                        pd_route.b_sel = PD_SRC_R0; //the RMWs' address adds R0 on the b side (gbrx)
                     end
                     default: ;
                 endcase
@@ -911,67 +909,27 @@ typedef enum logic [1:0] {
 //The EX gpr0 leg excludes loads (word not ready until MA; the load-use interlock
 //holds the consumer in ID instead, and the FWD_WB view catches the release: the
 //consumer issues at the load's completion edge, so its first EX cycle IS the
-//producer's one live mawb cycle).
+//producer's one live mawb cycle). MA's gpr0 word goes the same way whatever made it
+//(2026-12-26); its gpr1, which can wait there under a miss, is read in ID.
 //Fault/flush qualifiers omitted on the discard argument (see load_forward_active
 //history): a faulting/killed producer flushes this consumer's packet with it.
 function automatic fwd_lane_t fwd_lane_pick(
     input logic        source_used,
     input logic [4:0]  source_id,
     input idex_t       idex,           //producer candidate in EX
-    input exma_t       exma            //older load candidate in MA
+    input exma_t       exma,           //older candidate in MA
+    input logic        ma_g0_out       //its gpr0 is written and leaves MA with this consumer's issue (int_pipe.sv)
 );
-    logic ex_g1, ex_g0, ld_ma;
+    logic ex_g1, ex_g0, ma_g0;
     begin
         ex_g1 = source_used && idex.valid &&
                 idex.gpr1_we && idex.gpr1_dst == source_id;
         ex_g0 = source_used && idex.valid && idex.mem_op != MEM_LOAD &&
                 idex.gpr0_we && idex.gpr0_dst == source_id;
-        ld_ma = source_used && exma.mem_op == MEM_LOAD &&
-                exma.gpr0_we && exma.gpr0_dst == source_id;
+        ma_g0 = source_used && ma_g0_out && exma.gpr0_dst == source_id;
         fwd_lane_pick = ex_g1 ? FWD_EXMA_G1 :
                         ex_g0 ? FWD_EXMA_G0 :
-                        ld_ma ? FWD_WB      : FWD_NONE;
-    end
-endfunction
-
-//MA-only ID residue forward: the EX live leg and the MA load word moved to the
-//EX-head lanes (fwd_lane_pick above), so ID folds ONLY the registered MA (exma)
-//producer over the WB-lane / R0-mirror base residue. Registered fields throughout;
-//exma's write enables are clear in an empty or faulting packet, so they need no valid or fault.
-function automatic logic [31:0] ma_forward(
-    input logic [31:0] base_value,     //WB-lane / R0-mirror residue for this source
-    input logic        source_used,
-    input logic [4:0]  source_id,
-    input exma_t       exma
-);
-    logic        ma_g1, ma_take;
-    logic [31:0] ma_val;
-    begin
-        //gpr1 is the address-update lane (ready in EX, loads included); gpr0
-        //excludes loads (their word rides the EX-head SHADOW deposit instead).
-        ma_g1   = source_used &&
-                  exma.gpr1_we && exma.gpr1_dst == source_id;
-        ma_take = ma_g1 || (source_used &&
-                            exma.mem_op != MEM_LOAD &&
-                            exma.gpr0_we && exma.gpr0_dst == source_id);
-        ma_val  = ma_g1 ? exma.gpr1_data : exma.gpr0_data;
-        ma_forward = ma_take ? ma_val : base_value;
-    end
-endfunction
-
-//Select-only twin of ma_forward: does the MA producer shadow this source (steers
-//the GPR BRAM words off the last-level operand mux onto the early residue).
-function automatic logic ma_take_only(
-    input logic        source_used,
-    input logic [4:0]  source_id,
-    input exma_t       exma
-);
-    begin
-        ma_take_only = (source_used &&
-                        exma.gpr1_we && exma.gpr1_dst == source_id) ||
-                       (source_used &&
-                        exma.mem_op != MEM_LOAD &&
-                        exma.gpr0_we && exma.gpr0_dst == source_id);
+                        ma_g0 ? FWD_WB      : FWD_NONE;
     end
 endfunction
 
