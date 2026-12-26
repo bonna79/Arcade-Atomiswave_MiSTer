@@ -3214,7 +3214,7 @@ always @(posedge i_CLK) if(cen && i_RST_n) begin
     if(fwd_lane_a_agu !== {fwd_lane_a != FWD_NONE, fwd_g1_a} || fwd_lane_b_agu !== {fwd_lane_b != FWD_NONE, fwd_g1_b} ||
        fwd_wbsel_a_agu !== fwd_wbsel_a || fwd_wbsel_b_agu !== fwd_wbsel_b)
         $fatal(1, "the AGU's forward lanes differ from EX's");
-    if(ea_addr_addend !== ex_b || (idex.valid && !(wb_valid && mawb.fault) && ea_addr_base !== ex_a))
+    if(ea_addr_addend !== ex_b || (idex.valid && !idex.branch_delayed && !(wb_valid && mawb.fault) && ea_addr_base !== ex_a))
         $fatal(1, "the AGU's operands differ from EX's, inst %04x", idex.inst);
 end
 // synthesis translate_on
@@ -3908,7 +3908,10 @@ wire    drop_d    = i_REDIRECT_VALID ? (if_accept ? 1'b0 : fetch_pending) :
 //operand cache's hit; a MAC or byte RMW completes only after that request, but for a fault, which kills what follows.
 //EX is empty meanwhile, so idex_allow is up and alone enables the capture.)
 wire    agu_hold_sel = agu_hold_base && !(ma_second_access && data_req_sent);
-wire    agu_ce    = idex_allow;
+//(A delayed branch waiting in EX for its slot makes no request and does not read the base: that wait, which carries ID's
+//hazards, is left out, 2026-12-26.)
+(* keep *) wire agu_b0 = !idex.valid || !early_d_req_wait;
+wire    agu_ce    = (al_a0 || (al_a1 && d_rsp_valid)) && (agu_b0 || (al_b1 && L_BUS.req_ready));
 // synthesis translate_off
 always @(posedge i_CLK) if(cen && i_RST_n && agu_hold_base && !idex_allow) $fatal(1, "the held address is not loaded");
 // synthesis translate_on
