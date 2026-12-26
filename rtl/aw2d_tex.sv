@@ -85,12 +85,13 @@ module aw2d_tex #(
     input             cb_look,      // look c_addr up (the settle's clocks), else cb_hint_addr with cb_hint
     // back
     input             hold,         // the back holds its pixel (the core's tile buffer: a write to its place is owed)
-    output            o_en,         // the stages that follow advance (the last pixel out of the unit moves on)
-    output            o_en_lo,      // the stages after the core's tile buffer read advance (with hold: a bubble in)
+                                    // (the last pixel out of the unit moves on in every clock without hold)
     output            o_valid,
     output reg [31:0] o_argb,       // white for a pixel without texture
     output reg [31:0] o_argb1,      // a pair's second pixel's
     output  [SBW-1:0] o_sb,
+    output            o_nvalid,     // the pixel that comes out next (B7's), and its side band
+    output  [SBW-1:0] o_nsb,
     output            busy,         // a pixel is inside
     output            f_busy,       // a pixel is in the front (F0), before the queue
     output            fetching,     // a line or a codebook is on its way
@@ -442,22 +443,26 @@ module aw2d_tex #(
     reg  [11:0] cba [0:3];                          // the codebook lanes' addresses
     reg  [31:0] c6 [0:3];
     reg  [15:0] h0 [0:3], h1 [0:3];                 // per channel, filtered across u: row 0, row 1
-    // the side band from B2 to B7 in block RAM, not in registers (2026-12-17, room: about 490 registers): a ring of
-    // eight written with q1's side band at every step (as sb2 was) and read five steps behind it, so that sb8 takes
-    // what sb7 would have held
+    // 2026-12-26: a pixel that waits for a line holds B2 and the stages before it only; those after go on and empty
+    // (before, the hit test's answer was the enable of every register from B2 to the tile buffer, 2,500 of them, and
+    // the system clock's longest path). They stop for hold alone, a register.
+    // The side band from B2 to B7 in block RAM, not in registers (2026-12-17, room: about 490 registers): a ring of
+    // eight, a pixel written as it enters B2 and read as it enters B7
     (* ramstyle = "M10K, no_rw_check" *) reg [SBW-1:0] sbm [0:7];
     reg  [SBW-1:0] sbq, sb8;
-    reg      [2:0] sb_wp = 3'd0;
+    reg      [2:0] sb_wp = 3'd0, sb_rp = 3'd0;
     // the back's settings for the pixel in B2, B4 and B5, chosen by the side band's bank bit (sb[SBW-1]) as it enters
     // B2 and carried in registers (2026-12-20: chosen in each stage by a kept bank bit before, the core's bk_ctl was
     // on the system clock's longest paths into c6; a bank's settings do not change while a pixel of it is between the
     // buffer before the texture unit and stage 9)
     reg     [10:0] kc2, kc3, kc4, kc5;
     reg            kbk2;                            // B2's pixel's bank
-    always_ff @(posedge clk) if (!rst && ben) begin
-        sbm[sb_wp] <= q1[SBW-1:0];
-        sbq <= sbm[sb_wp + 3'd3];
-        sb_wp <= sb_wp + 3'd1;
+    always_ff @(posedge clk) begin
+        if (ben) sbm[sb_wp] <= q1[SBW-1:0];
+        if (!hold) sbq <= sbm[sb_rp];
+        if (ben && v1) sb_wp <= sb_wp + 3'd1;
+        if (!hold && v6) sb_rp <= sb_rp + 3'd1;
+        if (rst) begin sb_wp <= 3'd0; sb_rp <= 3'd0; end
     end
     wire [22:0] a1 [0:3];
     generate for (gj = 0; gj < 4; gj = gj + 1) begin : g_a1
@@ -475,14 +480,13 @@ module aw2d_tex #(
     wire  [3:0] a_hit, a_pnd, avail;
     wire  [3:0] have   = got | avail;
     wire        a_miss = v2 && t2 && have != 4'hf;
-    wire        ben_lo = !a_miss && !clr;
-    wire        ben    = ben_lo && !hold;
+    wire        ben    = !a_miss && !clr && !hold;     // B1 and B2 take the next pixel
     reg   [1:0] d_hold;             // a request just granted: its tag is not readable yet
     wire  [3:0] dm     = {4{v2 && t2}} & ~got & ~a_hit & ~a_pnd;
     assign      d_req  = d_hold == 2'd0 && !clr && dm != 4'd0;
     assign      d_line = dm[0] ? a2[0][22:5] : dm[1] ? a2[1][22:5] : dm[2] ? a2[2][22:5] : a2[3][22:5];
-    assign      o_en   = ben;
-    assign      o_en_lo = ben_lo;
+    assign      o_nvalid = v7;
+    assign      o_nsb  = sbq;
     assign      o_valid = v8;
     assign      o_sb   = sb8;
     assign      f_busy = f0_v;
@@ -561,7 +565,7 @@ module aw2d_tex #(
         reg [15:0] q;
         always_ff @(posedge clk) begin
             if (tx_valid && fl_cb) mem[{cb_ld, beat}] <= tx_data[16 * gj +: 16];
-            if (ben) q <= mem[cba[gj]];
+            if (!hold) q <= mem[cba[gj]];
         end
         assign cq[16 * gj +: 16] = q;
     end endgenerate
@@ -587,7 +591,7 @@ module aw2d_tex #(
         reg  [31:0] q;
         always_ff @(posedge clk) begin
             if (pal_we) mem[pal_waddr] <= pal_wdata;
-            if (ben) q <= mem[ra];
+            if (!hold) q <= mem[ra];
         end
         assign pq_x[gj] = pal_ctrl == 2'd3 ? q : expand(q[15:0], pal_ctrl);
     end endgenerate
@@ -642,8 +646,10 @@ module aw2d_tex #(
                 for (int i = 0; i < 4; i = i + 1) a2[i] <= a1[i];
                 kbk2 <= q1[SBW-1]; nib2 <= q1[SBW + 92 +: 4]; quad2 <= q1[SBW + 96 +: 8];
                 fv2 <= q1[SBW + 104 +: 8]; fu2 <= q1[SBW + 112 +: 8]; kc2 <= q1[SBW-1] ? k_cfg1 : k_cfg0;
-                // B2 -> B3
-                v3 <= v2; t3 <= t2; nib3 <= nib2; quad3 <= quad2; fu3 <= fu2; fv3 <= fv2; kc3 <= kc2;
+            end
+            if (!hold) begin
+                // B2 -> B3 (a bubble while B2 waits)
+                v3 <= v2 && !a_miss; t3 <= t2; nib3 <= nib2; quad3 <= quad2; fu3 <= fu2; fv3 <= fv2; kc3 <= kc2;
                 for (int i = 0; i < 4; i = i + 1) begin
                     d3[i]  <= ispal2 ? {8'd0, ba[i]} : wa[i];
                     cba[i] <= {cb_cur[kbk2], cbc[i]};

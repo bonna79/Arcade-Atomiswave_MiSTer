@@ -331,9 +331,8 @@ module aw2d_core #(
     // ------------------------------------------------------------------------------------------------ pixels
     wire         fen;                       // the walker advances: the buffer before the texture unit has room
     wire         tx_rdy;                    // the texture unit takes a pixel
-    wire         ben;                       // the stages after the texel advance, up to the tile buffer's read
-    wire         ben_lo;                    // the stages after that read (they go on while the read waits: hold)
-    reg          hold;
+    reg          hold;                      // the pixel out of the texture unit waits to read its place in the tile
+                                            // buffer (and all behind it); the stages after it always go on
     wire         tex_busy, tex_fetching, tex_fbusy;
     wire         cb_need, cb_ready;         // the primitive's VQ codebook: wanted, loaded
     wire         covered = !c_tri || !(cur[6][31] || cur[7][31] || cur[8][31]);
@@ -549,7 +548,8 @@ module aw2d_core #(
     end
     wire [SB-1:0] sb6;
     wire [31:0]   t_argb, t_argb1;
-    wire          p6_v;
+    wire          p6_v, p5_v;               // (p5: the pixel that comes out of the texture unit next)
+    wire [SB-1:0] sb5;
     // the next primitive's codebook, loaded meanwhile: from n_* once it is unpacked, before that from its buffer
     // (registered: h_addr is a small memory, and the hint heads the codebook tag compare)
     reg           cb_hint;
@@ -570,7 +570,7 @@ module aw2d_core #(
         .k_cfg1({bk_ctl[1][55], bk_ctl[1][35], bk_ctl[1][52:47], bk_ctl[1][34:32]}),
         .cb_need(cb_need), .cb_ready(cb_ready), .cb_hint(cb_hint), .cb_hint_addr(cb_hint_addr), .cb_look(cb_look),
         .kb(kb), .cb_nrdy(cb_nrdy), .cb_naddr(n_tex_addr), .cb_ntake(ovsw && n_ctl[1] && n_ctl[35]),
-        .hold(hold), .o_en(ben), .o_en_lo(ben_lo), .o_valid(p6_v), .o_argb(t_argb), .o_argb1(t_argb1), .o_sb(sb6), .busy(tex_busy), .fetching(tex_fetching), .f_busy(tex_fbusy),
+        .hold(hold), .o_nvalid(p5_v), .o_nsb(sb5), .o_valid(p6_v), .o_argb(t_argb), .o_argb1(t_argb1), .o_sb(sb6), .busy(tex_busy), .fetching(tex_fetching), .f_busy(tex_fbusy),
         .pal_ctrl(pal_ctrl), .pal_we(pal_we), .pal_waddr(pal_waddr), .pal_wdata(pal_wdata),
         .tx_req(tx_req), .tx_addr(tx_addr), .tx_beats(tx_beats), .tx_ack(tx_ack), .tx_valid(tx_valid), .tx_data(tx_data)
     );
@@ -619,13 +619,13 @@ module aw2d_core #(
     reg  [31:0]   p8_zf;
     wire signed [9:0] z_e = $signed({5'd0, p7_zp}) + $signed({2'd0, p7_ze}) - 10'sd27;
     wire [53:0]   z_m = {p7_zv, 23'd0} >> p7_zp;
-    always_ff @(posedge clk) if (ben) begin
+    always_ff @(posedge clk) begin
         p7_zv   <= p6_z[30:0];
         p7_ze   <= p6_ze;
         p7_zp   <= msb31(p6_z[30:0]);
         p7_zpos <= !p6_z[31] && p6_z[30:0] != 31'd0;
     end
-    always_ff @(posedge clk) if (ben_lo)
+    always_ff @(posedge clk)
         p8_zf   <= (!p7_zpos || z_e <= 10'sd0) ? 32'd0 : (z_e >= 10'sd255) ? 32'h7f7fffff : {1'b0, z_e[7:0], z_m[22:0]};
 
     // stage 7: texture times colour
@@ -636,8 +636,8 @@ module aw2d_core #(
     wire [7:0]    col_a = s7c[4] ? p6_c[31:24] : 8'hff;
     wire          mod   = s7c[17:16] != 2'd0;           // 0 decal; 1, 2, 3 multiply by the colour
     wire          moda  = s7c[17:16] == 2'd3;
-    always_ff @(posedge clk) if (ben) begin
-        p7_v <= p6_v;
+    always_ff @(posedge clk) begin
+        p7_v <= p6_v && !hold;              // held: a bubble
         p7_a <= p6_a;
         k7   <= k6;
         pr7  <= pr6;
@@ -652,18 +652,18 @@ module aw2d_core #(
     // lane 1: a pair's second pixel (always textured, without offset colour)
     reg [31:0]    p7_c1, p8_c1;
     wire [7:0]    tex_a1 = s7c[5] ? 8'hff : t_argb1[31:24];
-    always_ff @(posedge clk) if (ben) begin
+    always_ff @(posedge clk) begin
         p7_c1[31:24] <= moda ? mul8(tex_a1, col_a) : tex_a1;
         p7_c1[23:16] <= mod ? mul8(t_argb1[23:16], p6_c[23:16]) : t_argb1[23:16];
         p7_c1[15:8]  <= mod ? mul8(t_argb1[15:8],  p6_c[15:8])  : t_argb1[15:8];
         p7_c1[7:0]   <= mod ? mul8(t_argb1[7:0],   p6_c[7:0])   : t_argb1[7:0];
     end
-    // stage 8: offset colour; the tile buffer's entry arrives (read as the pixel leaves stage 7)
+    // stage 8: offset colour; the tile buffer's entry (read as the pixel enters stage 7, chosen and kept as it leaves)
     reg           p8_v;
     reg [TA-1:0]  p8_a;
     reg [31:0]    p8_c;
-    always_ff @(posedge clk) if (ben_lo) begin
-        p8_v <= p7_v && ben;                // held: a bubble
+    always_ff @(posedge clk) begin
+        p8_v <= p7_v;
         p8_a <= p7_a;
         k8   <= k7;
         pr8  <= pr7;
@@ -672,20 +672,21 @@ module aw2d_core #(
                          add8(p7_c[7:0], s8o[7:0])} : p7_c;
     end
 
-    // The pixel in stage 7 reads its place in the tile buffer as it moves on; a pixel ahead of it in stage 8 or 9
-    // writes its place one or two clocks later. Within a primitive no place comes twice; one primitive taking over
-    // from the last without waiting for it (fastsw) can have a pixel at a place the last one's pixels still write. Then
-    // stage 7 (and the texture unit behind it) holds while stages 8 and 9 go on, until those writes are done. hold is
-    // worked out a clock ahead, from where the pixels will be.
+    // The pixel out of the texture unit (stage 6) reads its place in the tile buffer as it moves on; a pixel ahead of it
+    // in stage 7, 8 or 9 writes its place one to three clocks later. Within a primitive no place comes twice; one
+    // primitive taking over from the last without waiting for it (fastsw) can have a pixel at a place the last one's
+    // pixels still write. Then stage 6 (and the texture unit behind it) holds while stages 7 to 9 go on, until those
+    // writes are done. hold is worked out a clock ahead, from where the pixels will be.
     // (a pair has both places of its two)
     function automatic same(input [TA-1:0] x, input px, input [TA-1:0] y, input py);
         same = x[TA-1:1] == y[TA-1:1] && (x[0] == y[0] || px || py);
     endfunction
+    wire [TA-1:0] p5_a = sb5[32 +: TA];
+    wire          pr5  = sb5[SB-2];
     always_ff @(posedge clk) begin
-        if (ben_lo) begin
-            if (ben) hold <= p6_v && ((p7_v && same(p7_a, pr7, p6_a, pr6)) || (p8_v && same(p8_a, pr8, p6_a, pr6)));
-            else     hold <= p7_v && p8_v && same(p8_a, pr8, p7_a, pr7);
-        end
+        if (!hold) hold <= p5_v && ((p6_v && same(p6_a, pr6, p5_a, pr5)) || (p7_v && same(p7_a, pr7, p5_a, pr5)) ||
+                                    (p8_v && same(p8_a, pr8, p5_a, pr5)));
+        else       hold <= (p7_v && same(p7_a, pr7, p6_a, pr6)) || (p8_v && same(p8_a, pr8, p6_a, pr6));
         if (rst || start) hold <= 1'b0;
     end
 
@@ -705,7 +706,7 @@ module aw2d_core #(
     reg  [31:0]   p9_z, p9_dz;              // the pixel's depth, the depth it may leave as it was
     reg           p9_dk;                    // the destination's factor whole (255) in every channel
     reg  [31:0]   bs, bd;                   // the blend's two products, per channel
-    wire          p9_we = p9_v && ben_lo;
+    wire          p9_we = p9_v;
     // a pixel that adds nothing (the source's term zero, the destination kept whole) leaves the depth as it was
     reg           p9_ft;                    // a translucent pixel that keeps more than half of the destination
     wire          p9_unseen = (p9_dk && bs == 32'd0) || p9_ft;
@@ -714,7 +715,7 @@ module aw2d_core #(
     // the second pixel's
     reg           p9_pr, p9_v1, p9_dk1, p9_ft1;
     reg  [31:0]   p9_z1, p9_dz1, bs1, bd1;
-    wire          p9_we1 = p9_v1 && ben_lo;
+    wire          p9_we1 = p9_v1;
     wire          p9_unseen1 = (p9_dk1 && bs1 == 32'd0) || p9_ft1;
     wire [64:0]   p9_d1 = {1'b1, p9_unseen1 ? p9_dz1 : p9_z1, add8(bs1[31:24], bd1[31:24]), add8(bs1[23:16], bd1[23:16]),
                            add8(bs1[15:8], bd1[15:8]), add8(bs1[7:0], bd1[7:0])};
@@ -723,33 +724,37 @@ module aw2d_core #(
     wire          fl_e = fl_q && !fl_a[0], fl_o = fl_q && fl_a[0];
     wire [TA-2:0] wa0 = rbuf ? fl_a[TA-1:1] : p9_a[TA-1:1];
     wire [TA-2:0] wa1 = rbuf ? p9_a[TA-1:1] : fl_a[TA-1:1];
-    wire [TA-2:0] ra0 = rbuf ? fl_i[TA-1:1] : p7_a[TA-1:1];
-    wire [TA-2:0] ra1 = rbuf ? p7_a[TA-1:1] : fl_i[TA-1:1];
+    wire [TA-2:0] ra0 = rbuf ? fl_i[TA-1:1] : p6_a[TA-1:1];
+    wire [TA-2:0] ra1 = rbuf ? p6_a[TA-1:1] : fl_i[TA-1:1];
     always_ff @(posedge clk) begin
         if (rbuf ? fl_e : p9_we_e) tb0e[wa0] <= rbuf ? 65'd0 : p9_d;
-        if (rbuf || ben) tq0e <= tb0e[ra0];
+        tq0e <= tb0e[ra0];
     end
     always_ff @(posedge clk) begin
         if (rbuf ? fl_o : p9_we_o) tb0o[wa0] <= rbuf ? 65'd0 : p9_d_o;
-        if (rbuf || ben) tq0o <= tb0o[ra0];
+        tq0o <= tb0o[ra0];
     end
     always_ff @(posedge clk) begin
         if (rbuf ? p9_we_e : fl_e) tb1e[wa1] <= rbuf ? p9_d : 65'd0;
-        if (!rbuf || ben) tq1e <= tb1e[ra1];
+        tq1e <= tb1e[ra1];
     end
     always_ff @(posedge clk) begin
         if (rbuf ? p9_we_o : fl_o) tb1o[wa1] <= rbuf ? p9_d_o : 65'd0;
-        if (!rbuf || ben) tq1o <= tb1o[ra1];
+        tq1o <= tb1o[ra1];
     end
-    // the pixel in stage 8 is the one stage 7 had at the last step with ben (as the memories' words)
-    reg           rx8;
-    always_ff @(posedge clk) if (ben) rx8 <= p7_a[0];
+    // stage 7's pixel's entry is out of the memories; what stage 9 takes of it is chosen in this clock and kept
+    // (2026-12-26: the memories' output headed the depth test and the blend)
     wire [64:0]   dq1   = rbuf ? tq1o : tq0o;
-    wire [64:0]   dq    = rx8 ? dq1 : rbuf ? tq1e : tq0e;
-    wire [31:0]   dst1   = dq1[64] ? dq1[31:0] : bg_argb;
-    wire [31:0]   dst_z1 = dq1[64] ? dq1[63:32] : bg_depth;
-    wire [31:0]   dst   = dq[64] ? dq[31:0] : bg_argb;
-    wire [31:0]   dst_z = dq[64] ? dq[63:32] : bg_depth;
+    wire [64:0]   dq    = p7_a[0] ? dq1 : rbuf ? tq1e : tq0e;
+    reg  [31:0]   dst, dst_z, dst1, dst_z1;
+    reg           dst_v;                    // its place had a pixel
+    always_ff @(posedge clk) begin
+        dst    <= dq[64] ? dq[31:0] : bg_argb;
+        dst_z  <= dq[64] ? dq[63:32] : bg_depth;
+        dst_v  <= dq[64];
+        dst1   <= dq1[64] ? dq1[31:0] : bg_argb;
+        dst_z1 <= dq1[64] ? dq1[63:32] : bg_depth;
+    end
 
     // the early depth check's copy of the tile's depths (see "pixels"): a row a word, a 16-bit code a pixel (each
     // pixel's lane is a block memory of its own: 32 of them)
@@ -878,7 +883,7 @@ module aw2d_core #(
     wire [7:0]    f1_s = s9c[8] ? p8_c1[31:24] : 8'hff;         // (4: the source's alpha; 1: one)
     wire [7:0]    f1_d = s9c[11] ? ~p8_c1[31:24] : 8'hff;       // (5: its inverse; 1: one)
     integer c1;
-    always_ff @(posedge clk) if (ben_lo) begin
+    always_ff @(posedge clk) begin
         p9_pr  <= pr8;
         p9_v1  <= p8_v && pr8 && zpass1;
         p9_z1  <= (s9c[12] || (s9_trl && z1_lt)) ? dst_z1 : s9d;
@@ -891,10 +896,10 @@ module aw2d_core #(
         end
     end
     integer ch;
-    always_ff @(posedge clk) if (ben_lo) begin
+    always_ff @(posedge clk) begin
         p9_v <= p8_v && zpass;
         p9_a <= p8_a;
-        p9_1st <= !dq[64];
+        p9_1st <= !dst_v;
         k9   <= k8;
         // A pixel that adds nothing leaves the colour as it was, so it leaves the depth too (p9_unseen: the source's
         // term zero and the destination's factor whole in every channel: source alpha / inverse source alpha with
@@ -1330,7 +1335,7 @@ module aw2d_core #(
 
     // pixels of each bank on their way: in at the buffer before the texture unit, out as they leave stage 8
     wire          bi = fb_in[SB-1];
-    wire          bo = p8_v && ben_lo;
+    wire          bo = p8_v;
     always_ff @(posedge clk) begin
         bk_n[0] <= bk_n[0] + {6'd0, fb_push && !bi} - {6'd0, bo && !k8};
         bk_n[1] <= bk_n[1] + {6'd0, fb_push && bi} - {6'd0, bo && k8};
@@ -1341,7 +1346,7 @@ module aw2d_core #(
     // hold nothing and three more clocks (stages 7 to 9) have passed with them moving.
     always_ff @(posedge clk) begin
         if (st == S_WALK && fen && line_end && last_y) begin dr_pend <= 1'b1; dr_cnt <= 4'd0; end
-        else if (dr_pend && !tex_busy && !q_any && fb_n == 2'd0 && ben) begin
+        else if (dr_pend && !tex_busy && !q_any && fb_n == 2'd0) begin
             dr_cnt <= dr_cnt + 4'd1;
             if (dr_cnt == 4'd3) dr_pend <= 1'b0;
         end
