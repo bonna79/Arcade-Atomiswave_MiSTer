@@ -357,11 +357,7 @@ logic   [7:0]   tr_idx;
 logic   [10:0]  tr_meta;
 logic   [31:1]  tr_tgt;
 logic           data_req_sent;    //MA request accepted; response still pending
-logic           data_req_sent_agu;    //AGU-only preserved duplicate (u_ma_seq o_REQ_SENT_AGU)
-logic           data_req_sent_idx;    //cache-index-slice duplicate (u_ma_seq o_REQ_SENT_IDX)
 logic           ma_second_access; //MEM_MAC second read or MEM_RMW write phase
-logic           ma_second_access_agu; //AGU-only preserved duplicate (u_ma_seq o_SECOND_AGU)
-logic           ma_second_access_idx; //cache-index-slice duplicate (u_ma_seq o_SECOND_IDX)
 logic   [31:0]  ma_first_value;   //first MAC operand or original RMW byte
 logic           mac_armed;        //operands captured in dsp_a/dsp_b; multiply launches next cycle
 logic   [31:0]  dsp_a, dsp_b;     //pipelined DSP operands; clean register read into the multiplier
@@ -380,14 +376,10 @@ logic   [31:0]  agu_base_q;
 //cone. Values: PREDEC -step, POSTINC +step, MAC +step (+2step same-pointer);
 //with no address update it is a step too, not read.
 logic   [31:0]  au_addend_q;
-logic           ma_second_pending_agu; //the MAC/RMW second access is presenting its AGU address now
-                                       //(rides the preserved *_agu duplicates; sole load is the AGU)
-//Manual duplicate of idex.is_data, which is multi-consumer (l_is_data also drives the L bus
-//req_fetch). preserve stops Quartus merging it back into the original, so the fitter places
-//it beside the AGU. Written wherever idex is written (reset / redirect / idex_allow load /
-//WB-fault flush); its only load is l_is_data_agu. The single-consumer idex.agu_en_mode
-//needs no copy - the AGU reads the packet field directly.
-(* preserve *) logic            idex_is_data_agu;
+//The AGU's addend gate, one flip-flop (2026-12-26; it was made in EX from idex.is_data's copy, the sequencer's phase and
+//idex.agu_en_mode). Written wherever idex is written (reset / redirect / idex_allow load / WB-fault flush), without
+//id_issue (see id_agu_en). preserve keeps the AGU's copy and the index slice's apart.
+(* preserve *) logic            idex_en_agu;
 (* preserve *) logic            idex_pair4_agu;   //EX holds the second half of an @(R0,Rm) pair (id_pair4)
 //Early-target select duplicates (same pattern): the AGU i_USE_BASE / i_EN_MODE / i_PC_INC
 //legs read ONLY these copies, so the whole select is ONE LUT of AGU-local flops (the
@@ -415,10 +407,12 @@ logic           fwd_g1_a, fwd_g1_b, fwd_g1_st;
 logic           fwd_dep_a, fwd_dep_b, fwd_dep_st;       //WB word deposited in the shadow
                                                         //(= wbsel one held-cycle later)
 logic   [31:0]  fwd_shadow_a, fwd_shadow_b, fwd_shadow_st; //deposited operand words
-//AGU-cluster duplicates of the port-a/b forward state (the ma_second_pending_agu /
-//idex_is_data_agu pattern): the AGU address mux selects read ONLY these copies so
+//AGU-cluster duplicates of the port-a/b forward state (the
+//idex_en_agu pattern): the AGU address mux selects read ONLY these copies so
 //the fitter can place them at the adder; D-cones mirror the originals exactly.
-(* preserve *) fwd_lane_t fwd_lane_a_agu, fwd_lane_b_agu;
+//(2026-12-26: the lane here is {not FWD_NONE, FWD_EXMA_G1}, so that every select of the six-way address mux is a
+//flip-flop, none decoded: two LUTs a bit.)
+(* preserve *) logic [1:0] fwd_lane_a_agu, fwd_lane_b_agu;
 (* preserve *) logic      fwd_wbsel_a_agu, fwd_wbsel_b_agu;
 (* preserve *) logic      fwd_dep_a_agu,  fwd_dep_b_agu;
 //Cache-index-slice duplicates (third copy set): sole loads are the 12-bit l_addr_idx
@@ -426,7 +420,7 @@ logic   [31:0]  fwd_shadow_a, fwd_shadow_b, fwd_shadow_st; //deposited operand w
 (* preserve *) fwd_lane_t fwd_lane_a_idx, fwd_lane_b_idx;
 (* preserve *) logic      fwd_wbsel_a_idx, fwd_wbsel_b_idx;
 (* preserve *) logic      fwd_dep_a_idx,  fwd_dep_b_idx;
-(* preserve *) logic      idex_is_data_idx;
+(* preserve *) logic      idex_en_idx;
 (* preserve *) logic      idex_pair4_idx;
 (* preserve *) logic [1:0] br_mode_idx;
 (* preserve *) logic      idex_br_dslot_idx, r_t_idx, ifid_valid_idx;
@@ -953,8 +947,12 @@ function automatic logic [3:0] mv_entry(input logic [15:0] inst, input logic fr,
 endfunction
 wire            wi_e    = mawb.fw_ie;
 wire            wi_o    = mawb.fw_io;
-wire            wb_he   = wb_valid && mawb.fw_he;
-wire            wb_ho   = wb_valid && mawb.fw_ho;
+wire            wb_he   = mawb.fw_he;        //(2026-12-26: clear in an empty packet, so WB's valid is not on the way)
+wire            wb_ho   = mawb.fw_ho;
+// synthesis translate_off
+always @(posedge i_CLK) if(cen && i_RST_n && !mawb.valid && (mawb.fw_he || mawb.fw_ho))
+    $fatal(1, "an empty packet in WB writes the FPU registers");
+// synthesis translate_on
 wire            wb_pair = mawb.fw_pair;     //FMOV FRm,FRn with SZ = 1: a pair of halves
 // synthesis translate_off
 always_ff @(posedge i_CLK) begin
@@ -2408,6 +2406,15 @@ assign  id_issue   = ifid.valid && idex_allow && !id_hazard &&
                      !(btbf_cancel_base && exma_allow);
 assign  ex_advance = idex.valid && ex_go && !wb_kill_issue;
 
+//The AGU's addend gate for the packet in ID (2026-12-26). Without id_issue: the sum of a packet that did not issue is
+//not read, but for the clocks where MA's MAC or byte RMW dispatches its second access with it, address alone. The gate
+//(and the pair's bit 2) are therefore clear when such a clock may follow: MA holds one, before its second request is
+//taken. A TST.B has no second request: it leaves in its second phase's first clock, and the next may issue behind it.
+wire            ma_second_nx = exma.valid && (exma.mem_op == MEM_MAC || exma.mem_op == MEM_RMW) &&
+                               !(ma_second_access && (data_req_sent || exma.byte_op == BYTE_TST));
+wire            id_agu_en    = !(id_decode.addr_op == ADDR_NONE || id_decode.addr_op == ADDR_REG ||
+                                 id_decode.addr_op == ADDR_POSTINC || id_decode.addr_op == ADDR_MAC) && !ma_second_nx;
+
 logic   [31:0]  id_src_a_value, id_src_b_value, id_store_value;
 logic   [31:0]  id_mem_step;     //decoded transfer byte count for predecrement
 
@@ -2689,7 +2696,7 @@ wire    [31:0]  fold_value = (fold_side_rd(idex.finst) ? ex_store : 32'd0) +
                                   {{24{idex.finst[7]}}, idex.finst[7:0]} : 32'd0);
 logic   [31:0]  address_update_second; //second post-increment result
 logic           address_error;        //word or longword alignment violation
-logic   [1:0]   ea2_low;              //effective_addr_second's two low bits, for the alignment check
+logic           ea_mis_0, ea_mis_1;   //the address's bit 0 set; its bit 1, read with bit 0 clear (MAC: either address's)
 logic   [31:0]  aligned_store_data;   //store value replicated or lane-aligned
 logic   [3:0]   store_strobe;         //one bit enables each byte lane
 logic   [1:0]   store_lane;           //low address bits used for store strobes
@@ -2723,12 +2730,12 @@ wire    [31:0]  fwd_mawb_word_st = fwd_g1_st ? mawb.gpr1_data : mawb.gpr0_data;
 wire    [31:0]  fwd_wb_a  = fwd_dep_a  ? fwd_shadow_a  : fwd_mawb_word_a;
 wire    [31:0]  fwd_wb_b  = fwd_dep_b  ? fwd_shadow_b  : fwd_mawb_word_b;
 wire    [31:0]  fwd_wb_st = fwd_dep_st ? fwd_shadow_st : fwd_mawb_word_st;
-//AGU-cluster twins of the a/b WB folds, from the (* preserve *) duplicates, so
+//The AGU's operands: ex_a's and ex_b's patches from the (* preserve *) duplicates, so
 //the address mux places at the adder (32-bit data legs are shared nets).
-wire    [31:0]  agu_wb_a = fwd_dep_a_agu ? fwd_shadow_a :
-                          (fwd_lane_a_agu == FWD_EXMA_G1 ? mawb.gpr1_data : mawb.gpr0_data);
-wire    [31:0]  agu_wb_b = fwd_dep_b_agu ? fwd_shadow_b :
-                          (fwd_lane_b_agu == FWD_EXMA_G1 ? mawb.gpr1_data : mawb.gpr0_data);
+wire    [31:0]  agu_live_a = fwd_wbsel_a_agu ? (fwd_lane_a_agu[0] ? mawb.gpr1_data : mawb.gpr0_data)
+                                             : (fwd_lane_a_agu[0] ? exma.gpr1_data : exma.gpr0_data);
+wire    [31:0]  agu_live_b = fwd_wbsel_b_agu ? (fwd_lane_b_agu[0] ? mawb.gpr1_data : mawb.gpr0_data)
+                                             : (fwd_lane_b_agu[0] ? exma.gpr1_data : exma.gpr0_data);
 //Cache-index-slice twins of the same folds ([11:0] only), from the _idx duplicates.
 wire    [11:0]  agu_wb_a_idx = fwd_dep_a_idx ? fwd_shadow_a[11:0] :
                               (fwd_lane_a_idx == FWD_EXMA_G1 ? mawb.gpr1_data[11:0] : mawb.gpr0_data[11:0]);
@@ -3041,39 +3048,29 @@ always_comb begin
     endcase
 
     //AGU base: agu_base_q keeps the idex.src_a leg role (same D/CE plus the MAC/RMW
-    //second-access hold-load); the EX-head lanes patch it exactly like ex_a. A
-    //second-access DISPATCH forces the held address via ma_second_pending_agu
-    //(= second_access && !req_sent, both FFs), so no live handshake rides this
-    //select; the lane/dep terms read the AGU-cluster (* preserve *) duplicates.
-    case(ma_second_pending_agu ? FWD_NONE : (fwd_wbsel_a_agu ? FWD_WB : fwd_lane_a_agu))
-        FWD_EXMA_G0: ea_addr_base = exma.gpr0_data;
-        FWD_EXMA_G1: ea_addr_base = exma.gpr1_data;
-        FWD_WB:      ea_addr_base = agu_wb_a;
-        default:     ea_addr_base = agu_base_q;   //ID-resolved base / held 2nd-access addr
-    endcase
+    //second-access hold-load); the EX-head lanes patch it exactly like ex_a. While a
+    //second access is dispatched the lanes are FWD_NONE by themselves (EX is empty then
+    //and MA holds no load, see fwd_lane_pick), so the held address needs no select (2026-12-26);
+    //the lane/dep terms read the AGU-cluster (* preserve *) duplicates.
+    ea_addr_base = !fwd_lane_a_agu[1] ? agu_base_q :      //ID-resolved base / held 2nd-access addr
+                   fwd_dep_a_agu ? fwd_shadow_a : agu_live_a;
     //Addend: same lane patch on the b port, from its own AGU-cluster duplicates
     //(ea_addr_addend used to alias ex_b; a shared net dragged the ALU cluster's
     //placement onto the adder). The en-gate (PRE-DECODED idex.agu_en_mode) still
     //NULLs it for REG/POSTINC/MAC, so no EX addr_op decode sits on the carry cone.
-    case(fwd_wbsel_b_agu ? FWD_WB : fwd_lane_b_agu)
-        FWD_EXMA_G0: ea_addr_addend = exma.gpr0_data;
-        FWD_EXMA_G1: ea_addr_addend = exma.gpr1_data;
-        FWD_WB:      ea_addr_addend = agu_wb_b;
-        default:     ea_addr_addend = idex.src_b_value;
-    endcase
+    ea_addr_addend = !fwd_lane_b_agu[1] ? idex.src_b_value :
+                     fwd_dep_b_agu ? fwd_shadow_b : agu_live_b;
     ea_update_addend = ea_step;
 
     //effective_addr is exactly that one sum (= ex_a when the addend is zero), so no
     //post-adder select sits on the half-cycle address path to the cache. ea_addr_sum is
     //driven by the shared AGU instance (u_agu_d) below - the addend is already nulled in
     //the case above, so the AGU runs en_mode=FORCE (i_USE_BASE=1, no PC+2 carry).
-    effective_addr        = {ea_addr_sum[31:3], ea_addr_sum[2] | (idex_pair4_agu && !ma_second_pending_agu),
+    effective_addr        = {ea_addr_sum[31:3], ea_addr_sum[2] | idex_pair4_agu,
                              ea_addr_sum[1:0]};
     //Equal MAC pointer registers expose the first increment to the second read.
     effective_addr_second = (idex.addr_op == ADDR_MAC &&
                              idex.src_a_id == idex.src_b_id) ? ex_a + ea_step : ex_b;
-    ea2_low               = (idex.addr_op == ADDR_MAC &&
-                             idex.src_a_id == idex.src_b_id) ? ex_a[1:0] : ex_b[1:0];
     //Address updates: ONE bare adder each, no addr_op decode in EX. au_addend_q is the
     //ID-pre-decoded addend (PREDEC's old effective_addr leg == ex_a - step, base = src_a).
     //update_second is consumed only by a MAC gpr1 writeback, so it is unconditional.
@@ -3082,35 +3079,37 @@ always_comb begin
 
     //Byte accesses are always aligned; word and longword accesses are constrained.
     //PREF addresses the line containing Rn, so it never raises an address error.
-    address_error = 1'b0;
-    if(idex.mem_op != MEM_NONE && idex.mem_op != MEM_PREF) begin
-        if(idex.mem_size == SIZE_WORD) address_error = effective_addr[0];
-        if(idex.mem_size == SIZE_LONG) address_error = |effective_addr[1:0];
-        //(the second address's low bits without its adder: ex_a + ea_step has ex_a's own, the step being the
-        //access's size, 2 for a word and 4 for a longword; this check sat behind that carry chain on the forwarded
-        //ex_a, a path into early_d_req_valid and the fetch's fire)
-        if(idex.mem_op == MEM_MAC && idex.mem_size == SIZE_WORD) address_error |= ea2_low[0];
-        if(idex.mem_op == MEM_MAC && idex.mem_size == SIZE_LONG) address_error |= |ea2_low;
-    end
+    //From the operands' two low bits and not from the AGU's sum (2026-12-26): one LUT a bit. With bit 0 of the sum clear
+    //the carry into bit 1 is the base's bit 0. MAC's gate is off and its addend's leg is the second address (with both
+    //pointers one register the first increment is the access's size: the same low bits).
+    ea_mis_0 = idex_en_agu ? ea_addr_base[0] ^ ea_addr_addend[0] :
+                             ea_addr_base[0] | (idex.mem_op == MEM_MAC && ea_addr_addend[0]);
+    ea_mis_1 = idex_en_agu ? ea_addr_base[1] ^ ea_addr_addend[1] ^ ea_addr_base[0] :
+                             ea_addr_base[1] | (idex.mem_op == MEM_MAC && ea_addr_addend[1]);
+    address_error = idex.mem_op != MEM_NONE && idex.mem_op != MEM_PREF && idex.mem_size != SIZE_BYTE &&
+                    (ea_mis_0 || (idex.mem_size == SIZE_LONG && ea_mis_1));
 end
+// synthesis translate_off
+always @(posedge i_CLK) if(cen && i_RST_n && idex.valid && idex.mem_op != MEM_NONE && idex.mem_op != MEM_PREF &&
+    !(idex.fetch_fault || idex.illegal || (wb_valid && mawb.fault)) &&
+    address_error !== ((idex.mem_size == SIZE_WORD && (effective_addr[0] || (idex.mem_op == MEM_MAC && effective_addr_second[0]))) ||
+                       (idex.mem_size == SIZE_LONG && (|effective_addr[1:0] || (idex.mem_op == MEM_MAC && |effective_addr_second[1:0])))))
+    $fatal(1, "address_error differs from the addresses' low bits, inst %04x", idex.inst);
+// synthesis translate_on
 
 //The MAC/RMW second access presents its address from the AGU only while it is being DISPATCHED
 //(second_access && !req_sent). Keying on !req_sent - not the whole MA residency - is what frees
 //the AGU on the completion cycle (req_sent is still 1 when the 2nd response lands), so the next
 //EX instruction gets the AGU that cycle instead of being forced to the second address.
-//Built from the preserved *_agu duplicates: the AGU is its only consumer.
-assign  ma_second_pending_agu = ma_second_access_agu && !data_req_sent_agu;
-//index-slice twin of the same gate, off the _idx duplicates (sole load: l_addr_idx cone)
-wire            ma_second_pending_idx = ma_second_access_idx && !data_req_sent_idx;
+//(2026-12-26: no select of the AGU's depends on it. EX is empty then, the forward lanes are FWD_NONE and the addend's
+//gate and idex_pair4 are clear, all of them registers loaded that way; checked below in simulation.)
 
 //SHALLOW "data access presented this cycle" (was the o_D_REQ_RAW sideband). Drives the L bus
-//req_fetch: a fetch is presented only when this is 0 (DATA priority). The AGU time-share select
-//rides l_is_data_agu below (same expression off the preserved low-fanout duplicates).
+//req_fetch: a fetch is presented only when this is 0 (DATA priority).
 //idex.is_data = (valid && mem_op!=NONE) is PRE-DECODED in ID (a flop), so the AGU base-select sees
 //flop + one OR, NOT the mem_op decode - keeps the mem_op->l_is_data->agu_x cone off the 5 ns cen_n
 //bram_addr path. ma_second_access is live MA-seq state (MAC/RMW 2nd access) and cannot pre-register.
 wire            l_is_data     = idex.is_data || ma_second_access;
-wire            l_is_data_agu = idex_is_data_agu || ma_second_access_agu; //AGU-only copy (i_USE_BASE/i_EN_MODE)
 //Early branch target on the AGU (see br_spec): the base leg carries the target base
 //(0 / Rn with lanes / PR / SPC, loaded by ID like a data EA) and the addend gate adds
 //the immediate for the PC-relative and BRAF/BSRF forms. AGU-cluster copy of br_spec.
@@ -3139,7 +3138,7 @@ agu u_agu_d (
     .i_AGU_B    (ea_addr_addend                ),
     .i_FETCH_PC (fetch_pc                      ),  //IF sequential PC (data/fetch time-share mux)
     .i_USE_BASE (use_base_agu                  ),  //1: EX/2nd base (MA) or early branch target; 0: fetch PC (IF)
-    .i_EN_MODE  (((l_is_data_agu && !ma_second_pending_agu) || br_spec_agu) ? idex.agu_en_mode : 2'd0),  //ID-decoded gate; NULL on 2nd/fetch
+    .i_EN_MODE  (br_spec_agu ? idex.agu_en_mode : {1'b0, idex_en_agu}),  //ID-decoded gate; NULL on 2nd access
     .i_R_T      (1'b0                          ),
     .i_PC_INC   (1'b0                          ),
     .o_ADDR     (ea_addr_sum                   )
@@ -3154,7 +3153,7 @@ agu u_agu_d (
 //en mirror: u_agu_d runs i_R_T=0, so agu.sv's en = mode[0] exactly.
 logic   [11:0]  ea_base_idx, ea_addend_idx;
 always_comb begin
-    case(ma_second_pending_idx ? FWD_NONE : (fwd_wbsel_a_idx ? FWD_WB : fwd_lane_a_idx))
+    case(fwd_wbsel_a_idx ? FWD_WB : fwd_lane_a_idx)
         FWD_EXMA_G0: ea_base_idx = exma.gpr0_data[11:0];
         FWD_EXMA_G1: ea_base_idx = exma.gpr1_data[11:0];
         FWD_WB:      ea_base_idx = agu_wb_a_idx;
@@ -3167,15 +3166,33 @@ always_comb begin
         default:     ea_addend_idx = idex.src_b_value[11:0];
     endcase
 end
-wire            l_is_data_idx = idex_is_data_idx || ma_second_access_idx;
 wire            br_spec_idx   = EARLY_TGT && (br_mode_idx == 2'd1 ||
                                  (br_mode_idx == 2'd2 &&  r_t_idx) ||
                                  (br_mode_idx == 2'd3 && !r_t_idx)) && (!idex_br_dslot_idx || ifid_valid_idx);
 wire            use_base_idx  = 1'b1;
-wire            agu_en_idx    = ((l_is_data_idx && !ma_second_pending_idx) || br_spec_idx) && idex.agu_en_mode[0];
+wire            agu_en_idx    = br_spec_idx ? idex.agu_en_mode[0] : idex_en_idx;
 wire    [11:0]  agu_x_idx     = use_base_idx ? ea_base_idx : fetch_pc[11:0];
 wire    [11:0]  l_addr_idx    = agu_x_idx + (agu_en_idx ? ea_addend_idx :
                                              12'd0);
+
+// synthesis translate_off
+//The AGU's registered selects against what they stand for: a second access being dispatched takes the held address
+//alone, EX's own the addend its mode says.
+always @(posedge i_CLK) if(cen && i_RST_n) begin
+    if(ma_second_access && !data_req_sent && (idex.valid || fwd_wbsel_a_agu || fwd_lane_a_agu[1] ||
+                                              fwd_wbsel_a_idx || fwd_lane_a_idx != FWD_NONE || idex_en_agu || idex_en_idx ||
+                                              idex_pair4_agu || idex_pair4_idx))
+        $fatal(1, "a second access's address is not the held one alone");
+    if(idex.is_data && !(wb_valid && mawb.fault) && (idex_en_agu !== idex.agu_en_mode[0] || idex_en_idx !== idex_en_agu))
+        $fatal(1, "idex_en_agu differs from idex.agu_en_mode, inst %04x", idex.inst);
+    if(l_addr_idx !== ea_addr_sum[11:0]) $fatal(1, "the index slice differs from the AGU");
+    if(fwd_lane_a_agu !== {fwd_lane_a != FWD_NONE, fwd_lane_a == FWD_EXMA_G1} ||
+       fwd_lane_b_agu !== {fwd_lane_b != FWD_NONE, fwd_lane_b == FWD_EXMA_G1})
+        $fatal(1, "the AGU's forward lanes differ from EX's");
+    if(ea_addr_addend !== ex_b || (idex.valid && !(wb_valid && mawb.fault) && ea_addr_base !== ex_a))
+        $fatal(1, "the AGU's operands differ from EX's, inst %04x", idex.inst);
+end
+// synthesis translate_on
 
 `ifdef HS3_TEST
 // synthesis translate_off
@@ -3377,6 +3394,8 @@ wire            br_spec = (br_mode_q == 2'd1 ||
                            (br_mode_q == 2'd2 &&  r_t) ||
                            (br_mode_q == 2'd3 && !r_t)) && (!idex.branch_delayed || (ifid.valid && !ifid.pred));
 
+wire            ex_fault_dec = idex.fetch_fault || idex.illegal || (idex.privileged && !ex_md_view);
+
 always_comb begin
     //Build one registered EX result; fault handling below removes every side effect.
     ex_result = '0;
@@ -3460,6 +3479,15 @@ always_comb begin
     end
 
     //A faulting instruction may report metadata but cannot change architectural state.
+    //An address error comes last (off the forwarded operands, 2026-12-26): what no access has (T, S, M and Q from EX, an
+    //FPU operation, FSCHG) is cleared by the other faults alone.
+    if(ex_fault_dec) begin
+        ex_result.t_we       = 1'b0;
+        ex_result.s_we       = 1'b0;
+        ex_result.mq_we      = 2'b00;
+        ex_result.arith      = 1'b0;
+        ex_result.fschg      = 1'b0;
+    end
     if(ex_result.fault) begin
         ex_result.gpr0_we    = 1'b0;
         ex_result.gpr1_we    = 1'b0;
@@ -3467,14 +3495,14 @@ always_comb begin
         ex_result.mac_cmd    = MAC_NONE;
         ex_result.pr_we      = 1'b0;
         ex_result.ctrl_dst   = CTRL_NONE;
-        ex_result.t_we       = 1'b0;
-        ex_result.s_we       = 1'b0;
-        ex_result.mq_we      = 2'b00;
         ex_result.fpu_op     = FOP_NONE;
-        ex_result.arith      = 1'b0;
-        ex_result.fschg      = 1'b0;
     end
 end
+// synthesis translate_off
+always @(posedge i_CLK) if(cen && i_RST_n && idex.valid && ex_result.fault &&
+                           (ex_result.t_we || ex_result.s_we || ex_result.mq_we != 2'b00 || ex_result.arith || ex_result.fschg))
+    $fatal(1, "a faulting packet keeps a side effect, inst %04x", idex.inst);
+// synthesis translate_on
 
 
 
@@ -3599,15 +3627,11 @@ ma_seq #(.BIG_ENDIAN(BIG_ENDIAN)) u_ma_seq (
     .i_RSP_FAULT    (d_rsp_fault          ),
     .o_REQ          (early_bus_d_req      ),
     .o_SECOND       (ma_second_access     ),
-    .o_SECOND_AGU   (ma_second_access_agu ),
-    .o_SECOND_IDX   (ma_second_access_idx ),
     .o_REQ_SENT     (data_req_sent        ),
-    .o_REQ_SENT_AGU (data_req_sent_agu    ),
-    .o_REQ_SENT_IDX (data_req_sent_idx    ),
     .o_FIRST_VALUE  (ma_first_value       )
 );
 
-assign  ex_d_ready = L_BUS.req_ready && !i_DBG_HOLD_D && !ma_second_access;   //(ma_seq's ex_accept without its valid)
+assign  ex_d_ready = L_BUS.req_ready && !i_DBG_HOLD_D;   //(ma_seq's ex_accept without its valid)
 
 ///////////////////////////////////////////////////////////
 //////  Handshake Tail (scalar; the dual-CEN 4-rail machinery is deleted)
@@ -3780,8 +3804,14 @@ wire    drop_d    = i_REDIRECT_VALID ? (if_accept ? 1'b0 : fetch_pending) :
                     if_accept        ? ((redir_eff && !tgt_pend && i_req_fire && !br_spec) || bp_bogus) :
                                        (!tgt_pend && (fetch_pending ||
                                                       (i_req_fire && !br_spec)));   //fetch_drop next value
-wire    agu_hold_sel = agu_hold_base && !ma_complete; //agu_base_q source: MA 2nd-access addr
-wire    agu_ce    = agu_hold_sel || idex_allow;       //agu_base_q capture (hold-load | advance)
+//agu_base_q source: MA's 2nd-access address, until its request is taken. (2026-12-26: it was until ma_complete, the
+//operand cache's hit; a MAC or byte RMW completes only after that request, but for a fault, which kills what follows.
+//EX is empty meanwhile, so idex_allow is up and alone enables the capture.)
+wire    agu_hold_sel = agu_hold_base && !(ma_second_access && data_req_sent);
+wire    agu_ce    = idex_allow;
+// synthesis translate_off
+always @(posedge i_CLK) if(cen && i_RST_n && agu_hold_base && !idex_allow) $fatal(1, "the held address is not loaded");
+// synthesis translate_on
 
 //GPR NEXT-cycle read addresses (declared at the GPR file section). Bank select: the one
 //writer that can change the active bank without a pipeline redirect is a retiring
@@ -4001,9 +4031,9 @@ always_comb begin
     L_BUS.req_fetch = !l_is_data;
     //SH-4 port: i_DBG_HOLD_D (sim only, 0 in the core) holds data requests off the L bus, so the
     //trace bench can keep an access ungranted - and so killable - until an interrupt is taken.
-    L_BUS.req_valid = l_is_data && early_bus_d_req.valid && !i_DBG_HOLD_D;
+    L_BUS.req_valid = early_bus_d_req.valid && !i_DBG_HOLD_D;     //(up with l_is_data alone: sh4_cache checks it)
     L_BUS.req_addr  = effective_addr;                  //= ea_addr_sum: data EA (MA) or fetch PC (IF)
-    L_BUS.req_addr_idx = {l_addr_idx[11:3], l_addr_idx[2] | (idex_pair4_idx && !ma_second_pending_idx)};
+    L_BUS.req_addr_idx = {l_addr_idx[11:3], l_addr_idx[2] | idex_pair4_idx};
                                                        //cache-index slice twin (== req_addr[11:2])
     L_BUS.req_write = early_bus_d_req.write;
     L_BUS.req_size  = early_bus_d_req.size;
@@ -4265,10 +4295,10 @@ always_comb begin
     ma_result.fw_io   = fwi_half(exma.inst, fw_sz, fw_pr, 1'b1);
     ma_result.fw_dbl  = fw_dbl_of(exma.inst);
     ma_result.fw_mvw  = fw_mvw_of(exma.inst);
-    ma_result.fw_he   = !ma_result.fault &&
+    ma_result.fw_he   = exma.valid && !ma_result.fault &&
                         ((ma_result.fpu_op == FOP_DATA && !ma_result.fpu_dst[5] && !ma_result.fpu_dst[0]) ||
                          (ma_result.fpu_op == FOP_INT && ma_result.fw_ie));
-    ma_result.fw_ho   = !ma_result.fault &&
+    ma_result.fw_ho   = exma.valid && !ma_result.fault &&
                         ((ma_result.fpu_op == FOP_DATA && !ma_result.fpu_dst[5] && ma_result.fpu_dst[0]) ||
                          (ma_result.fpu_op == FOP_INT && ma_result.fw_io));
 end
@@ -4688,7 +4718,7 @@ assign  mac_start     = mac_armed;
 assign  mac_operand_a = exma.mem_op == MEM_MAC ? ma_first_value : exma.mac_a;
 assign  mac_operand_b = (L_BUS.rsp_hit_d && exma.mem_op == MEM_MAC) ? mac_hit : mac_b_early;
 
-assign  mac_commit = !i_REDIRECT_VALID && wb_valid && !mawb.fault &&
+assign  mac_commit = wb_valid && !mawb.fault &&         //(u_mac_dsp takes the redirect itself: i_CANCEL)
                      mawb.mac_cmd != MAC_NONE;
 
 mac_dsp u_mac_dsp (
@@ -4758,8 +4788,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         fwd_lane_a          <= FWD_NONE;   //EX-head lane picks (shadow words = R7 strip)
         fwd_lane_b          <= FWD_NONE;
         fwd_lane_st         <= FWD_NONE;
-        fwd_lane_a_agu      <= FWD_NONE;
-        fwd_lane_b_agu      <= FWD_NONE;
+        fwd_lane_a_agu      <= 2'b00;
+        fwd_lane_b_agu      <= 2'b00;
         fwd_lane_a_idx      <= FWD_NONE;
         fwd_lane_b_idx      <= FWD_NONE;
         fwd_g1_a            <= 1'b0;
@@ -4819,8 +4849,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         idex.fetch_fault    <= 1'b0;
         idex.illegal        <= 1'b0;
         idex.privileged     <= 1'b0;
-        idex_is_data_agu <= 1'b0;
-        idex_is_data_idx <= 1'b0;
+        idex_en_agu      <= 1'b0;
+        idex_en_idx      <= 1'b0;
         idex_pair4_agu   <= 1'b0;
         idex_pair4_idx   <= 1'b0;
         br_mode_q        <= 2'd0;
@@ -4983,8 +5013,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         //at the tail of this process (their redirect terms are folded into the rails).
         if(i_REDIRECT_VALID) begin
             idex          <= '0;
-            idex_is_data_agu <= 1'b0;
-            idex_is_data_idx <= 1'b0;
+            idex_en_agu      <= 1'b0;
+            idex_en_idx      <= 1'b0;
             idex_pair4_agu   <= 1'b0;
             idex_pair4_idx   <= 1'b0;
             idex_br_dslot_agu <= 1'b0;
@@ -4992,8 +5022,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             fwd_lane_a    <= FWD_NONE;
             fwd_lane_b    <= FWD_NONE;
             fwd_lane_st   <= FWD_NONE;
-            fwd_lane_a_agu<= FWD_NONE;
-            fwd_lane_b_agu<= FWD_NONE;
+            fwd_lane_a_agu<= 2'b00;
+            fwd_lane_b_agu<= 2'b00;
             fwd_lane_a_idx<= FWD_NONE;
             fwd_lane_b_idx<= FWD_NONE;
             fwd_g1_a      <= 1'b0;
@@ -5170,11 +5200,10 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                                     (ifid_ptgt == id_bt_tgt[31:1]);
                 idex_pstrong     <= ifid_pstrong;
                 idex_pr          <= pr_id;
-                //preserved AGU-only duplicate: same cone as idex.is_data above
-                idex_is_data_agu <= id_issue && (id_decode.mem_op != MEM_NONE);
-                idex_is_data_idx <= id_issue && (id_decode.mem_op != MEM_NONE);
-                idex_pair4_agu   <= id_issue && id_pair4;
-                idex_pair4_idx   <= id_issue && id_pair4;
+                idex_en_agu      <= id_agu_en;     //(whether the packet issues or not, see id_agu_en)
+                idex_en_idx      <= id_agu_en;
+                idex_pair4_agu   <= id_pair4 && !ma_second_nx;
+                idex_pair4_idx   <= id_pair4 && !ma_second_nx;
                 idex_br_dslot_agu <= id_decode.branch_delayed;
                 idex_br_dslot_idx <= id_decode.branch_delayed;
                 //Pre-decoded address-update addend (see au_addend_q declaration).
@@ -5226,9 +5255,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             //     TAS.B (BYTE_TST) is excluded here and instead HOLDS its base (else branch below).
             //  2. Otherwise, on an advance, load id_src_a_value (the fresh EA base); a stalled data op
             //     holds (idex_allow=0). Non-data instrs load a harmless base (unused, i_USE_BASE=0).
-            //CE/select are the railed picks (lp_agu_ce / rl_agu_hold): hold-load wins,
-            //else an idex_allow advance loads the fresh EA base - same priority as the
-            //old if/else-if chain, with do_*_valid on ONE final LUT of the CE.
+            //The hold-load wins, else an idex_allow advance loads the fresh EA base.
             if(agu_ce)
                 agu_base_q <= agu_base_d;
 
@@ -5249,8 +5276,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 fwd_g1_a        <= id_lane_a  == FWD_EXMA_G1;
                 fwd_g1_b        <= id_lane_b  == FWD_EXMA_G1;
                 fwd_g1_st       <= id_lane_st == FWD_EXMA_G1;
-                fwd_lane_a_agu  <= id_lane_a;
-                fwd_lane_b_agu  <= id_lane_b;
+                fwd_lane_a_agu  <= {id_lane_a != FWD_NONE, id_lane_a == FWD_EXMA_G1};
+                fwd_lane_b_agu  <= {id_lane_b != FWD_NONE, id_lane_b == FWD_EXMA_G1};
                 fwd_lane_a_idx  <= id_lane_a;
                 fwd_lane_b_idx  <= id_lane_b;
                 fwd_wbsel_a_agu <= id_lane_a  == FWD_WB;
@@ -5279,8 +5306,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             //ifid / fetch_drop moved to the railed capture block below (folded in).
             if(wb_valid && mawb.fault) begin
                 idex          <= '0;
-                idex_is_data_agu <= 1'b0;
-                idex_is_data_idx <= 1'b0;
+                idex_en_agu      <= 1'b0;
+                idex_en_idx      <= 1'b0;
                 idex_pair4_agu   <= 1'b0;
                 idex_pair4_idx   <= 1'b0;
                 idex_br_dslot_agu <= 1'b0;
@@ -5288,8 +5315,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 fwd_lane_a    <= FWD_NONE;
                 fwd_lane_b    <= FWD_NONE;
                 fwd_lane_st   <= FWD_NONE;
-                fwd_lane_a_agu<= FWD_NONE;
-                fwd_lane_b_agu<= FWD_NONE;
+                fwd_lane_a_agu<= 2'b00;
+                fwd_lane_b_agu<= 2'b00;
                 fwd_lane_a_idx<= FWD_NONE;
                 fwd_lane_b_idx<= FWD_NONE;
                 fwd_g1_a      <= 1'b0;
@@ -5712,27 +5739,13 @@ module ma_seq import int_pipe_pkg::*; #(
     /* OUTPUTS */
     output  dbus_req_pkt_t  o_REQ,          //unified request to the single D bus port
     output  wire            o_SECOND,       //second access in progress (phase)
-    output  wire            o_SECOND_AGU,   //AGU-only preserved duplicate of o_SECOND
-    output  wire            o_SECOND_IDX,   //cache-index-slice preserved duplicate of o_SECOND
     output  wire            o_REQ_SENT,     //request accepted, response still pending
-    output  wire            o_REQ_SENT_AGU, //AGU-only preserved duplicate of o_REQ_SENT
-    output  wire            o_REQ_SENT_IDX, //cache-index-slice preserved duplicate
     output  wire    [31:0]  o_FIRST_VALUE   //captured first operand / original RMW byte
 );
 
 logic           second_access;  //0 = first access, 1 = second access (MAC read2 / RMW write)
 logic           req_sent;       //a request has been accepted; response is pending
 logic   [31:0]  first_value;    //first MAC operand or original RMW byte
-
-//Manual register duplication for the AGU control cone. second_access fans out to ~112
-//loads; preserve stops Quartus merging these copies back into the originals, so the
-//fitter can place them beside the AGU half-cycle (cen_p->cen_n) i_USE_BASE / i_EN_MODE
-//nets. D-cones mirror the originals exactly; only the AGU loads their Q outputs.
-//The _idx pair feeds ONLY the cache-index slice twin (int_pipe l_addr_idx cone).
-(* preserve *) logic    second_access_agu;
-(* preserve *) logic    req_sent_agu;
-(* preserve *) logic    second_access_idx;
-(* preserve *) logic    req_sent_idx;
 
 //Scalar handshake products. Each next-state below composes the ORIGINAL nested-if
 //priority exactly: capture beats fire beats hold, advance reloads, flush clears.
@@ -5791,18 +5804,21 @@ always_comb begin
         d_req.cbop  = i_EX_REQ.cbop;
         d_req.movca = i_EX_REQ.movca;
     end
-    d_req.valid = (i_EX_REQ.valid && !second_access) | ma_req_valid;  //phase gate (see ex_val)
+    d_req.valid = i_EX_REQ.valid | ma_req_valid;      //(never both, see ex_val)
 end
 
 //EX-valid phase gate: on the phase-two COMPLETION-response cycle exma_allow opens
 //combinationally, so the next instruction's EX request raises valid while the
 //field mux (registered second_access) still presents the stale phase-two write -
 //a one-cycle PHANTOM the bus could accept as a spurious extra locked write.
-//Found by the random-interrupt oracle's D-request stability checker. Gating with
-//the registered phase bit costs nothing legitimate: any acceptance on that cycle
-//would carry wrong fields by construction; the request presents cleanly one
-//cycle later when second_access has cleared.
-wire    ex_val = i_EX_VALID && !second_access;
+//Found by the random-interrupt oracle's D-request stability checker.
+//(2026-12-26: it cannot happen any more, so the gate is gone: nothing is in EX behind a MAC or a byte RMW in MA,
+//int_pipe's second_hold. Checked in simulation.)
+wire    ex_val = i_EX_VALID;
+//synthesis translate_off
+always @(posedge i_CLK) if(i_RST_n && i_CEN && second_access && i_EX_VALID_E)
+    $fatal(1, "ma_seq: a first access asked for in phase two");
+//synthesis translate_on
 
 //req_sent without an advance: EX's request needs exma_allow, so only the second access can fire. The first access's
 //capture clears it. (2026-12-25: with the advance, EX's accept, i_EX_VALID_E && i_EX_READY; the operand cache's hit,
@@ -5830,18 +5846,10 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         req_sent      <= 1'b0;
         second_access <= 1'b0;
         //first_value: R7 strip - MAC capture word, consumed only under exma MEM_MAC
-        req_sent_agu      <= 1'b0;
-        second_access_agu <= 1'b0;
-        req_sent_idx      <= 1'b0;
-        second_access_idx <= 1'b0;
     end
     else if(i_CEN) begin
         req_sent          <= req_sent_nx;
         second_access     <= second_nx;
-        req_sent_agu      <= req_sent_nx;
-        second_access_agu <= second_nx;
-        req_sent_idx      <= req_sent_nx;
-        second_access_idx <= second_nx;
         if(fv_ce) first_value <= i_MA_CAPTURE;
     end
 end
@@ -5855,11 +5863,7 @@ always @(posedge i_CLK) if(i_RST_n && i_CEN && req_sent_nx !== req_sent_ref)
 assign  o_REQ          = d_req;
 assign  o_EX_ACCEPT    = ex_accept;
 assign  o_SECOND       = second_access;
-assign  o_SECOND_AGU   = second_access_agu;
-assign  o_SECOND_IDX   = second_access_idx;
 assign  o_REQ_SENT     = req_sent;
-assign  o_REQ_SENT_AGU = req_sent_agu;
-assign  o_REQ_SENT_IDX = req_sent_idx;
 assign  o_FIRST_VALUE  = first_value;
 
 endmodule
@@ -5885,7 +5889,7 @@ module mac_dsp (
     input   wire            i_CEN,         //architectural clock enable from int_pipe
     input   wire            i_CANCEL,      //discard an uncommitted operation after redirect
     input   wire            i_START,       //capture one multiply operation
-    input   wire            i_COMMIT,      //retire one MACH/MACL command this enabled cycle
+    input   wire            i_COMMIT,      //retire one MACH/MACL command this enabled cycle (void with i_CANCEL)
     input   wire            i_CLEAR,       //CLRMAC clears both registers
     input   wire            i_LOAD_MACH,   //LDS Rm,MACH writes i_LOAD_DATA
     input   wire            i_LOAD_MACL,   //LDS Rm,MACL writes i_LOAD_DATA
@@ -5941,7 +5945,23 @@ logic signed [17:0] mul_al, mul_bl;    //the low halves (bits 16:0, unsigned), a
 logic signed [35:0] mp_hh, mp_hl, mp_lh, mp_ll;    //their 18 x 18 products (one DSP block each)
 logic signed [65:0] pp_sum;
 
-assign  commit_mul = i_COMMIT && !i_CLEAR && !i_LOAD_MACH && !i_LOAD_MACL;
+assign  commit_mul = i_COMMIT && !i_CLEAR && !i_LOAD_MACH && !i_LOAD_MACL;   //(void with i_CANCEL)
+//MACH and MACL (2026-12-26): what they take is chosen without the redirect, which only enters their enables. An
+//instruction in WB as the redirect comes does not retire (i_COMMIT is void); a multiply retired before is still written.
+wire                 w_long = long_busy && (retired || commit_mul);
+wire                 w_pend = commit_mul && pending && !i_START;
+wire                 we_h   = (long_busy && retired) || (!i_CANCEL && (w_long || w_pend || (i_COMMIT && (i_CLEAR || i_LOAD_MACH))));
+wire                 we_l   = (long_busy && retired) || (!i_CANCEL && (w_long || w_pend || (i_COMMIT && (i_CLEAR || i_LOAD_MACL))));
+always_ff @(posedge i_CLK or negedge i_RST_n) begin
+    if(!i_RST_n) begin
+        o_MACH <= 32'd0;
+        o_MACL <= 32'd0;
+    end
+    else if(i_CEN) begin
+        if(we_h) o_MACH <= w_long ? long_result[63:32] : i_CLEAR ? 32'd0 : i_LOAD_MACH ? i_LOAD_DATA : pending_result[63:32];
+        if(we_l) o_MACL <= w_long ? long_result[31:0]  : i_CLEAR ? 32'd0 : i_LOAD_MACL ? i_LOAD_DATA : pending_result[31:0];
+    end
+end
 assign  o_BUSY     = pp_busy || long_busy || pending;
 //A retired 32x32 multiply without accumulation writes MACL (and MACH for DMULS/DMULU) from the registered
 //product this clock; a reader in ID takes it from there instead of waiting a clock (no adder on this path).
@@ -5974,8 +5994,6 @@ assign  product_word_extended = i_SIGNED ? {{32{product_word_s[31]}}, product_wo
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin
         o_DONE            <= 1'b0;
-        o_MACH            <= 32'd0;
-        o_MACL            <= 32'd0;
         product_long_z     <= 64'sd0;
         pp_busy            <= 1'b0;
         pp_word            <= 1'b0;
@@ -6002,28 +6020,14 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             pp_busy  <= 1'b0;
         end
         else begin
-            if(i_COMMIT) begin
-                if(i_CLEAR) begin
-                    o_MACH <= 32'd0;
-                    o_MACL <= 32'd0;
-                end
-                else if(i_LOAD_MACH) o_MACH <= i_LOAD_DATA;
-                else if(i_LOAD_MACL) o_MACL <= i_LOAD_DATA;
-                else if(pending && !i_START) begin
-                    o_MACH <= pending_result[63:32];
-                    o_MACL <= pending_result[31:0];
-                end
-                else retired <= 1'b1;   //still multiplying: written as it finishes
+            if(i_COMMIT && !i_CANCEL) begin
+                if(commit_mul && !w_pend) retired <= 1'b1;   //still multiplying: written as it finishes
                 pending <= 1'b0;
             end
 
             //The registered long product becomes ready during the second cycle.
             if(long_busy) begin
-                if(retired || commit_mul) begin
-                    o_MACH  <= long_result[63:32];
-                    o_MACL  <= long_result[31:0];
-                    retired <= 1'b0;
-                end
+                if(retired || (commit_mul && !i_CANCEL)) retired <= 1'b0;   //(and written: we_h, we_l)
                 else begin
                     pending_result <= long_result;
                     pending        <= 1'b1;
