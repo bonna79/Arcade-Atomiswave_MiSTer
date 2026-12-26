@@ -1,11 +1,11 @@
 # Timing of the SH-4 at 115.71 MHz (the OSD's fastest clock): the release analyses the CPU only at 73.64 MHz; this
-# adds Atomiswave.sdc's commented 4.938 ns setup uncertainty (4.691 here: 13.333 - 8.642 ns; a trial build's 120 MHz is 0.309 ns more) to the CPU's clock, as if constrained
+# adds Atomiswave.sdc's commented 4.938 ns setup uncertainty (4.958 here: 13.600 - 8.642 ns; a trial build's 125 MHz is 0.642 ns more) to the CPU's clock, as if constrained
 # at 115.71 MHz, and lists per corner the worst slack, the failing endpoints, where they are and the worst paths.
 project_open Atomiswave
 create_timing_netlist
 read_sdc
 set cpu [get_clocks {*u_cpuclk*general[0]*divclk}]
-set_clock_uncertainty -setup -add -from $cpu -to $cpu 4.691
+set_clock_uncertainty -setup -add -from $cpu -to $cpu 4.958
 update_timing_netlist
 set out [open "output_files/cpu_115.txt" w]
 foreach oc [get_available_operating_conditions] {
@@ -37,7 +37,7 @@ foreach oc [get_available_operating_conditions] {
 	}
 }
 # The same summary at 101.25 MHz (9.877 ns: 3.703 ns of added uncertainty), the OSD's middle clock: the first target.
-set_clock_uncertainty -setup -add -from $cpu -to $cpu 3.456
+set_clock_uncertainty -setup -add -from $cpu -to $cpu 3.723
 update_timing_netlist
 foreach oc [get_available_operating_conditions] {
 	set_operating_conditions $oc

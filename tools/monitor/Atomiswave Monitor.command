@@ -25,7 +25,7 @@ function hex(s,   i, v, c) { v = 0; s = toupper(s)
   for (i = 1; i <= length(s); i++) { c = index("0123456789ABCDEF", substr(s, i, 1)); if (c == 0) return -1; v = v * 16 + c - 1 }
   return v }
 BEGIN { F = 1351350; n = 0; mhz[0] = "73.6"; mhz[1] = "90"; mhz[2] = "101"; mhz[3] = "115.7"
-  mhz[4] = "75"; mhz[5] = "100"; mhz[6] = "109.1"; mhz[7] = "120"    # the 120 MHz trial build
+  mhz[4] = "73.5"; mhz[5] = "104"; mhz[6] = "113.6"; mhz[7] = "125"    # the 125 MHz trial build
   print "time      pics/s  render busy  heaviest  geometry  late  start  CPU clock  slow side   PC" }
 { sub(/\r$/, "") }
 $1 != "AW" || NF != 11 { next }
