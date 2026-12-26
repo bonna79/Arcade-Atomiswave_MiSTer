@@ -235,6 +235,54 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 		if (mr[24]) begin mr = mr >> 1; er = ne + 11'sd1; end
 	end
 
+	// ---------------------------------------------------------------- add and multiply-add: the two terms, the larger first
+	// (2026-12-26, out of the sequence: the product's top bit comes last of all, off the multiplier. It enters the last
+	// LUT of each register here, over what was made for both its values; and the multiplier takes the significands with
+	// their leading one always there, a zero operand or not: with a zero factor the result is sp's.) These registers are
+	// loaded in every clock and read in the one or two after an add or a multiply-add starts.
+	wire  [23:0] a_m = {1'b1, a_x[22:0]};
+	wire  [23:0] c_m = {1'b1, c_x[22:0]};
+	wire         b_z = b_x[30:23] == 8'd0;
+	wire  [47:0] pr  = 48'(c_m) * 48'(a_m);                               // c * a, exact: its leading one at bit 47 or 46
+	wire  signed [10:0] pe0 = 11'(c_x[30:23]) + 11'(a_x[30:23]) - 11'sd127;  // its exponent with bit 47 clear, and set
+	wire  signed [10:0] pe1 = 11'(c_x[30:23]) + 11'(a_x[30:23]) - 11'sd126;
+	wire  signed [10:0] be  = 11'(b_x[30:23]);
+	wire  signed [10:0] ae  = 11'(a_x[30:23]);
+	wire         t_sum = st == S_SUM;                                     // FMAC's second clock: swap if need be
+	wire         t_add = !t_sum && (op_l == FADD || op_l == FSUB);
+	wire         t_mac = !t_sum && !(op_l == FADD || op_l == FSUB);
+	wire         swp   = ye > xe || (ye == xe && ym > xm);                // exponents signed: a tiny product's is below 0
+	wire         b_ge  = b_x[30:0] >= a_x[30:0];
+	wire         as_x  = a_x[31] ^ (op_l == FSUB);
+	wire         ps_x  = c_x[31] ^ a_x[31];
+	wire         b_gt  = !b_z && be > pe1;                                // b above the product whatever its top bit
+	// the product's place: with its leading one at bit 49, as b's (the two then compare by exponent and magnitude,
+	// and the sum's carry fits); x_p and y_p say which term it is, x_o and y_o are the term that is something else
+	wire         x_p = t_mac && !b_gt, y_p = t_mac && b_gt;
+	wire  [50:0] pm  = pr[47] ? {1'b0, pr, 2'd0} : {1'b0, pr[46:0], 3'd0};
+	wire  [50:0] x_o = t_sum ? (swp ? ym : xm) : {1'b0, (t_add && !b_ge) ? a_m : {1'b1, b_x[22:0]}, 26'd0};
+	wire  [50:0] y_o = t_sum ? (swp ? xm : ym) :
+	                           {1'b0, (t_add && b_ge) ? a_m : ({1'b1, b_x[22:0]} & {24{!b_z}}), 26'd0};
+	wire  signed [10:0] xe_o = t_sum ? (swp ? ye : xe) : (t_add && !b_ge) ? ae : be;
+	wire  signed [10:0] ye_o = t_sum ? (swp ? xe : ye) : (t_add && b_ge) ? ae : b_z ? -11'sd512 : be;
+	wire  [5:0]  sh_o = t_sum ? {5'd0, xe[0] ^ ye[0]} :                   // (S_SUM: only with exponents equal or one apart)
+	                    be >= ae ? sat51(be - ae) : sat51(ae - be);
+	wire  [5:0]  sh_0 = !t_mac ? sh_o : b_z ? 6'd51 : b_gt ? sat51(be - pe0) : sat51(pe0 - be);
+	wire  [5:0]  sh_1 = !t_mac ? sh_o : b_z ? 6'd51 : b_gt ? sat51(be - pe1) : sat51(pe1 - be);
+	generate if (!DIVU) begin : g_terms
+	always_ff @(posedge clk) begin
+		xm <= x_p ? pm : x_o;
+		ym <= y_p ? pm : y_o;
+		xe <= x_p ? (pr[47] ? pe1 : pe0) : xe_o;
+		ye <= y_p ? (pr[47] ? pe1 : pe0) : ye_o;
+		sh <= pr[47] ? sh_1 : sh_0;
+		xs <= t_sum ? (swp ? ys : xs) : t_add ? (b_ge ? b_x[31] : as_x) : (b_gt ? b_x[31] : ps_x);
+		ys <= t_sum ? (swp ? xs : ys) : t_add ? (b_ge ? as_x : b_x[31]) : (b_gt ? ps_x : b_x[31]);
+	end
+	end else begin : g_noterms
+	assign xm = 51'd0; assign ym = 51'd0; assign xe = 11'sd0; assign ye = 11'sd0; assign sh = 6'd0; assign xs = 1'b0; assign ys = 1'b0;
+	end endgenerate
+
 	// ---------------------------------------------------------------- the sequence
 	// The work begins from the latched operands (a_l .. op_l, S_START): the FPU registers through their bank and register
 	// muxes straight into the multiplier was too long a path at 115.7 MHz once the pipeline no longer waited for the unit
@@ -267,20 +315,11 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 							else if (A.zero && B.zero) begin sp <= 1'b1; spec <= {as_ & B.s, 31'd0}; end
 							else if (A.zero) begin sp <= 1'b1; spec <= {B.s, b_x[30:0]}; end
 							else if (B.zero) begin sp <= 1'b1; spec <= {as_, a_x[30:0]}; end
-							// the larger magnitude first
-							if ({B.e, B.m} >= {A.e, A.m}) begin
-								xs <= B.s; xe <= {3'd0, B.e}; xm <= {1'b0, B.m, 26'd0};
-								ys <= as_; ye <= {3'd0, A.e}; ym <= {1'b0, A.m, 26'd0};
-							end else begin
-								xs <= as_; xe <= {3'd0, A.e}; xm <= {1'b0, A.m, 26'd0};
-								ys <= B.s; ye <= {3'd0, B.e}; ym <= {1'b0, B.m, 26'd0};
-							end
-							sh <= B.e >= A.e ? sat51(11'(B.e) - 11'(A.e)) : sat51(11'(A.e) - 11'(B.e));
+							// (the two terms, the larger magnitude first: below)
 							nx = S_ALIGN;
 						end
 						FMUL, FMAC: begin
 							logic ps;
-							logic [47:0] pr;
 							ps = C.s ^ A.s;
 							if (op_l == FMUL) begin
 								ps = B.s ^ A.s;
@@ -288,38 +327,18 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 								else if (A.inf || B.inf) begin sp <= 1'b1; spec <= {ps, 8'hff, 23'd0}; end
 								else if (A.zero || B.zero) begin sp <= 1'b1; spec <= {ps, 31'd0}; end
 								rs <= ps; re <= 11'(B.e) + 11'(A.e) - 11'sd127;
-								rm <= {48'(B.m) * 48'(A.m), 3'd0};
+								rm <= {48'({1'b1, b_x[22:0]}) * 48'(a_m), 3'd0};     // (a zero operand: sp says the result)
 								nx = S_LZ;
 							end else begin
 								// c * a + b: the product exact, then the sum, rounded once
-								logic signed [10:0] pe;
-								logic [50:0] pm;
 								if (A.nan || B.nan || C.nan || (A.inf && C.zero) || (C.inf && A.zero) ||
 								    ((A.inf || C.inf) && B.inf && ps != B.s)) begin sp <= 1'b1; spec <= QNAN; end
 								else if (A.inf || C.inf) begin sp <= 1'b1; spec <= {ps, 8'hff, 23'd0}; end
 								else if (B.inf) begin sp <= 1'b1; spec <= {B.s, 8'hff, 23'd0}; end
 								else if ((A.zero || C.zero) && B.zero) begin sp <= 1'b1; spec <= {ps & B.s, 31'd0}; end
 								else if (A.zero || C.zero) begin sp <= 1'b1; spec <= {B.s, b_x[30:0]}; end
-								// the product with its leading one at bit 49, as b's: the two then compare by exponent
-								// and magnitude, and the sum's carry fits
-								pr = 48'(C.m) * 48'(A.m);
-								pe = (pr[47] ? 11'(C.e) + 11'(A.e) - 11'sd126 : 11'(C.e) + 11'(A.e) - 11'sd127);
-								pm = pr[47] ? {1'b0, pr, 2'd0} : {1'b0, pr[46:0], 3'd0};
-								// where the exponents already say which term is larger, ordered here (no S_SUM: 2026-12-09, from
-								// 12-06's speed set): the product's exponent is c's + a's - 127 or one more
-								if (!B.zero && $signed(11'(B.e)) > $signed(11'(C.e) + 11'(A.e) - 11'sd126)) begin
-									xs <= B.s; xe <= 11'(B.e); xm <= {1'b0, B.m, 26'd0};
-									ys <= ps; ye <= pe; ym <= pm;
-									// (both exponents the product can have, its top bit choosing last)
-									sh <= pr[47] ? sat51(11'(B.e) - (11'(C.e) + 11'(A.e) - 11'sd126)) : sat51(11'(B.e) - (11'(C.e) + 11'(A.e) - 11'sd127));
-									nx = S_ALIGN;
-								end else begin
-									xs <= ps; xe <= pe; xm <= pm;
-									ys <= B.s; ye <= B.zero ? -11'sd512 : 11'(B.e); ym <= {1'b0, B.m, 26'd0};
-									sh <= B.zero ? 6'd51 : pr[47] ? sat51(11'(C.e) + 11'(A.e) - 11'sd126 - 11'(B.e)) : sat51(11'(C.e) + 11'(A.e) - 11'sd127 - 11'(B.e));
-									if (B.zero || $signed(11'(C.e) + 11'(A.e) - 11'sd127) > $signed(11'(B.e))) nx = S_ALIGN;
-									else nx = S_SUM;    // order the two terms first (S_SUM swaps if need be)
-								end
+								// (the two terms: below. The exponents say which is larger, or S_SUM orders them first)
+								nx = (b_z || b_gt || pe0 > be) ? S_ALIGN : S_SUM;
 							end
 						end
 						FDIV: begin
@@ -396,11 +415,7 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 				end
 			// FMAC: put the larger term first
 			S_SUM: if (!DIVU) begin
-				if (ye > xe || (ye == xe && ym > xm)) begin      // exponents signed: a tiny product's is below 0
-					xs <= ys; xe <= ye; xm <= ym; ys <= xs; ye <= xe; ym <= xm;
-				end
-				sh <= {5'd0, xe[0] ^ ye[0]};        // (here only with exponents equal or one apart)
-				st <= S_ALIGN;
+				st <= S_ALIGN;                      // (the swap: below)
 			end
 			// align the smaller term (bits shifted out jam into its last bit) and add or subtract, in one clock (2026-12-22; two before)
 			S_ALIGN: if (!DIVU) begin

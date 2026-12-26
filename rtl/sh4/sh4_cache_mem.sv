@@ -17,17 +17,20 @@
     next fetch): the collision is found after the edge, from the two addresses registered, not before it from the live
     ones, which takes the 10-bit compare off the address's path. The same logic, a clock's registers moved: the
     registered compare is done long before the RAM's own data comes out, which the bypass is muxed over.
+    EXT_EQ = 1: the compare of the two addresses is made outside, on i_EQ (the operand cache's, sh4_cache.sv).
 */
 
 module sh4_ram_wt #(
     parameter int AW = 9,           //address bits (2**AW entries)
     parameter int DW = 32,          //data bits
     parameter int BL = 1,           //write lanes (DW/BL bits each)
-    parameter bit LATE_BYP = 1'b0   //the collision from the registered addresses (above)
+    parameter bit LATE_BYP = 1'b0,  //the collision from the registered addresses (above)
+    parameter bit EXT_EQ = 1'b0     //i_EQ is i_WADDR == i_RADDR (above)
 ) (
     input   wire                i_CLK,
     input   wire                i_EN,
     input   wire    [AW-1:0]    i_RADDR,
+    input   wire                i_EQ,       //(read with EXT_EQ alone)
     input   wire                i_WE,
     input   wire    [BL-1:0]    i_BWE,      //lane enables (ignored when !i_WE)
     input   wire    [AW-1:0]    i_WADDR,
@@ -58,7 +61,12 @@ if(LATE_BYP) begin : g_late
 end
 else begin : g_early
     logic   [BL-1:0]    byp_r;
-    always_ff @(posedge i_CLK) if(i_EN) byp_r <= {BL{i_WE && (i_WADDR == i_RADDR)}} & i_BWE;
+    wire                eq = EXT_EQ ? i_EQ : i_WADDR == i_RADDR;
+    always_ff @(posedge i_CLK) if(i_EN) byp_r <= {BL{i_WE && eq}} & i_BWE;
+    //synthesis translate_off
+    always @(posedge i_CLK) if(i_EN && EXT_EQ && i_WE && i_EQ !== (i_WADDR == i_RADDR))
+        $fatal(1, "sh4_ram_wt: i_EQ is not the compare of the addresses");
+    //synthesis translate_on
     assign byp_q = byp_r;
 end
 endgenerate

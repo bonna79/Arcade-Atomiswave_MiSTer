@@ -347,7 +347,10 @@ wire    [31:0]  lmmio_rdata   = bram_is_ccr   ? ccr_rdata :
 ////
 
 wire            grant_d      = !PIPE_L_BUS.req_fetch;      //the pipe has a data access up (its l_is_data)
-wire            d_req_valid  = PIPE_L_BUS.req_valid && !PIPE_L_BUS.req_fetch;
+wire            d_req_valid  = PIPE_L_BUS.req_valid;           //(a data access's always)
+//synthesis translate_off
+always @(posedge i_CLK) if(cen && i_RST_n && d_req_valid && !grant_d) $fatal(1, "sh4_cache: a fetch on the data port");
+//synthesis translate_on
 wire            i_req_valid  = PIPE_I_BUS.req_valid;
 wire    [31:0]  live_addr    = PIPE_L_BUS.req_addr;
 wire    [31:0]  ilive_addr   = PIPE_I_BUS.req_addr;
@@ -449,15 +452,21 @@ logic           ic_tag_we;  logic [9:0] ic_tag_waddr;  logic [18:0] ic_tag_wdata
 logic           ic_v_we;    logic [9:0] ic_v_waddr;    logic        ic_v_wdata;
 logic           ic_dat_we;  logic [12:0] ic_dat_waddr; logic [31:0] ic_dat_wdata;
 
-sh4_ram_wt #(.AW(OCB), .DW(19), .BL(1)) u_oc_tag  (.i_CLK(i_CLK), .i_EN(cen), .i_RADDR(oc_ridx),
+//The operand arrays' collisions (2026-12-26): the live address, late off the AGU, is compared by itself and runa picks
+//after, instead of going through the read index's mux first.
+wire            oc_tag_eq = runa ? live_addr[OCB+4:5] == oc_tag_waddr : cur_oc_idx == oc_tag_waddr;
+wire            oc_vu_eq  = runa ? live_addr[OCB+4:5] == oc_vu_waddr  : cur_oc_idx == oc_vu_waddr;
+wire            oc_dat_eq = runa ? live_addr[OCB+4:3] == oc_dat_waddr[OCB+2:1] :
+                                   {cur_oc_idx, fsm_word[2:1]} == oc_dat_waddr[OCB+2:1];
+sh4_ram_wt #(.AW(OCB), .DW(19), .BL(1), .EXT_EQ(1)) u_oc_tag  (.i_CLK(i_CLK), .i_EN(cen), .i_RADDR(oc_ridx), .i_EQ(oc_tag_eq),
     .i_WE(oc_tag_we), .i_BWE(1'b1), .i_WADDR(oc_tag_waddr), .i_DI(oc_tag_wdata), .o_DO(oc_tag_q));
-sh4_ram_wt #(.AW(OCB), .DW(2),  .BL(1)) u_oc_vu   (.i_CLK(i_CLK), .i_EN(cen), .i_RADDR(oc_ridx),
+sh4_ram_wt #(.AW(OCB), .DW(2),  .BL(1), .EXT_EQ(1)) u_oc_vu   (.i_CLK(i_CLK), .i_EN(cen), .i_RADDR(oc_ridx), .i_EQ(oc_vu_eq),
     .i_WE(oc_vu_we),  .i_BWE(1'b1), .i_WADDR(oc_vu_waddr),  .i_DI(oc_vu_wdata),  .o_DO(oc_vu_q));
 //The data in two memories, a line's even longwords and its odd ones: a pair is one read, one write
-sh4_ram_wt #(.AW(OCB+2), .DW(32), .BL(4)) u_oc_de (.i_CLK(i_CLK), .i_EN(cen), .i_RADDR({oc_ridx, rword[2:1]}),
+sh4_ram_wt #(.AW(OCB+2), .DW(32), .BL(4), .EXT_EQ(1)) u_oc_de (.i_CLK(i_CLK), .i_EN(cen), .i_RADDR({oc_ridx, rword[2:1]}), .i_EQ(oc_dat_eq),
     .i_WE(oc_dat_we && (oc_dat_two || !oc_dat_waddr[0])), .i_BWE(oc_dat_bwe), .i_WADDR(oc_dat_waddr[OCB+2:1]),
     .i_DI(oc_dat_wdata), .o_DO(oc_de_q));
-sh4_ram_wt #(.AW(OCB+2), .DW(32), .BL(4)) u_oc_do (.i_CLK(i_CLK), .i_EN(cen), .i_RADDR({oc_ridx, rword[2:1]}),
+sh4_ram_wt #(.AW(OCB+2), .DW(32), .BL(4), .EXT_EQ(1)) u_oc_do (.i_CLK(i_CLK), .i_EN(cen), .i_RADDR({oc_ridx, rword[2:1]}), .i_EQ(oc_dat_eq),
     .i_WE(oc_dat_we && (oc_dat_two || oc_dat_waddr[0])), .i_BWE(oc_dat_bwe), .i_WADDR(oc_dat_waddr[OCB+2:1]),
     .i_DI(oc_dat_two ? oc_dat_wdata2 : oc_dat_wdata), .o_DO(oc_do_q));
 always_ff @(posedge i_CLK) if(cen) oc_rsel <= rword[0];
