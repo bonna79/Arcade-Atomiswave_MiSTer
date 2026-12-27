@@ -699,9 +699,9 @@ module aw2d_core #(
     wire [31:0]   p6_c = sb6[31:0];
     wire [31:0]   p6_z = sb6[32 + TA +: 32];
     wire  [7:0]   p6_ze = sb6[64 + TA +: 8];       // its primitive's depth exponent
-    wire          k6    = sb6[SBT-1];                 // its bank
+    wire          k6    = sb6[SBT-1];                //  its bank
     reg           k7, k8, k9;
-    wire          pr6   = sb6[SBT-2];                 // it is a pair
+    wire          pr6   = sb6[SBT-2];                //  it is a pair
     reg           pr7, pr8;
     // each stage's settings: its pixel's bank
     wire [63:0]   s7c   = bk_ctl[k6];
@@ -815,7 +815,9 @@ module aw2d_core #(
         p8_a <= p7_a;
         k8   <= k7;
         pr8  <= pr7;
-        p8_c1 <= p7_c1;
+        // (a pair has one depth, so one fog value; most translucent sprites ask for fog and get f = 0)
+        p8_c1 <= {p7_c1[31:24], !s8c[18] ? p7_c1[23:0] : {fogc(p7_c1[23:16], 8'd0, p7_k, p7_fs, p7_fc[23:16]),
+                  fogc(p7_c1[15:8], 8'd0, p7_k, p7_fs, p7_fc[15:8]), fogc(p7_c1[7:0], 8'd0, p7_k, p7_fs, p7_fc[7:0])}};
         p8_c <= {p7_c[31:24], !s8c[18] ? p8_o : {fogc(p7_c[23:16], ofs_g[23:16], p7_k, p7_fs, p7_fc[23:16]),
                  fogc(p7_c[15:8], ofs_g[15:8], p7_k, p7_fs, p7_fc[15:8]), fogc(p7_c[7:0], ofs_g[7:0], p7_k, p7_fs, p7_fc[7:0])}};
     end
@@ -1483,11 +1485,11 @@ module aw2d_core #(
         if (ld && ld_slot == 4'd1) n_dv1 <= a_dx1;
     end
     wire          n_pm = n_ctl[60] && n_ctl[1] && n_ctl[3:2] == 2'd0 && n_ctl[8:6] != 3'd0 && n_ctl[7:6] == {1'b0, !n_ctl[8]} &&
-                         n_ctl[10:9] == 2'b01 && n_ctl[55:53] == 3'd0 && n_ctl[59:57] == 3'd0 && !n_ctl[61] && !n_ctl[18] && n_du1 && n_dv1 &&
+                         n_ctl[10:9] == 2'b01 && n_ctl[55:53] == 3'd0 && n_ctl[59:57] == 3'd0 && !n_ctl[61] && n_du1 && n_dv1 &&
                          !(presort && n_ctl[13]);
 
     // pixels of each bank on their way: in at the buffer before the texture unit, out as they leave stage 8
-    wire          bi = fb_in[SB-1];
+    wire          bi = fb_sb[SB-1];
     wire          bo = p8_v;
     always_ff @(posedge clk) begin
         bk_n[0] <= bk_n[0] + {6'd0, fb_push && !bi} - {6'd0, bo && !k8};
