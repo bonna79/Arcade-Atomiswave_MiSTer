@@ -386,7 +386,8 @@ always_comb begin
             code = 12'h400 | (12'(n) << 5);
         end
     end
-    if(sc_rie && rx_n != 5'd0 && ipr_scif > lvl) begin      //RDF or DR with RIE: RXI
+    //RDF or DR with RIE: RXI (not while a write is under way, nor while the FIFO is being emptied: as the timers)
+    if(sc_rie && rx_n != 5'd0 && !sc_rfrst && !wr && ipr_scif > lvl) begin
         lvl  = ipr_scif;
         code = 12'h720;
     end
