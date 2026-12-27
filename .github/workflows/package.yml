@@ -1,0 +1,35 @@
+# Assembles the testers' package: the tested build of 5f1e4c5 (seed 3) with the MRAs and the notes of this branch. No ROMs.
+name: Test package
+on:
+  push:
+    branches: ['package/**']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tested core
+        uses: actions/download-artifact@v4
+        with:
+          name: AtomiswaveDV1_20261226_5f1e4c5_seed3
+          run-id: 52012884709
+          github-token: ${{ github.token }}
+          path: core
+      - name: Put it in the package
+        run: |
+          set -euo pipefail
+          find core -type f
+          mkdir -p pacchetto/_Arcade/cores
+          n=$(find core -name '*.rbf' | wc -l); test "$n" = 1
+          cp "$(find core -name '*.rbf')" pacchetto/_Arcade/cores/AtomiswaveDV1_20261226_5f1e4c5_seed3.rbf
+          find pacchetto -type f -exec ls -l {} +
+          sha256sum pacchetto/_Arcade/cores/*.rbf
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Atomiswave-prova-125MHz-2026-12-27
+          path: pacchetto
+          if-no-files-found: error
+          retention-days: 90

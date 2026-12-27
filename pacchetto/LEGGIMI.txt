@@ -1,0 +1,44 @@
+ATOMISWAVE PER MiSTer - PACCHETTO DI PROVA, 27 dicembre 2026
+Core di prova: 5f1e4c5 seme 3 (CPU fino a 125 MHz)
+
+Versione sperimentale, non ufficiale. Provata su un solo MiSTer.
+Le ROM NON sono incluse: servono i propri set MAME 0.289.
+
+INSTALLAZIONE
+1. Copia la cartella _Arcade nella scheda SD (/media/fat/).
+2. Il core va in _Arcade/cores/ . Il file si chiama
+   AtomiswaveDV1_20261226_5f1e4c5_seed3.rbf : non cambiare la parte
+   "AtomiswaveDV1_". Se in quella cartella ci sono altri file
+   AtomiswaveDV1_..., spostali altrove durante la prova, cosi' sei
+   sicuro che parta questo.
+3. Le ROM vanno in games/mame/ : awbios.zip e lo zip del gioco
+   (demofist, dolphin, fotns, kov7sprt, mslug6).
+
+IMPOSTAZIONI (menu del core, si salvano per ogni gioco)
+- CPU clock: "125 MHz: TEST", poi Reset.
+- Elastic vblank: On per Fist Of The North Star, Off per Metal Slug 6.
+  Per gli altri lascia il valore che trovi.
+- Se un gioco si blocca: spegni e riaccendi il MiSTer, poi prova
+  "113.6 MHz: Avg OC".
+125 MHz e' oltre la velocita' garantita per il chip: su un altro
+MiSTer potrebbe non essere stabile.
+
+GIOCHI (patch nelle MRA: solo routine piu' veloci)
+Nostre:
+- Demolish Fist (patch 26-12)      provata sul MiSTer
+- Metal Slug 6 (patch 26-12)       provata sul MiSTer
+- _Da provare/Demolish Fist (patch 27-12 b)
+                                   piu' veloce al banco, NON ancora
+                                   provata su un MiSTer
+Dell'autore del core (decoryah):
+- Dolphin Blue, Fist Of The North Star (24-12)   provate sul MiSTer
+- Knights of Valour (24-12)        provata con il nostro core
+                                   precedente, non con questo
+
+COSA SEGNALARE
+Gioco, MRA usata, clock, punto del gioco, e se ci sono blocchi,
+grafica sbagliata, audio che salta o rallentamenti forti.
+
+Core originale: https://github.com/decoryah/Arcade-Atomiswave_MiSTer
+Sorgenti di questa versione:
+https://github.com/bonna79/Arcade-Atomiswave_MiSTer (commit 5f1e4c5)
