@@ -24,7 +24,7 @@ jobs:
           find core -type f
           mkdir -p pacchetto/_Arcade/cores
           n=$(find core -name '*.rbf' | wc -l); test "$n" = 1
-          cp "$(find core -name '*.rbf')" pacchetto/_Arcade/cores/AtomiswaveDV1_20261226_5f1e4c5_seed3.rbf
+          cp "$(find core -name '*.rbf')" pacchetto/_Arcade/cores/AtomiswaveDV1_20261226.rbf
           find pacchetto -type f -exec ls -l {} +
           sha256sum pacchetto/_Arcade/cores/*.rbf
       - uses: actions/upload-artifact@v4
