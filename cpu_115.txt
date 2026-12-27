@@ -1,0 +1,102 @@
+== 7_slow_1100mv_100c: 9660 failing endpoints, worst -3.655 ns, TNS -9314.4 ns
+  2161 u_core|u_int_pipe|u_fpr
+  1433 u_core|u_int_pipe
+  990 u_core|u_int_pipe|u_fpu
+  894 u_core|g_cache.u_cache|u_ic_data
+  709 u_core|g_cache.u_cache
+  344 u_d1e|g_w32.g_lane[0].u_ram|auto_generated
+  337 u_core|u_int_pipe|u_mac_dsp
+  281 
+  281 u_d0o|g_w32.g_lane[0].u_ram|auto_generated
+  258 u_core|u_int_pipe|u_dpu
+  256 u_core|g_cache.u_cache|u_oc_do
+  252 u_core|g_cache.u_cache|u_oc_de
+  211 u_d0e|g_w32.g_lane[0].u_ram|auto_generated
+  204 u_core|u_int_pipe|u_fdiv
+  176 u_d1o|g_w32.g_lane[0].u_ram|auto_generated
+  172 tags_rtl_0|auto_generated
+  128 u_periph|st_rtl_0|auto_generated
+  127 u_core|u_ctrl_reg
+  113 u_periph
+  58 u_core|u_int_pipe|u_gpr_bram
+  49 u_core|u_exc_handler
+  37 u_core|u_int_pipe|u_ma_seq
+  27 u_core|g_cache.u_cache|u_ic_tag
+  20 u_fsca
+  20 u_core|g_cache.u_cache|u_ic_v
+  18 u_core|g_cache.u_cache|u_ics_v
+  15 u_core|g_cache.u_cache|u_oc_vu
+  13 u_core|g_cache.u_cache|u_oc_tag
+  13 u_ans
+  12 u_d0o
+  8 u_core|g_cache.u_cache|u_ics_tag
+  8 u_d1o
+  7 u_d1e
+  6 u_core|g_cache.u_cache|utlb_a_mem_rtl_0
+  6 u_core|g_cache.u_cache|sq_remap_rtl_0
+  6 u_core|g_cache.u_cache|utlb_d_mem_rtl_0
+  5 u_ans|m_rtl_0|auto_generated
+  5 u_d0e
+  worst paths (slack, data delay, from -> to):
+  -3.655 11.666 emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|int_level[1] -> int_pipe:u_int_pipe|mac_dsp:u_mac_dsp|pp_ll[30]
+  -3.655 11.666 emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|int_level[1] -> int_pipe:u_int_pipe|mac_dsp:u_mac_dsp|pp_ll[28]
+  -3.654 11.661 emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|int_level[1] -> int_pipe:u_int_pipe|mac_dsp:u_mac_dsp|pp_ll[9]
+  -3.654 11.660 emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|int_level[1] -> int_pipe:u_int_pipe|mac_dsp:u_mac_dsp|pp_ll[11]
+  -3.654 11.664 emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|int_level[1] -> int_pipe:u_int_pipe|mac_dsp:u_mac_dsp|pp_ll[27]
+  -3.654 11.664 emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|int_level[1] -> int_pipe:u_int_pipe|mac_dsp:u_mac_dsp|pp_ll[16]
+  -3.654 11.661 emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|int_level[1] -> int_pipe:u_int_pipe|mac_dsp:u_mac_dsp|pp_ll[6]
+  -3.654 11.664 emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|int_level[1] -> int_pipe:u_int_pipe|mac_dsp:u_mac_dsp|pp_ll[5]
+== 7_slow_1100mv_-40c: 8869 failing endpoints, worst -3.355 ns, TNS -7623.5 ns
+  1990 u_core|u_int_pipe|u_fpr
+  1332 u_core|u_int_pipe
+  1000 u_core|u_int_pipe|u_fpu
+  829 u_core|g_cache.u_cache|u_ic_data
+  635 u_core|g_cache.u_cache
+  329 u_core|u_int_pipe|u_mac_dsp
+  292 u_d1e|g_w32.g_lane[0].u_ram|auto_generated
+  275 
+  253 u_core|g_cache.u_cache|u_oc_do
+  247 u_core|g_cache.u_cache|u_oc_de
+  242 u_core|u_int_pipe|u_dpu
+  235 u_core|u_int_pipe|u_fdiv
+  204 u_d0o|g_w32.g_lane[0].u_ram|auto_generated
+  170 tags_rtl_0|auto_generated
+  140 u_d0e|g_w32.g_lane[0].u_ram|auto_generated
+  128 u_periph|st_rtl_0|auto_generated
+  100 u_d1o|g_w32.g_lane[0].u_ram|auto_generated
+  93 u_core|u_ctrl_reg
+  63 u_periph
+  59 u_core|u_int_pipe|u_gpr_bram
+  46 u_core|u_exc_handler
+  37 u_core|u_int_pipe|u_ma_seq
+  20 u_fsca
+  19 u_core|g_cache.u_cache|u_ic_v
+  16 u_core|g_cache.u_cache|u_ics_v
+  16 u_core|g_cache.u_cache|u_oc_vu
+  16 u_core|g_cache.u_cache|u_ic_tag
+  13 u_ans
+  11 u_core|g_cache.u_cache|u_oc_tag
+  10 u_d0o
+  7 u_core|g_cache.u_cache|u_ics_tag
+  7 u_d1o
+  7 u_d1e
+  6 u_core|g_cache.u_cache|utlb_a_mem_rtl_0
+  6 u_core|g_cache.u_cache|sq_remap_rtl_0
+  6 u_core|g_cache.u_cache|utlb_d_mem_rtl_0
+  5 u_ans|m_rtl_0|auto_generated
+  5 u_d0e
+  worst paths (slack, data delay, from -> to):
+  -3.355 11.374 int_pipe:u_int_pipe|fwd_lane_a[0]_OTERM1115 -> int_pipe:u_int_pipe|exma.gpr0_data[7]
+  -3.271 11.288 emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|int_level[1] -> int_pipe:u_int_pipe|mac_dsp:u_mac_dsp|pp_ll[30]
+  -3.271 11.288 emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|int_level[1] -> int_pipe:u_int_pipe|mac_dsp:u_mac_dsp|pp_ll[28]
+  -3.270 11.282 emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|int_level[1] -> int_pipe:u_int_pipe|mac_dsp:u_mac_dsp|pp_ll[9]
+  -3.270 11.281 emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|int_level[1] -> int_pipe:u_int_pipe|mac_dsp:u_mac_dsp|pp_ll[11]
+  -3.270 11.287 emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|int_level[1] -> int_pipe:u_int_pipe|mac_dsp:u_mac_dsp|pp_ll[27]
+  -3.270 11.287 emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|int_level[1] -> int_pipe:u_int_pipe|mac_dsp:u_mac_dsp|pp_ll[16]
+  -3.270 11.282 emu:emu|aw_sys:u_sys|sh4_cpu:u_cpu|int_level[1] -> int_pipe:u_int_pipe|mac_dsp:u_mac_dsp|pp_ll[6]
+== MIN_fast_1100mv_100c: 0 failing endpoints, worst 999.000 ns, TNS 0.0 ns
+== MIN_fast_1100mv_-40c: 0 failing endpoints, worst 999.000 ns, TNS 0.0 ns
+== 101 MHz 7_slow_1100mv_100c: 3033 failing endpoints, worst -2.420 ns, TNS -1474.4 ns
+== 101 MHz 7_slow_1100mv_-40c: 2313 failing endpoints, worst -2.120 ns, TNS -1040.4 ns
+== 101 MHz MIN_fast_1100mv_100c: 0 failing endpoints, worst 999.000 ns, TNS 0.0 ns
+== 101 MHz MIN_fast_1100mv_-40c: 0 failing endpoints, worst 999.000 ns, TNS 0.0 ns
