@@ -4,7 +4,8 @@
 // instruction cache following the CPU's stores. The peripherals: an IRL interrupt through the INTC and INTEVT, the timer
 // counting, the BSC's reset values, the serial port's status and characters, DMAC channel 2 before and after the
 // system's engine reports a transfer. And FIPR, FTRV and FSRRA through the pipeline: FIPR and FTRV against the chip (skmp's model,
-// ../ref/skmp_fpu/sh4_fpu_approx.h), FSRRA against Flycast's arithmetic.
+// ../ref/skmp_fpu/sh4_fpu_approx.h), FSRRA against Flycast's arithmetic. And the SCIF's receive FIFO and its RXI
+// interrupt (Victory Furlong's touch panel), as Flycast's serial.cpp.
 //
 // A hand-assembled program runs from P2 (0xA0E00000, uncached) on the whole CPU (cpu_top.sv: sh4_cpu.sv). Every bus
 // transaction to RAM is logged; the program writes a marker after each step, and the bench checks that step's
@@ -48,6 +49,10 @@ static bool verbose;
 static int fails, checks;
 static int irl = 15;				// Holly's level, as the bench drives it
 static bool pulseCh2;				// the "engine" finishes a channel-2 transfer next clock
+static std::vector<u8> rxq;			// characters for SCIF to receive, one a clock
+static const u8 rxPacket[10] = { 'U', 'T', 0x01, 0x34, 0x02, 0xA8, 0x0B, 0x80, 0x00, 0 };	// a touch, its sum below
+static const u32 HANDLER2 = 0xE00;		// step 13's handler: VBR = CODE + 0x800
+static const u32 RXLOG = 0x400000;		// step 13's stores, downwards from RAM 0x0C400000
 
 // ------------------------------------------------------------------------------------------------ the program
 static std::vector<u16> ops;
@@ -178,6 +183,29 @@ static void buildProgram()
 	op(0xFC7D);										// FSRRA FR12
 	ld(1, 0xA0000000 | REPORT + 4 * 30); op(0xF1CA);	// FMOV.S FR12,@R1
 	marker(15);
+	// 13: the SCIF's receive FIFO. Markers 16 on through R10 + 64; values stored downwards from 0xAC400000 (R14).
+	// With RIE off three characters only wait (SCFDR2 3, no interrupt); RFRST empties the FIFO; with RIE on and IPRC's
+	// SCIF level 15, a 10-character packet raises RXI ten times, and the handler (VBR + 0x600, VBR = CODE + 0x800) takes
+	// one character from SCFRDR2 each time (INTEVT and the character stored), as Victory Furlong's does
+	ld(10, 0xA0000000 | MARK + 64);
+	ld(14, 0xA0000000 | 0x0C000000 | RXLOG);
+	ld(1, 0xFFD0000C); ld(0, 0x00F0); stw(0, 1);		// IPRC: SCIF at level 15
+	ld(1, 0xFFE80018); movi(6, 0); stw(0, 1);			// SCFCR2: TFRST, RFRST
+	ld(2, 0xFFE80008); movi(0x30, 0); stw(0, 2);		// SCSCR2: TE, RE
+	ld(0, 0x00C8); stw(0, 1);							// SCFCR2: RTRG 14, MCE (the game's)
+	marker(0);										// (16) the bench sends three characters
+	nops(8);
+	ld(3, 0xFFE8001C); ldw(3, 5); op(0x2E56);			// SCFDR2; MOV.L R5,@-R14
+	ld(0, 0x00CA); stw(0, 1); ld(0, 0x00C8); stw(0, 1);	// RFRST on and off
+	ldw(3, 5); op(0x2E56);
+	ld(0, 0xA0000000 | CODE + 0x800); op(0x402E);		// LDC R0,VBR
+	ld(6, 0xFFE80010); ld(7, 0xFFE80014);				// SCFSR2, SCFRDR2, for the handler
+	ld(4, 0xA0000000 | 0x0C000000 | (RXLOG - 8 - 80));	// R14 after the ten interrupts
+	movi(0x70, 0); stw(0, 2);							// SCSCR2: RIE, TE, RE
+	marker(1);										// (17) the bench sends the packet
+	op(0x60E3); op(0x3040); op(0x8BFC);				// MOV R14,R0; CMP/EQ R4,R0; BF (back two)
+	ldw(3, 5); op(0x2E56);								// SCFDR2 at the end
+	marker(2);										// (18) the end
 	op(0xAFFE); op(0x0009);						// BRA . (the end)
 	if (ops.size() * 2 > HANDLER || pool.size() * 4 > 0x1000) { fprintf(stderr, "the program does not fit\n"); exit(2); }
 	for (size_t i = 0; i < ops.size(); i++) { code[2 * i] = ops[i] & 0xFF; code[2 * i + 1] = ops[i] >> 8; }
@@ -188,6 +216,16 @@ static void buildProgram()
 					  0x6C92,			// MOV.L @R9,R12
 					  0x002B, 0x0009 };	// RTE; NOP
 	for (size_t i = 0; i < sizeof h / 2; i++) { code[HANDLER + 2 * i] = h[i] & 0xFF; code[HANDLER + 2 * i + 1] = h[i] >> 8; }
+	// step 13's handler: INTEVT and one character (SCFRDR2) stored at -R14, SCFSR2's RDF and DR written 0, RTE
+	const u16 h2[] = { 0x6CD2,			// MOV.L @R13,R12 (INTEVT)
+					   0x2EC6,			// MOV.L R12,@-R14
+					   0x6C70,			// MOV.B @R7,R12 (SCFRDR2)
+					   0x2EC6,			// MOV.L R12,@-R14
+					   0xECFC,			// MOV #-4,R12
+					   0x26C1,			// MOV.W R12,@R6 (SCFSR2)
+					   0x6C92,			// MOV.L @R9,R12
+					   0x002B, 0x0009 };	// RTE; NOP
+	for (size_t i = 0; i < sizeof h2 / 2; i++) { code[HANDLER2 + 2 * i] = h2[i] & 0xFF; code[HANDLER2 + 2 * i + 1] = h2[i] >> 8; }
 }
 
 // ------------------------------------------------------------------------------------------------ the checks
@@ -346,6 +384,41 @@ static void check(int m)
 		expect(ok, b);
 		break;
 	}
+	case 16:
+		rxq.insert(rxq.end(), { 0xA1, 0xA2, 0xA3 });
+		break;
+	case 17:
+	{
+		u8 pk[10];
+		memcpy(pk, rxPacket, 10);
+		u32 sum = 0xAA;
+		for (int i = 0; i < 9; i++) sum += pk[i];
+		pk[9] = (u8)sum;
+		rxq.insert(rxq.end(), pk, pk + 10);
+		break;
+	}
+	case 18:
+	{
+		printf("step 13: the SCIF's receive FIFO and RXI\n");
+		auto w = [](int k) { return ramWord(0x0C000000 | (RXLOG - 4 * k)); };
+		snprintf(b, sizeof b, "RIE off: SCFDR2 %u with three characters, %u after RFRST, no interrupt (want 3, 0)", w(1), w(2));
+		expect(w(1) == 3 && w(2) == 0, b);
+		u32 sum = 0xAA;
+		for (int i = 0; i < 9; i++) sum += rxPacket[i];
+		bool ok = true;
+		std::string got;
+		for (int i = 0; i < 10; i++)
+		{
+			const u32 ev = w(3 + 2 * i), ch = w(4 + 2 * i) & 0xFF, want = i < 9 ? rxPacket[i] : (sum & 0xFF);
+			ok = ok && ev == 0x720 && ch == want;
+			snprintf(b, sizeof b, " %03X:%02X", ev, ch); got += b;
+		}
+		snprintf(b, sizeof b, "RIE on: ten RXI (INTEVT 720), the packet's characters in order:%s", got.c_str());
+		expect(ok, b);
+		snprintf(b, sizeof b, "SCFDR2 %u at the end; the IRL handler ran %d time(s) (want 0, 1)", w(23), handlerRuns);
+		expect(w(23) == 0 && handlerRuns == 1, b);
+		break;
+	}
 	}
 	log_.clear();
 }
@@ -369,7 +442,7 @@ static bool busWrite(u32 addr, u32 data, u32 strb)		// true at the end marker
 		if (p == REPORT + 64) { handlerRuns++; irl = 15; }	// the handler: Holly's level drops
 		return false;
 	}
-	if (p >= MARK && p < MARK + 64) { check((p - MARK) >> 2); return (p - MARK) >> 2 == 15; }
+	if (p >= MARK && p < MARK + 128) { check((p - MARK) >> 2); return (p - MARK) >> 2 == 18; }
 	if (((p >> 26) & 7) == 3)
 		for (int i = 0; i < 4; i++) if (strb >> i & 1) ram[(p & 0xFFFFFC) + i] = data >> (8 * i);
 	return false;
@@ -408,9 +481,11 @@ int main(int argc, char **argv)
 		cycle++;
 		if (top->scif_tx_valid) scif += (char)top->scif_tx_data;
 		top->ch2_done = 0;
+		top->scif_rx_valid = 0;
 		bus.edge(aValid, aWrite, aBurst, aAddr, aData, aStrb, aSize, aReady);
 		if (top->exc_valid) { printf("the core took exception cause %u at %08X\n", top->exc_cause, top->exc_pc); fails++; break; }
 		if (pulseCh2) { top->ch2_done = 1; pulseCh2 = false; }
+		if (!rxq.empty()) { top->scif_rx_valid = 1; top->scif_rx_data = rxq.front(); rxq.erase(rxq.begin()); }
 		top->irl = irl;
 		top->rsp_valid = bus.rspValid;
 		top->rsp_rdata = bus.rdata;

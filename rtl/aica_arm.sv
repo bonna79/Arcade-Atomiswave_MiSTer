@@ -182,6 +182,20 @@ module aica_arm (
             sh_in = rv; sh_amt = regshift ? samt : {3'd0, ir[11:7]}; sh_typ = ir[6:5]; sh_byreg = regshift;
         end
     end
+    // one rotator for every shift (2026-12-19, room: there were a shifter each way, a rotator and the carry's two
+    // 32-to-1 selects): LSL rotates the input bit-reversed, LSR and ASR clear or fill the top bits it brings round, and
+    // the carry is the rotated bit 31 in every case
+    function automatic [31:0] rev32(input [31:0] v);
+        for (int k = 0; k < 32; k++) rev32[k] = v[31 - k];
+    endfunction
+    logic [31:0] sh_x, sh_r, sh_m, sh_o, sh_rot;
+    always_comb begin
+        sh_x   = (sh_typ == 2'd0) ? rev32(sh_in) : sh_in;
+        sh_r   = (sh_x >> sh_amt[4:0]) | (sh_x << (6'd32 - {1'b0, sh_amt[4:0]}));
+        sh_m   = ~(32'hffffffff >> sh_amt[4:0]);                     // the top bits the rotation brought round
+        sh_o   = (sh_typ == 2'd3) ? sh_r : (sh_r & ~sh_m) | (sh_m & {32{sh_typ == 2'd2 && sh_x[31]}});
+        sh_rot = (sh_typ == 2'd0) ? rev32(sh_o) : sh_o;
+    end
     always_comb begin
         sh_out = sh_in;
         sh_c   = fc;
@@ -195,27 +209,20 @@ module aica_arm (
         end else if (sh_amt != 8'd0) begin
             case (sh_typ)
                 2'd0: begin
-                    if (sh_amt < 8'd32) begin sh_out = sh_in << sh_amt[4:0]; sh_c = sh_in[6'd32 - {1'b0, sh_amt[4:0]}]; end
+                    if (sh_amt < 8'd32) begin sh_out = sh_rot; sh_c = sh_r[31]; end
                     else if (sh_amt == 8'd32) begin sh_out = 32'd0; sh_c = sh_in[0]; end
                     else begin sh_out = 32'd0; sh_c = 1'b0; end
                 end
                 2'd1: begin
-                    if (sh_amt < 8'd32) begin sh_out = sh_in >> sh_amt[4:0]; sh_c = sh_in[sh_amt[4:0] - 5'd1]; end
+                    if (sh_amt < 8'd32) begin sh_out = sh_rot; sh_c = sh_r[31]; end
                     else if (sh_amt == 8'd32) begin sh_out = 32'd0; sh_c = sh_in[31]; end
                     else begin sh_out = 32'd0; sh_c = 1'b0; end
                 end
                 2'd2: begin
-                    if (sh_amt < 8'd32) begin
-                        sh_out = $unsigned($signed(sh_in) >>> sh_amt[4:0]); sh_c = sh_in[sh_amt[4:0] - 5'd1];
-                    end else begin sh_out = {32{sh_in[31]}}; sh_c = sh_in[31]; end
+                    if (sh_amt < 8'd32) begin sh_out = sh_rot; sh_c = sh_r[31]; end
+                    else begin sh_out = {32{sh_in[31]}}; sh_c = sh_in[31]; end
                 end
-                default: begin
-                    if (sh_amt[4:0] == 5'd0) begin sh_out = sh_in; sh_c = sh_in[31]; end
-                    else begin
-                        sh_out = (sh_in >> sh_amt[4:0]) | (sh_in << (6'd32 - {1'b0, sh_amt[4:0]}));
-                        sh_c = sh_in[sh_amt[4:0] - 5'd1];
-                    end
-                end
+                default: begin sh_out = sh_rot; sh_c = sh_r[31]; end     // a multiple of 32: the input, its bit 31
             endcase
         end
     end
@@ -302,7 +309,7 @@ module aica_arm (
             mode <= M_SVC; fi <= 1'b1; ff <= 1'b1; fn <= 1'b0; fz <= 1'b0; fc <= 1'b0; fv <= 1'b0;
         end else if (ce) begin
             q15  <= rn_next == 4'd15;
-            q_pc <= pc + (regshift ? 32'd12 : 32'd8);
+            q_pc <= pc + ((regshift || st == S_LDM1) ? 32'd12 : 32'd8);     // (an STM stores r15 as + 12)
             case (st)
                 S_FETCH: begin
                     if (fiq && !ff) begin                       // the interrupt, before this instruction
@@ -415,29 +422,28 @@ module aica_arm (
                     else pc <= pc + 32'd4;
                 end
                 // LDM/STM: the first address and the base's final value, then a register at a time
+                // (one add or subtract, 2026-12-19, room: there were four adders): IA from the base, DB from the base
+                // less 4 a register; IB and DA 4 on, added in the first S_LDM1 by S_LDM3's adder
                 S_LDM0: begin
-                    logic [31:0] n4;
+                    logic [31:0] n4, s4;
                     n4 = {25'd0, n_regs, 2'd0};
-                    case (ir[24:23])
-                        2'b01: maddr <= opa;                    // IA
-                        2'b11: maddr <= opa + 32'd4;            // IB
-                        2'b00: maddr <= opa - n4 + 32'd4;       // DA
-                        default: maddr <= opa - n4;             // DB
-                    endcase
-                    wbval     <= ir[23] ? opa + n4 : opa - n4;
+                    s4 = ir[23] ? opa + n4 : opa - n4;
+                    maddr     <= ir[23] ? opa : s4;
+                    wbval     <= s4;
                     list      <= ir[15:0];
                     ldm_first <= 1'b1;
                     ldm_mode  <= (ir[22] && !(ir[20] && ir[15])) ? M_USR : mode;
                     st <= S_LDM1;
                 end
                 S_LDM1: begin
+                    if (ldm_first && ir[24] == ir[23]) maddr <= maddr + 32'd4;     // IB, DA
                     if (list == 16'd0) st <= S_LDMEND;
                     else begin ldm_r <= lowest; st <= S_LDM2; end
                 end
                 S_LDM2: begin
                     mem_req <= 1'b1; mem_we <= !ir[20]; mem_byte <= 1'b0; mem_fetch <= 1'b0;
                     mem_addr <= maddr[23:0];
-                    mem_wdata <= (ldm_r == 4'd15) ? pc + 32'd12 : q;
+                    mem_wdata <= rv;                    // (r15: q_pc, + 12)
                     list[ldm_r] <= 1'b0;
                     st <= S_LDM3;
                 end

@@ -306,7 +306,9 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 					o <= op_l;
 					sp <= 1'b0; rst_k <= 1'b0; t <= 1'b0;
 					case (op_k)
-						FADD, FSUB: begin
+						// (each operation only in the unit that does it: op_k is never the others' there, but synthesis cannot
+						// see that, and built both units with every operation, 2026-12-19, room)
+						FADD, FSUB: if (!DIVU) begin
 							logic as_;
 							as_ = A.s ^ (op_l == FSUB);
 							if (A.nan || B.nan || (A.inf && B.inf && as_ != B.s)) begin sp <= 1'b1; spec <= QNAN; end
@@ -318,7 +320,7 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 							// (the two terms, the larger magnitude first: below)
 							nx = S_ALIGN;
 						end
-						FMUL, FMAC: begin
+						FMUL, FMAC: if (!DIVU) begin
 							logic ps;
 							ps = C.s ^ A.s;
 							if (op_l == FMUL) begin
@@ -341,7 +343,7 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 								nx = (b_z || b_gt || pe0 > be) ? S_ALIGN : S_SUM;
 							end
 						end
-						FDIV: begin
+						FDIV: if (DIVU) begin
 							rs <= B.s ^ A.s;
 							if (A.nan || B.nan || (A.zero && B.zero) || (A.inf && B.inf)) begin sp <= 1'b1; spec <= QNAN; end
 							else if (B.inf || A.zero) begin sp <= 1'b1; spec <= {B.s ^ A.s, 8'hff, 23'd0}; end
@@ -353,8 +355,8 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 							it <= 6'd0;
 							nx = S_DIV;
 						end
-						FIPR, FTRV: nx = S_VEC;        // sh4_fvec started in this clock
-						FSQRT, FSRRA: begin      // FSRRA: the root first (ph 0), then 1 / it
+						FIPR, FTRV: if (!DIVU) nx = S_VEC;        // sh4_fvec started in this clock
+						FSQRT, FSRRA: if (DIVU) begin      // FSRRA: the root first (ph 0), then 1 / it
 							logic signed [10:0] E;
 							logic odd;
 							ph <= 1'b0;
@@ -370,7 +372,7 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 							it <= 6'd0;
 							nx = S_SQRT;
 						end
-						FLOAT: begin
+						FLOAT: if (!DIVU) begin
 							logic [31:0] mag;
 							mag = i_l[31] ? 32'(-i_l) : i_l;
 							rs <= i_l[31];
@@ -379,7 +381,7 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 							if (i_l == 32'd0) begin sp <= 1'b1; spec <= 32'd0; end
 							nx = S_LZ;
 						end
-						FTRC: begin
+						FTRC: if (!DIVU) begin
 							logic [31:0] v;
 							v = 32'd0;
 							if (A.nan) v = 32'h8000_0000;
@@ -393,7 +395,7 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 							sp <= 1'b1; spec <= v;
 							nx = S_DONE;
 						end
-						FCMPEQ, FCMPGT: begin
+						FCMPEQ, FCMPGT: if (!DIVU) begin
 							logic eq, gt;
 							eq = !A.nan && !B.nan && ((A.zero && B.zero) || (a_x == b_x));
 							// b > a, with zeros equal and denormals as zero
@@ -466,21 +468,27 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 			end
 			S_DIV5: if (DIVU) begin
 				// q is the quotient, or one off: the remainder is then below zero or not below the divisor
+				// (not below the divisor: the sign of drr - dd, which cannot overflow while drr is not below zero;
+				// 2026-12-19, room: there was a compare beside it)
 				logic [27:0] qa;
-				logic signed [26:0] ra;
+				logic signed [26:0] ra, rs;
 				qa = q; ra = drr;
+				rs = drr - $signed({2'b00, dd});
 				if (drr[26]) begin qa = q - 28'd1; ra = drr + $signed({2'b00, dd}); end
-				else if (drr >= $signed({2'b00, dd})) begin qa = q + 28'd1; ra = drr - $signed({2'b00, dd}); end
+				else if (!rs[26]) begin qa = q + 28'd1; ra = rs; end
 				rm <= {1'b0, qa, 22'd0};
 				rst_k <= ra != 27'sd0;
 				st <= S_LZ;
 			end
 			S_SQRT: if (DIVU) begin
 				// restoring square root, a root bit a clock: 27 bits of sqrt(N)
+				// (rr >= tt from the borrow of rr - tt, 2026-12-19, room: there was a compare beside it)
 				logic [28:0] rr, tt;
+				logic [29:0] rd;
 				rr = {srem[26:0], sr[53:52]};
 				tt = {sq, 2'b01};
-				if (rr >= tt) begin srem <= rr - tt; sq <= {sq[25:0], 1'b1}; end
+				rd = {1'b0, rr} - {1'b0, tt};
+				if (!rd[29]) begin srem <= rd[28:0]; sq <= {sq[25:0], 1'b1}; end
 				else begin srem <= rr; sq <= {sq[25:0], 1'b0}; end
 				sr <= {sr[51:0], 2'b00};
 				it <= it + 6'd1;

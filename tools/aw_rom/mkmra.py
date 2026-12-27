@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """mkmra.py <out dir>: a set of .mra files for each build of the core (SETS: the DV1 build's in <out dir>/_DV1/,
 its <rbf> AtomiswaveDV1), each with an .mra for the 28 games (and the six clones in
-_alternatives/_<the parent's name>/; the two preliminary games in _preliminary/, a clone of one in
+_alternatives/_<the parent's name>/; a preliminary game, none since 2026-12-24, in _preliminary/ and its clones in
 _preliminary/_alternatives/), so that Main_MiSTer loads them from your MAME 0.289 zips
 (games/mame/<game>.zip and awbios.zip, merged or split) with no converted image.
 
@@ -25,9 +25,12 @@ the .nvm just loaded was wiped: no settings or scores kept. The `bf` at 0x7B0 ma
 the same-cartridge path, as a MAME machine does from its second boot on (MiSTer keeps an .nvm per game, so a new
 game's SRAM is the core's clear, all zero, which is what the BIOS's clear leaves).
 
-Two games' cartridges carry patches the same way (CART_PATCHES, 2026-12-16), encrypted for their place with
-awcrypt.py: Extreme Hunting 2 past its network-board check (Flycast's patches), and Sports Shooting USA's gun tables
-when its own calibration has not been done.
+Some games' cartridges carry patches the same way (CART_PATCHES, 2026-12-16), encrypted for their place with
+awcrypt.py: Extreme Hunting 2 past its network-board check (Flycast's patches), Sports Shooting USA's gun tables
+when its own calibration has not been done, Victory Furlong's network play off, Fist of the North Star's
+texture decompressors made faster (fotns_dec.py), Dolphin Blue's triangle-strip routines and clipper made faster
+(dolphin_vtx.py, dolphin_twin.py, dolphin_clip.py) and Knights of Valour's vertex lighting, colour packing and lit
+strip senders made faster (kov_light.py, kov_send.py).
 
 mkmra.py --check <MAME ROM dir> <game> <image.aw>: loads the game's .mra as Main_MiSTer would (in Python) and compares
 every byte written with an image mkgame.py made.
@@ -42,6 +45,12 @@ import zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mkgame import GAMES, BIOS, PARENT  # noqa: E402
 from awcrypt import encrypt  # noqa: E402
+import dolphin_vtx  # noqa: E402
+import dolphin_twin  # noqa: E402
+import dolphin_clip  # noqa: E402
+import kov_light  # noqa: E402
+import kov_send  # noqa: E402
+import fotns_dec  # noqa: E402
 
 NAMES = {
     'anmlbskt': 'Animal Basket', 'ggisuka': 'Guilty Gear Isuka', 'kofnw': 'The King of Fighters NeoWave',
@@ -71,8 +80,9 @@ NAMES = {
 # two-player game: both players' shots where aimed, with its calibration patch), Extreme Hunting 2 and Sega Clay
 # Challenge since 2026-12-18 (the owner's test of build 20261217b: both work; Extreme Hunting 2 with its cartridge
 # patches, slow in heavy 3D scenes; Clay Challenge with its own gun calibration), Faster Than Speed since 2026-12-18
-# (the owner's test: its race and wheel right, at about two-thirds of its speed).
-PRELIM = {'basschal'}
+# (the owner's test: its race and wheel right, at about two-thirds of its speed), Sega Bass Fishing Challenge since
+# 2026-12-24 (the owner's test of build 20261223a: its controls and trackballs right; slow gameplay).
+PRELIM = set()
 
 
 # each build's set: its folder under <out dir> and its core's name (the rbf's name up to "_<date>")
@@ -108,11 +118,11 @@ BUTTONS = {
     'rumblef':  (('Light Punch', 'Strong Punch', 'Dodge', 'Light Kick', 'Strong Kick'), FIGHT5),
     'rumblef2': (('Light Punch', 'Strong Punch', 'Dodge', 'Light Kick', 'Strong Kick'), FIGHT5),
     'samsptk':  (('Light Slash', 'Medium Slash', 'Heavy Slash', 'Kick', 'Special'), ('Y', 'X', 'A', 'B', 'R')),
-    'basschal': (('Rotate Left', 'Rotate Right'), ('Y', 'A')),
+    'basschal': (('Rotate Left', 'Rotate Right', 'Spot Left', 'Spot Right'), ('Y', 'A', 'L', 'R')),
     'xtrmhunt': (('Trigger', 'Pump'), ('A', 'B')), 'xtrmhnt2': (('Trigger', 'Pump'), ('A', 'B')),
     'rangrmsn': (('Trigger', 'Pump'), ('A', 'B')), 'claychal': (('Trigger', 'Pump'), ('A', 'B')),
     'sprtshot': (('Trigger', 'Pump'), ('A', 'B')), 'ftspeed': (('Boost', 'Gas', 'Brake'), ('Y', 'A', 'B')),
-    'blokpong': ((), ()), 'maxspeed': (('-', 'Gas', 'Brake'), ('A', 'B')), 'salmankt': ((), ()), 'vfurlong': ((), ()),
+    'blokpong': ((), ()), 'maxspeed': (('-', 'Gas', 'Brake'), ('A', 'B')), 'salmankt': ((), ()), 'vfurlong': (('Touch',), ('A',)),
     # no reliable description of their controls: the core's own names and places, so that Test and Service have no
     # default place here either (as in every other game's MRA)
     'anmlbskt': (('A', 'B', 'C', 'D', 'E'), ('A', 'B', 'X', 'Y', 'R')),
@@ -124,26 +134,33 @@ BUTTONS = {
 # The header's fourth word, the game's controls for the core (Atomiswave.sv's hdr_flags): bit 0 the light-gun games
 # (guns on Maple buses 2 and 3, flycast's createAtomiswaveDevices; rtl/aw_guns.sv); bits 2:1 the games that read
 # analogue axes from controllers on buses 2 and 3: 1 paddles (Block Pong-Pong), 2 a wheel and pedals (the driving
-# games; the pedals are buttons 2 and 3); bit 3 the gun games whose gun library takes its 15 kHz table in every video
+# games; the pedals are buttons 2 and 3), 3 two trackballs, Dreamcast mice on buses 2 and 3 (Sega Bass Fishing
+# Challenge: its device table asks for them, and Flycast gives it two maple_mouse devices; rtl/aw_track.sv); bit 3 the gun games whose gun library takes its 15 kHz table in every video
 # mode (rtl/holly_pvr.sv: the place the gun reports); bit 5 Sega Clay Challenge, which sets the gun tables to its own
 # calibration (holly_pvr.sv: its default for the 31 kHz mode; the owner saw its shots up and right of the aim with the
 # 15 kHz table, 2026-12-16); bit 4 the games that run slower with the elastic vblank
 # (holly_pvr.sv), so the core keeps the vblank interrupt on time for them: they draw a picture every two interrupts,
 # and an interrupt held for the scene stretches both (board, attract, 2026-12-16: Metal Slug 6's frame counter 40.5 a
 # second without it, 21 to 27 with it; Dirty Pigskin 34.4 and 28.0; NeoGeo Battle Coliseum's intro stutters with it,
-# the owner's test of 2026-12-18, smooth with the OSD's Off). A clone has its parent's.
+# the owner's test of 2026-12-18, smooth with the OSD's Off; Extreme Hunting's gun does not work with it, the owner's
+# test of build 20261219a, the first with the elastic vblank allowed in the gun games); bit 6 Victory Furlong, whose
+# touch panel is a serial controller on the SH-4's SCIF (rtl/aw_touch.sv; the touch is player 1's aim and button 1).
+# A clone has its parent's.
 GUNS = {'xtrmhunt', 'xtrmhnt2', 'rangrmsn', 'claychal', 'sprtshot'}
 GUNS_15K = {'xtrmhunt', 'xtrmhnt2'}
 GUNS_OWN = {'claychal'}
 PADDLES = {'blokpong'}
 WHEELS = {'ftspeed', 'maxspeed'}
-NO_ELASTIC = {'mslug6', 'dirtypig', 'ngbc'}
+TRACKBALLS = {'basschal'}
+NO_ELASTIC = {'mslug6', 'dirtypig', 'ngbc', 'xtrmhunt'}
+TOUCH = {'vfurlong'}
 
 
 def flags(game):
     g = PARENT.get(game, game)
-    f = (9 if g in GUNS_15K else 33 if g in GUNS_OWN else 1) if g in GUNS else 2 if g in PADDLES else 4 if g in WHEELS else 0
-    return f | (16 if g in NO_ELASTIC else 0)
+    f = (9 if g in GUNS_15K else 33 if g in GUNS_OWN else 1) if g in GUNS else 2 if g in PADDLES else 4 if g in WHEELS \
+        else 6 if g in TRACKBALLS else 0
+    return f | (16 if g in NO_ELASTIC else 0) | (64 if g in TOUCH else 0)
 
 
 def buttons(game):
@@ -216,6 +233,42 @@ CART_PATCHES = {
             [w for v in SS_DEFAULT for w in (v & 0xFFFF, v >> 16)] +    # 0x8C028FB4: the default dot, line
             [0x0009] * 3),
     ],
+    # Victory Furlong's network settings (20 bytes; the first a mask, bit 0 the AW card, bit 1 the network: the test
+    # menu's NETWORK PLAY) asked for an AW card before a game, and its test menu hung (the owner, 2026-12-21): with
+    # the network bit its network library (0x8C316AA8) retries a transfer whose timeout never passes, as its clock
+    # (0x8C301120) reads 0 without the communication cartridge's driver (0x8C44C340, never opened: "ERROR1" at
+    # start). Its start (0x8C23A4F4) reads the settings and fills in the defaults (0x8C23A794) only when they are
+    # blank, the mask 2: the defaults' mask made 0 (NETWORK PLAY OFF) and taken at every start, so that a save
+    # with the network or the card on gets them off too. The test menu still hung with the network off (the
+    # library's transfers are flushed on the way there): the clock's no-driver branch made a count that runs 100
+    # microseconds a read (0x8C3C6A90, the driver's cached time, else unused), so the library's timeouts pass
+    'vfurlong': [
+        (_at(0x100, 0x8C23A58C), [0xE501]),            # mov #0,r5 -> mov #1,r5: the defaults whatever was read
+        (_at(0x100, 0x8C23A7C0), [0xE200]),            # mov #2,r2 -> mov #0,r2: the defaults' mask
+        (_at(0x100, 0x8C30112E), [
+            0xD211, 0x6022, 0x7064,                     # mov.l @(8C301174),r2 (8C3C6A90); mov.l @r2,r0; add #100,r0
+            0xA011, 0x2202]),                           # bra 8C30115A (r0 = it, the return); mov.l r0,@r2
+    ],
+    # Fist of the North Star unpacks textures for its intro with two routines (0x8C010598 16-bit, 0x8C010B98 8-bit)
+    # that keep every variable in memory: 2.3 fields of CPU in one go every 11 fields or so at 115.7 MHz, so those
+    # pictures took three fields or more, the intro ran 4.7 s long and its title song ended early and started again
+    # (2026-12-22). Both rewritten in their own places, the same results bit for bit and 2.7 times faster in the
+    # core's clocks (fotns_dec.py)
+    'fotns': [(_at(0x100, at), words) for at, words in fotns_dec.patches()],
+    # Dolphin Blue sends its 3D models' triangle strips with a routine (0x8C31AB58) that takes about 100 of the
+    # core's clocks a triangle: pair moves after FSCHG, and a branch waiting for T after each of six depth compares.
+    # Rewritten in its place, the same results bit for bit (2026-12-22, dolphin_vtx.py). Its near-plane clipper
+    # (0x8C31AD7C) and second strip routine (0x8C31B2A0, no depth tests) the same way (2026-12-23, dolphin_clip.py,
+    # dolphin_twin.py)
+    'dolphin': [(_at(0x100, at), words)
+                for at, words in dolphin_vtx.patches() + dolphin_clip.patches() + dolphin_twin.patches()],
+    # Knights of Valour lights its 3D vertices (0x8C22C23C, its directional light 0x8C22BEB4) and packs their colours
+    # (0x8C2B1970) in about 616 of the core's clocks a vertex: in the IGS logo two thirds of the CPU, so the logo took
+    # 3 fields a step instead of 2 and its sounds and music came late. Rewritten in their places, the same results bit
+    # for bit, in about 429 clocks (2026-12-22, kov_light.py). Its two lit strip senders (0x8C27EF78, 0x8C2711DC),
+    # compiled without optimisation, the same way (2026-12-23, kov_send.py): the logo's second part still took a
+    # little over 2 fields of work a step
+    'kov7sprt': [(_at(0x100, at), words) for at, words in kov_light.patches() + kov_send.patches()],
 }
 
 

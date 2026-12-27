@@ -12,7 +12,8 @@
 //
 // Primitives are prepared by the list builder (aw2d_lb.sv): a screen-aligned rectangle or a triangle, with one depth,
 // affine texture coordinates and, optionally, colour gradients, and a triangle's depth per pixel; a textured
-// triangle with a depth plane has its texture coordinates perspective-correct (see "perspective" below).
+// triangle with a depth plane has its texture coordinates perspective-correct (see "perspective" below), and a
+// primitive may have fog by the table (see "fog").
 //
 // List memory, 64-bit words:
 //   header (hdr_base + tile):  [10:0] opaque entries, [26:16] translucent entries, [55:32] address of the tile's
@@ -24,7 +25,8 @@
 //   record:
 //     beat 0  [0] triangle  [1] textured  [2] colour gradients  [3] offset colour  [4] use alpha  [5] ignore texture
 //             alpha  [8:6] source factor  [11:9] destination factor  [12] no depth write  [15:13] depth test
-//             [17:16] shading  [34:32] texel format  [35] VQ  [36] twiddled  [39:37] width  [42:40] height
+//             [17:16] shading  [18] fog by the table  [34:32] texel format  [35] VQ  [36] twiddled  [39:37] width
+//             [42:40] height
 //             [43] clamp u  [44] clamp v  [45] flip u  [46] flip v  [52:47] palette select  [53] filter across u
 //             [54] filter across v (bilinear filtering sets both; a 240p picture sets [54] for every texture)
 //             [55] a texel with alpha 0 takes the colour of the texel above or below it (240p, translucent)
@@ -68,6 +70,9 @@ module aw2d_core #(
     input             pal_we,
     input       [9:0] pal_waddr,
     input      [31:0] pal_wdata,
+    input             fog_we,               // fog, written while no picture is drawn (with the palette): FOG_TABLE at
+    input       [7:0] fog_waddr,            // 0..127, FOG_COL_RAM (RGB) at 128, FOG_DENSITY at 129
+    input      [23:0] fog_wdata,
     output            tx_req,               // read tx_beats words of the texture memory from word tx_addr
     output     [19:0] tx_addr,
     output      [8:0] tx_beats,
@@ -226,6 +231,7 @@ module aw2d_core #(
     reg   [3:0]  uc, ubc, u_np;             // the pair read; the pair in rde/rdo; pairs in the record
     reg          uv;                        // rde/rdo hold pair ubc
     reg          nx_ok;                     // the next primitive is unpacked: n_* and s_* hold it
+    reg          u_wait;                    // it is, but its fog value is still on its way ("fog")
     reg   [4:0]  n_rq;                      // requests asked for whose words are not all back
     wire         rv_on = n_rq != 5'd0;
     always_ff @(posedge clk) begin
@@ -288,6 +294,10 @@ module aw2d_core #(
     reg  [31:0]  bk_depth [0:1];
     reg  [23:0]  bk_ofs [0:1];
     reg   [6:0]  bk_n [0:1];                // pixels of each bank between the buffer before the texture unit and stage 9
+    wire         c_fog      = ctl[18];
+    // a primitive's pixels go through the perspective stages ("perspective" below) when it is in perspective, or when
+    // it has fog and a depth plane (untextured: its u and v are not used): its pixels' fog values are worked out there
+    wire         c_qp       = c_persp || (c_fog && c_zg);
 
     // the part of the primitive in this tile's lines
     wire  [9:0]  tx0 = {tx, 5'd0};
@@ -393,12 +403,14 @@ module aw2d_core #(
     wire         skip4 = !skip8 && (eg4 || ez4);
     // A triangle's line ends at the first pixel past its right side: an edge below zero there whose step in x is below
     // zero stays below zero to the line's end (2026-12-17: Dolphin Blue's heaviest fields walked about 220,000 pixels
-    // a field past their triangles' right sides, a clock each or a skip of 8 or 4)
-    wire         x_out = c_tri && ((cur[6][31] && ddx[6][25]) || (cur[7][31] && ddx[7][25]) || (cur[8][31] && ddx[8][25]));
+    // a field past their triangles' right sides, a clock each or a skip of 8 or 4). Only a value from -2^30 to 0 counts (the
+    // author's, 2026-12-19): the 32 bits wrap in a big triangle, and a value just above -2^31 may come back up to a pixel
+    // inside. From -2^30, a span of the tile's 32 pixels (a step below 2^25) stays above -2^31.
+    wire         x_out = c_tri && ((cur[6][31:30] == 2'b11 && ddx[6][25]) || (cur[7][31:30] == 2'b11 && ddx[7][25]) || (cur[8][31:30] == 2'b11 && ddx[8][25]));
     // and at its last pixel inside, when the next pixel is past the right side (so no clock goes to that pixel)
     wire signed [31:0] e1_6 = cur[6] + {{6{ddx[6][25]}}, ddx[6]}, e1_7 = cur[7] + {{6{ddx[7][25]}}, ddx[7]};
     wire signed [31:0] e1_8 = cur[8] + {{6{ddx[8][25]}}, ddx[8]};
-    wire         x_out1 = c_tri && covered && ((e1_6[31] && ddx[6][25]) || (e1_7[31] && ddx[7][25]) || (e1_8[31] && ddx[8][25]));
+    wire         x_out1 = c_tri && covered && ((e1_6[31:30] == 2'b11 && ddx[6][25]) || (e1_7[31:30] == 2'b11 && ddx[7][25]) || (e1_8[31:30] == 2'b11 && ddx[8][25]));
     // The line also ends where every pixel from the walker's place to its end fails the early depth check
     // (2026-12-22: runs of 8 and 4 end before the line's last pixel, so the hidden end of a line took the walker a clock
     // a pixel; Dolphin Blue's heaviest fields -7%). ez_ae: all from pixel x to the line's end fail; ez_ev: they are the
@@ -449,7 +461,9 @@ module aw2d_core #(
     //   Q6  the products held (the multiplier's own sum takes a clock)
     //   Q7  shifted by p + 21 - shu (or shv) to texels with 8 fraction bits
     //   Q8  half a texel back where filtered, saturating at 24 bits
-    // lbmodel.h's perspCoord is the same arithmetic. Other primitives go to the texture unit as before.
+    // lbmodel.h's perspCoord is the same arithmetic. So do the pixels of an untextured primitive with fog and a depth
+    // plane, for their fog values ("fog" below; their u and v are not used). Other primitives go to the texture unit
+    // as before.
     reg  [17:0]  rtab [0:1023];
     integer      ri;
     initial for (ri = 0; ri < 1024; ri = ri + 1) rtab[ri] = ((1 << 28) + (2048 + 2 * ri + 1) / 2) / (2048 + 2 * ri + 1);
@@ -467,8 +481,11 @@ module aw2d_core #(
     reg signed [44:0] q4_rd;
     reg signed [50:0] q5_uu, q5_vvv, q6_uu, q6_vvv;
     reg signed [7:0]  q5_su, q5_sv, q6_su, q6_sv;
-    reg signed [58:0] q7_wu, q7_wv;
     reg  [23:0]  q8_u, q8_vv;
+    // q7 keeps the 25 bits psat needs; a value beyond them is kept as one beyond psat's clamp, which gives the same
+    // result (2026-12-19, room: the 59-bit values, the shifter's upper outputs and psat's 60-bit compares went; the shift
+    // p + 21 - sh lies in -42..52, never above 58)
+    reg signed [24:0] q7_wu, q7_wv;
     wire signed [25:0] q3_d  = 36'sh400000000 - $signed({1'b0, q3_t});
     wire signed [18:0] q4_r1 = $signed({1'b0, q4_r0}) + $signed(q4_rd >>> 34);
     function automatic signed [7:0] pshs(input [4:0] p, input [5:0] sh);    // the shift: p + 21 - sh
@@ -476,24 +493,29 @@ module aw2d_core #(
             pshs = $signed({3'd0, p}) + 8'sd21 - $signed({2'd0, sh});
         end
     endfunction
-    function automatic signed [58:0] pshw(input signed [50:0] x, input signed [7:0] s);
+    function automatic signed [24:0] pshw(input signed [50:0] x, input signed [7:0] s);
+        reg signed [58:0] w;
+        reg   [33:0] m;
         begin
-            if (s < -8'sd8) pshw = (x == 51'sd0) ? 59'sd0 : x[50] ? -59'sd8388608 : 59'sd8388607;
-            else if (s > 8'sd58) pshw = x[50] ? -59'sd1 : 59'sd0;
-            else pshw = $signed({x, 8'd0}) >>> (s + 8'sd8);
+            w = $signed({x, 8'd0}) >>> (s + 8'sd8);
+            // x / 2^s fits in 25 bits when no bit of x from s + 24 up to 49 differs from its sign
+            for (int i = 0; i < 34; i++) m[i] = x[16 + i] != x[50];
+            if (s < -8'sd8) pshw = (x == 51'sd0) ? 25'sd0 : x[50] ? -25'sd8388608 : 25'sd8388607;
+            else if ((m & (34'h3ffffffff << (s + 8'sd8))) != 34'd0) pshw = x[50] ? -25'sd16777215 : 25'sd16777215;
+            else pshw = w[24:0];
         end
     endfunction
-    function automatic [23:0] psat(input signed [58:0] w, input half);
-        reg signed [59:0] y;
+    function automatic [23:0] psat(input signed [24:0] w, input half);
+        reg signed [25:0] y;
         begin
-            y = $signed({w[58], w}) - (half ? 60'sd128 : 60'sd0);
-            psat = (y < -60'sd8388608) ? 24'h800000 : (y > 60'sd8388607) ? 24'h7fffff : y[23:0];
+            y = $signed({w[24], w}) - (half ? 26'sd128 : 26'sd0);
+            psat = (y < -26'sd8388608) ? 24'h800000 : (y > 26'sd8388607) ? 24'h7fffff : y[23:0];
         end
     endfunction
     wire [30:0]  q1_zn = q1_zc << (5'd30 - q1_p);
     always_ff @(posedge clk) begin
         if (fen) begin
-            q1_v <= c_persp && w_valid; q1_sb <= sb0; q1_u <= cur[0]; q1_vv <= cur[1];
+            q1_v <= c_qp && w_valid; q1_sb <= sb0; q1_u <= cur[0]; q1_vv <= cur[1];
             q1_p <= zc_p; q1_zc <= zc[30:0]; q1_shu <= shu; q1_shv <= shv;
             q2_v <= q1_v; q2_sb <= q1_sb; q2_u <= q1_u; q2_vv <= q1_vv; q2_p <= q1_p;
             q2_zm <= q1_zn[30:13]; q2_r0 <= rtab[q1_zn[29:20]]; q2_shu <= q1_shu; q2_shv <= q1_shv;
@@ -502,7 +524,9 @@ module aw2d_core #(
             q4_v <= q3_v; q4_sb <= q3_sb; q4_u <= q3_u; q4_vv <= q3_vv; q4_p <= q3_p;
             q4_rd <= $signed({1'b0, q3_r0}) * q3_d; q4_r0 <= q3_r0; q4_shu <= q3_shu; q4_shv <= q3_shv;
             q5_v <= q4_v; q5_sb <= q4_sb; q5_p <= q4_p;
-            q5_uu <= q4_u * q4_r1; q5_vvv <= q4_vv * q4_r1;
+            // r1, the reciprocal, lies in 65,536..131,071 (every normalised depth, and 131,008 for 0): 17 bits unsigned
+            // (2026-12-19, room: was 19 bits signed)
+            q5_uu <= q4_u * $signed({1'b0, q4_r1[16:0]}); q5_vvv <= q4_vv * $signed({1'b0, q4_r1[16:0]});
             q5_su <= pshs(q4_p, q4_shu); q5_sv <= pshs(q4_p, q4_shv);
             q6_v <= q5_v; q6_sb <= q5_sb; q6_uu <= q5_uu; q6_vvv <= q5_vvv; q6_su <= q5_su; q6_sv <= q5_sv;
             q7_v <= q6_v; q7_sb <= q6_sb; q7_wu <= pshw(q6_uu, q6_su); q7_wv <= pshw(q6_vvv, q6_sv);
@@ -514,16 +538,112 @@ module aw2d_core #(
     end
     wire         q_any = q1_v || q2_v || q3_v || q4_v || q5_v || q6_v || q7_v || q8_v;
 
+    // ------------------------------------------------------------------------------------------------ fog
+    // Fog by the table (ctl[18]: the chip's TSP bits 23:22 = 0, the only fog the games use), as Flycast draws it: the
+    // depth (1 / w) times FOG_DENSITY (bits 15:8 a mantissa with 7 fraction bits, 7:0 a signed exponent), clamped to
+    // [1, 256): its exponent (0..7) and the first 4 bits of its mantissa pick one of FOG_TABLE's 128 entries, the next
+    // 8 bits (fr) weigh the entry's two bytes, f = b1 + (b0 - b1) * fr / 256 (rounded down). The colour after the offset
+    // colour goes to FOG_COL_RAM by f / 255 (stages 7 and 8); alpha stays. The depth is taken as float bits with 12 bits
+    // of mantissa: the product P = 1.m * the density's mantissa has 19 fraction bits, its highest one bit L, so the
+    // exponent is e - 127 + the density's + L - 19. A pixel of the perspective stages has its own f (QF2 to QF8, beside
+    // the reciprocal's Q2 to Q8); a primitive with one depth has one, from its depth while its record is unpacked (FF1
+    // to FF6). f goes to the texture unit beside the pixel's side band. lbmodel.h's fogValue is the same arithmetic.
+    (* ramstyle = "M10K, no_rw_check" *) reg [15:0] ftab [0:127];
+    reg  [23:0]  fog_col;                   // FOG_COL_RAM
+    reg  [15:0]  fog_den;                   // FOG_DENSITY
+    always_ff @(posedge clk) if (fog_we && fog_waddr[7]) begin
+        if (fog_waddr[0]) fog_den <= fog_wdata[15:0];
+        else fog_col <= fog_wdata;
+    end
+    function automatic [4:0] msb21(input [20:0] v);
+        integer i;
+        begin
+            msb21 = 5'd0;
+            for (i = 0; i < 21; i = i + 1) if (v[i]) msb21 = i[4:0];
+        end
+    endfunction
+    // the table's entry and fr from the normalised product (its highest one at bit 20) and the exponent
+    function automatic [14:0] fog_ix(input z, input signed [10:0] x, input [20:0] pn);   // {entry, fr}
+        begin
+            if (z || x < 11'sd0) fog_ix = 15'd0;
+            else if (x > 11'sd7) fog_ix = {7'd127, 8'd255};
+            else fog_ix = {x[2:0], pn[19:16], pn[15:8]};
+        end
+    endfunction
+    wire  [7:0]  fd_m = fog_den[15:8];
+    wire signed [10:0] fd_e = $signed({{3{fog_den[7]}}, fog_den[7:0]}) - 11'sd146;
+    // the pixels': the depth plane's value as float bits (stages 7 and 8 have the same), saturated at the largest float
+    reg          q1_zpos;
+    reg   [7:0]  qf2_e;
+    reg  [11:0]  qf2_m;
+    reg          qf2_z, qf3_z, qf4_z;
+    reg  [20:0]  qf3_p, qf4_p;
+    reg signed [10:0] qf3_x, qf4_x;
+    reg   [7:0]  qf5_fr, qf6_b1, qf7_f, qf8_f;
+    reg  [15:0]  qf5_t;
+    reg signed [17:0] qf6_d;
+    wire signed [9:0] qz_e = $signed({5'd0, q1_p}) + $signed({2'd0, q1_sb[64 + TA +: 8]}) - 10'sd27;
+    wire  [14:0] qf_ix = fog_ix(qf4_z, qf4_x, qf4_p);
+    always_ff @(posedge clk) if (fen) begin
+        q1_zpos <= !cur[9][31] && cur[9] != 32'sd0;
+        qf2_z <= !q1_zpos || qz_e <= 10'sd0;
+        qf2_e <= (qz_e >= 10'sd255) ? 8'd254 : qz_e[7:0];
+        qf2_m <= (qz_e >= 10'sd255) ? 12'hfff : q1_zn[29:18];
+        qf3_p <= {1'b1, qf2_m} * fd_m;
+        qf3_x <= $signed({3'd0, qf2_e}) + fd_e;
+        qf3_z <= qf2_z || fd_m == 8'd0;
+        qf4_p <= qf3_p << (5'd20 - msb21(qf3_p));
+        qf4_x <= qf3_x + $signed({6'd0, msb21(qf3_p)});
+        qf4_z <= qf3_z;
+        qf5_t <= ftab[qf_ix[14:8]];             // the table's first port
+        qf5_fr <= qf_ix[7:0];
+        qf6_d <= $signed({1'b0, qf5_t[7:0]} - {1'b0, qf5_t[15:8]}) * $signed({1'b0, qf5_fr});
+        qf6_b1 <= qf5_t[15:8];
+        qf7_f <= qf6_b1 + qf6_d[15:8];          // within 0..255: the low 8 bits of b1 + (d >> 8)
+        qf8_f <= qf7_f;
+    end
+    // a primitive's with one depth (no depth plane): from its record's depth as its first beats are unpacked; it is
+    // not taken over (nx_ok) before f is there. Its pixels go to the texture unit with it (fogf).
+    reg   [7:0]  fogf, n_fogf;
+    reg   [4:0]  fl_v;                      // FF1 .. FF5 hold a value on its way
+    reg          ff1_z, ff2_z, ff3_z;
+    reg   [7:0]  ff1_e, ff4_fr, ff5_b1;
+    reg  [11:0]  ff1_m;
+    reg  [20:0]  ff2_p, ff3_p;
+    reg signed [10:0] ff2_x, ff3_x;
+    reg signed [17:0] ff5_d;
+    reg  [15:0]  ff4_t;
+    wire  [14:0] ff_ix = fog_ix(ff3_z, ff3_x, ff3_p);
+    wire  [6:0]  ftb_a = fog_we ? fog_waddr[6:0] : ff_ix[14:8];
+    always_ff @(posedge clk) begin                  // the table's second port: written between pictures
+        if (fog_we && !fog_waddr[7]) ftab[ftb_a] <= fog_wdata[15:0];
+        ff4_t <= ftab[ftb_a];
+    end
+    wire         fl_go = su && uv && ubc == 4'd0 && rde[18] && !rde[57];    // the record's first beats (unpacker)
+    wire  [31:0] fl_z  = rdo[63:32];
+    always_ff @(posedge clk) begin
+        fl_v <= {fl_v[3:0], fl_go};
+        ff1_z <= fl_z[31] || fl_z[30:23] == 8'd0; ff1_e <= fl_z[30:23]; ff1_m <= fl_z[22:11];
+        ff2_p <= {1'b1, ff1_m} * fd_m; ff2_x <= $signed({3'd0, ff1_e}) + fd_e; ff2_z <= ff1_z || fd_m == 8'd0;
+        ff3_p <= ff2_p << (5'd20 - msb21(ff2_p)); ff3_x <= ff2_x + $signed({6'd0, msb21(ff2_p)}); ff3_z <= ff2_z;
+        ff4_fr <= ff_ix[7:0];
+        ff5_d <= $signed({1'b0, ff4_t[7:0]} - {1'b0, ff4_t[15:8]}) * $signed({1'b0, ff4_fr});
+        ff5_b1 <= ff4_t[15:8];
+        if (fl_v[4]) n_fogf <= ff5_b1 + ff5_d[15:8];
+        if (rst) fl_v <= 5'd0;
+    end
+
     // Two pixels' room before the texture unit: the walker (and the stages above) advance on a registered "not full"
     // rather than on the texture unit taking the pixel in the same clock, whose answer comes late (its cache test).
-    localparam FBW = 52 + SB;
+    localparam SBT = SB + 8;                // the side band with the pixel's fog value, below its two top bits (bank, pair)
+    localparam FBW = 52 + SBT;
     // u and v in registers, the side band in a memory (from the NAOMI core, 2026-12-05 there: in one memory, an MLAB,
     // its read came ~2.6 ns after the clock and headed the texture unit's F0 paths)
-    reg  [SB-1:0] fbf [0:1];
+    reg  [SBT-1:0] fbf [0:1];
     reg    [51:0] fbuv0, fbuv1;
     reg   [1:0]  fb_n;
     reg          fb_rp, fb_wp;
-    wire         fb_in_v = c_persp ? q8_v : w_valid;
+    wire         fb_in_v = c_qp ? q8_v : w_valid;
     // 240p (ctl[59]): v within the texel rows the primitive maps, so that the vertical filter never takes a row from
     // outside its picture (its first line is sampled at its top edge: half the row above, another picture's, came out
     // as a line across it). A pixel that would reach outside takes the edge row alone.
@@ -532,24 +652,25 @@ module aw2d_core #(
     // and u within the columns (ctl[61]), for a sprite turned on its side
     wire signed [23:0] u_raw = c_persp ? q8_u : cur[0][31:8];
     wire signed [23:0] u_lim = !ctl[61] ? u_raw : (u_raw < ulo_c) ? ulo_c : (u_raw > uhi_c) ? uhi_c : u_raw;
-    wire [FBW-1:0] fb_in = {pr_du, pr_dv, u_lim, v_lim, c_persp ? q8_sb : sb0};
+    wire [SB-1:0]  fb_sb = c_qp ? q8_sb : sb0;
+    wire [FBW-1:0] fb_in = {pr_du, pr_dv, u_lim, v_lim, fb_sb[SB-1:SB-2], c_qp ? qf8_f : fogf, fb_sb[SB-3:0]};
     wire         fb_push = fen && fb_in_v;
     wire         fb_pop  = fb_n != 2'd0 && tx_rdy;
     wire [FBW-1:0] fb_q  = {fb_rp ? fbuv1 : fbuv0, fbf[fb_rp]};
     assign       fen     = fb_n != 2'd2;
     always_ff @(posedge clk) begin
-        if (fb_push) fbf[fb_wp] <= fb_in[SB-1:0];
-        if (fb_push && !fb_wp) fbuv0 <= fb_in[FBW-1:SB];
-        if (fb_push && fb_wp) fbuv1 <= fb_in[FBW-1:SB];
+        if (fb_push) fbf[fb_wp] <= fb_in[SBT-1:0];
+        if (fb_push && !fb_wp) fbuv0 <= fb_in[FBW-1:SBT];
+        if (fb_push && fb_wp) fbuv1 <= fb_in[FBW-1:SBT];
         fb_wp <= fb_wp ^ fb_push;
         fb_rp <= fb_rp ^ fb_pop;
         fb_n  <= fb_n + {1'b0, fb_push} - {1'b0, fb_pop};
         if (rst) begin fb_n <= 2'd0; fb_rp <= 1'b0; fb_wp <= 1'b0; end
     end
-    wire [SB-1:0] sb6;
+    wire [SBT-1:0] sb6;
     wire [31:0]   t_argb, t_argb1;
     wire          p6_v, p5_v;               // (p5: the pixel that comes out of the texture unit next)
-    wire [SB-1:0] sb5;
+    wire [SBT-1:0] sb5;
     // the next primitive's codebook, loaded meanwhile: from n_* once it is unpacked, before that from its buffer
     // (registered: h_addr is a small memory, and the hint heads the codebook tag compare)
     reg           cb_hint;
@@ -559,10 +680,10 @@ module aw2d_core #(
         cb_hint      <= nx_ok ? n_ctl[1] && n_ctl[35] : h_ok[ub] && h_vq[ub];
         cb_hint_addr <= nx_ok ? n_tex_addr : h_addr[ub];
     end
-    aw2d_tex #(.SBW(SB)) u_tex (
+    aw2d_tex #(.SBW(SBT)) u_tex (
         .clk(clk), .rst(rst), .flush(start),
-        .i_ready(tx_rdy), .i_valid(fb_n != 2'd0), .i_tex(c_tex), .i_u(fb_q[SB+24 +: 24]),
-        .i_v(fb_q[SB +: 24]), .i_sb(fb_q[SB-1:0]), .i_pair(fb_q[SB-2]), .i_du(fb_q[SB+50 +: 2]), .i_dv(fb_q[SB+48 +: 2]),
+        .i_ready(tx_rdy), .i_valid(fb_n != 2'd0), .i_tex(c_tex), .i_u(fb_q[SBT+24 +: 24]),
+        .i_v(fb_q[SBT +: 24]), .i_sb(fb_q[SBT-1:0]), .i_pair(fb_q[SBT-2]), .i_du(fb_q[SBT+50 +: 2]), .i_dv(fb_q[SBT+48 +: 2]),
         .c_addr(tex_addr), .c_fmt(ctl[34:32]), .c_vq(ctl[35]), .c_vqmip(ctl[56]), .c_twid(ctl[36]), .c_su(ctl[39:37]), .c_sv(ctl[42:40]),
         .c_clampu(ctl[43]), .c_clampv(ctl[44]), .c_flipu(ctl[45]), .c_flipv(ctl[46]), .c_palsel(ctl[52:47]),
         .c_bilu(ctl[53]), .c_bilv(ctl[54]), .c_fill(ctl[55]),
@@ -578,9 +699,9 @@ module aw2d_core #(
     wire [31:0]   p6_c = sb6[31:0];
     wire [31:0]   p6_z = sb6[32 + TA +: 32];
     wire  [7:0]   p6_ze = sb6[64 + TA +: 8];       // its primitive's depth exponent
-    wire          k6    = sb6[SB-1];                 // its bank
+    wire          k6    = sb6[SBT-1];                 // its bank
     reg           k7, k8, k9;
-    wire          pr6   = sb6[SB-2];                 // it is a pair
+    wire          pr6   = sb6[SBT-2];                 // it is a pair
     reg           pr7, pr8;
     // each stage's settings: its pixel's bank
     wire [63:0]   s7c   = bk_ctl[k6];
@@ -588,6 +709,7 @@ module aw2d_core #(
     wire [23:0]   s8o   = bk_ofs[k7];
     wire [63:0]   s9c   = bk_ctl[k8];
     wire [31:0]   s9d   = bk_depth[k8];
+    wire  [7:0]   p6_f  = sb6[SB-2 +: 8];          // its fog value
 
     function automatic [7:0] mul8(input [7:0] x, input [7:0] f);    // x * f / 255, f = 255 gives x
         reg [16:0] p;
@@ -658,18 +780,44 @@ module aw2d_core #(
         p7_c1[15:8]  <= mod ? mul8(t_argb1[15:8],  p6_c[15:8])  : t_argb1[15:8];
         p7_c1[7:0]   <= mod ? mul8(t_argb1[7:0],   p6_c[7:0])   : t_argb1[7:0];
     end
-    // stage 8: offset colour; the tile buffer's entry (read as the pixel enters stage 7, chosen and kept as it leaves)
+    // and the fog colour's part (FOG_COL_RAM times f / 255); the colour's factor 255 - f as mul8 takes it (k), and
+    // what it makes of a colour of 255
+    reg  [23:0]   p7_fc;
+    reg   [8:0]   p7_k;
+    reg   [7:0]   p7_fs;
+    wire  [7:0]   nf6 = ~p6_f;
+    always_ff @(posedge clk) begin
+        p7_fc <= {mul8(fog_col[23:16], p6_f), mul8(fog_col[15:8], p6_f), mul8(fog_col[7:0], p6_f)};
+        p7_k  <= {1'b0, nf6} + {8'd0, nf6[7]};
+        p7_fs <= mul8(8'hff, nf6);
+    end
+    // the offset colour, or zeros, of the pixel's bank
+    reg  [23:0]   ofs_g;
+    always_ff @(posedge clk) ofs_g <= s7c[3] ? bk_ofs[k6] : 24'd0;
+    // stage 8: offset colour, then fog; the tile buffer's entry (read as the pixel enters stage 7, chosen and kept as it leaves). The fog's
+    // product of colour and offset, (c + o) * k, is taken as c * k + o * k: the multipliers have their inputs straight
+    // from registers, as the bilinear filter's; where c + o saturates the colour is 255, its product p7_fs.
+    function automatic [7:0] fogc(input [7:0] c, input [7:0] o, input [8:0] k, input [7:0] fs, input [7:0] fc);
+        reg [8:0]  s;
+        reg [16:0] p;
+        begin
+            s = {1'b0, c} + {1'b0, o};
+            p = c * k + o * k;
+            fogc = add8(s[8] ? fs : p[15:8], fc);
+        end
+    endfunction
     reg           p8_v;
     reg [TA-1:0]  p8_a;
     reg [31:0]    p8_c;
+    wire [23:0]   p8_o = {add8(p7_c[23:16], ofs_g[23:16]), add8(p7_c[15:8], ofs_g[15:8]), add8(p7_c[7:0], ofs_g[7:0])};
     always_ff @(posedge clk) begin
         p8_v <= p7_v;
         p8_a <= p7_a;
         k8   <= k7;
         pr8  <= pr7;
         p8_c1 <= p7_c1;
-        p8_c <= s8c[3] ? {p7_c[31:24], add8(p7_c[23:16], s8o[23:16]), add8(p7_c[15:8], s8o[15:8]),
-                         add8(p7_c[7:0], s8o[7:0])} : p7_c;
+        p8_c <= {p7_c[31:24], !s8c[18] ? p8_o : {fogc(p7_c[23:16], ofs_g[23:16], p7_k, p7_fs, p7_fc[23:16]),
+                 fogc(p7_c[15:8], ofs_g[15:8], p7_k, p7_fs, p7_fc[15:8]), fogc(p7_c[7:0], ofs_g[7:0], p7_k, p7_fs, p7_fc[7:0])}};
     end
 
     // The pixel out of the texture unit (stage 6) reads its place in the tile buffer as it moves on; a pixel ahead of it
@@ -682,7 +830,7 @@ module aw2d_core #(
         same = x[TA-1:1] == y[TA-1:1] && (x[0] == y[0] || px || py);
     endfunction
     wire [TA-1:0] p5_a = sb5[32 +: TA];
-    wire          pr5  = sb5[SB-2];
+    wire          pr5  = sb5[SBT-2];
     always_ff @(posedge clk) begin
         if (!hold) hold <= p5_v && ((p6_v && same(p6_a, pr6, p5_a, pr5)) || (p7_v && same(p7_a, pr7, p5_a, pr5)) ||
                                     (p8_v && same(p8_a, pr8, p5_a, pr5)));
@@ -998,7 +1146,7 @@ module aw2d_core #(
     // model: same texture, blend and depth modes) needs no wait for them to empty. Its depth exponent and perspective
     // shifts go with each pixel; the flat depth matters only without a depth plane, the offset colour only with ctl[3],
     // the 240p rows only with ctl[59]. Registered: n_* and ctl stay as they are while nx_ok.
-    localparam [63:0] M_AFTER = 64'h3FFFFFFF0003FFFA;  // ctl bits read after the walker: 1, 3-17, 32-61
+    localparam [63:0] M_AFTER = 64'h3FFFFFFF0007FFFA;  // ctl bits read after the walker: 1, 3-18, 32-61
     // Not across a picture's start (ctl_ok): the texture unit forgets its codebooks then, and only S_SETTLE has one
     // loaded (Samurai Shodown VI's second field came out black where its first primitive was the last field's).
     reg          nsame, ctl_ok;
@@ -1059,7 +1207,7 @@ module aw2d_core #(
             fs <= F_IDLE;       // (2026-12-26: left out until now, a reset while the front waited for its words stopped it for good)
             pf <= P_IDLE; pf_run <= 1'b0; pf_b <= 4'd0; rv_b <= 4'd0; rv_i <= 5'd0; n_buf <= 5'd0; n_rq <= 5'd0;
             rb_ok <= 16'd0; h_ok <= 16'd0;
-            ub <= 4'd0; su <= 1'b0; u_end <= 1'b0; uv <= 1'b0; nx_ok <= 1'b0;
+            ub <= 4'd0; su <= 1'b0; u_end <= 1'b0; uv <= 1'b0; nx_ok <= 1'b0; u_wait <= 1'b0;
         end else begin
         // the fetch of the records, in order, into the 16 buffers in turn (2026-12-20: more buffers, measured: Dolphin heavy fields -4..-7%): a request as soon as a buffer is free and
         // the last request was taken (P_RECV: its words may still be on their way)
@@ -1102,8 +1250,12 @@ module aw2d_core #(
         // attribute a pair (its first value and step in x, its step in y), whose first value at (xs, ys) is worked
         // out in two more clocks (mA, mB, then a_start into s_cur, ld)
         u_end <= 1'b0;
-        if (u_end) nx_ok <= 1'b1;
-        if (!su && !u_end && !nx_ok && rb_ok[ub]) begin
+        // (a primitive with fog and one depth waits for its f: at most a few clocks, as it starts with the first beats)
+        if (u_end || u_wait) begin
+            if (fl_v[3:0] == 4'd0) begin nx_ok <= 1'b1; u_wait <= 1'b0; end
+            else u_wait <= 1'b1;
+        end
+        if (!su && !u_end && !u_wait && !nx_ok && rb_ok[ub]) begin
             su <= 1'b1; uc <= 4'd0; uv <= 1'b0; u_np <= rb_len[ub][4:1];
         end
         if (su) begin
@@ -1301,7 +1453,7 @@ module aw2d_core #(
         end
         // the next primitive's settings take over (the walker's in the attribute registers below)
         if (cp) begin
-            ctl <= n_ctl; tex_addr <= n_tex_addr; depth <= n_depth; ofs_rgb <= n_ofs_rgb;
+            ctl <= n_ctl; tex_addr <= n_tex_addr; depth <= n_depth; ofs_rgb <= n_ofs_rgb; fogf <= n_fogf;
             ez_zm <= ez_zn;
             ez_md <= (n_ctl[15:13] == 3'd4 || n_ctl[15:13] == 3'd6) && !n_zsat;
             zexp <= n_zexp; shu <= n_shu; shv <= n_shv; vlo_r <= n_vlo; vsp_r <= n_vspan;
@@ -1331,7 +1483,7 @@ module aw2d_core #(
         if (ld && ld_slot == 4'd1) n_dv1 <= a_dx1;
     end
     wire          n_pm = n_ctl[60] && n_ctl[1] && n_ctl[3:2] == 2'd0 && n_ctl[8:6] != 3'd0 && n_ctl[7:6] == {1'b0, !n_ctl[8]} &&
-                         n_ctl[10:9] == 2'b01 && n_ctl[55:53] == 3'd0 && n_ctl[59:57] == 3'd0 && !n_ctl[61] && n_du1 && n_dv1 &&
+                         n_ctl[10:9] == 2'b01 && n_ctl[55:53] == 3'd0 && n_ctl[59:57] == 3'd0 && !n_ctl[61] && !n_ctl[18] && n_du1 && n_dv1 &&
                          !(presort && n_ctl[13]);
 
     // pixels of each bank on their way: in at the buffer before the texture unit, out as they leave stage 8

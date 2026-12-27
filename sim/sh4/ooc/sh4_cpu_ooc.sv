@@ -8,7 +8,7 @@ module sh4_cpu_ooc (
     input  si,
     output so
 );
-    localparam NI = 89, NO = 260;
+    localparam NI = 98, NO = 260;
     reg           rst_q;
     reg  [NI-1:0] i;
     reg  [NO-1:0] o;
@@ -43,6 +43,7 @@ module sh4_cpu_ooc (
         .i_CH2_DONE(i[40]), .i_CH2_LEN(i[72:41]),
         .i_PDTRA_IN(i[88:73]), .o_PDTRA(q[218:203]), .o_PCTRA(q[250:219]),
         .o_SCIF_TX_VALID(q[251]), .o_SCIF_TX_DATA(q[259:252]),
+        .i_SCIF_RX_VALID(i[89]), .i_SCIF_RX_DATA(i[97:90]),
         .dbg_o_RETIRE_VALID(), .dbg_o_RETIRE_PC(), .dbg_o_EXC_VALID(), .dbg_o_EXC_CAUSE(), .dbg_o_EXC_PC()
     );
 endmodule

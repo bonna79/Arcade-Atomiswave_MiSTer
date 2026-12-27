@@ -18,6 +18,10 @@
 // with the bus (holly_pvr.sv then latches SPG_TRIGGER_POS at the aimed line), and the list's end is not signalled
 // until the next vblank-out (occ_end) or a pattern 4: SB_MDST stays set meanwhile (holly_pvr.sv clears it at the aimed
 // line or at vblank-in, without the interrupt), as Flycast's SDCKBOccupied.
+// A mouse on bus b (mouse[b]; Sega Bass Fishing Challenge's two trackballs, on buses 2 and 3) is Flycast's maple_mouse:
+// its own status (function 0x00020000, "Emulated Dreamcast Mouse"; all-status the same 28 words), get condition with no
+// buttons and eight 0x200-centred axes: X and Y of the motion since the last read (axis[b], {Y, X}; aw_track.sv), the
+// rest 0x200. mou_take[b] while that word is taken (aw_track.sv empties the motion it holds).
 // SB_MDST's done (holly_sb md_done, ISTNRM bit 12) when the last transfer is answered. One word at a time over DDR3.
 `default_nettype none
 module holly_maple
@@ -31,9 +35,11 @@ module holly_maple
 	input  logic [3:0]  present,        // a controller on each bus
 	input  logic [15:0] pad [0:3],      // AW key bits, 1 = pressed: 0 BTN2, 1 BTN1, 2 BTN0, 3 START, 4 UP, 5 DOWN,
 	                                    // 6 LEFT, 7 RIGHT, 9 BTN4, 10 BTN3, 13 SERVICE, 14 TEST
-	input  logic [31:0] axis [0:3],     // the controller's analogue axes 2 to 5
+	input  logic [31:0] axis [0:3],     // the controller's analogue axes 2 to 5; a mouse's {Y, X}
 	input  logic [3:0]  gun,            // the bus's device is a light gun
 	input  logic [3:0]  gun_trig,       // its trigger
+	input  logic [3:0]  mouse,          // the bus's device is a mouse
+	output logic [3:0]  mou_take,       // its motion is read
 	output logic        occ_set,        // a gun is aimed (pattern 2 on its bus)
 	output logic [1:0]  occ_bus,
 	input  logic        occ_end,        // vblank-out
@@ -117,6 +123,7 @@ module holly_maple
 	logic [7:0]  resp;
 	logic        nodev;
 	logic        isgun;                 // the frame's device is a gun
+	logic        ismou;                 // a mouse
 	logic        occ;                   // a gun holds the bus: the list's end waits for vblank-out
 	// a gun's status where it differs from the controller's
 	function automatic logic [31:0] gun_word(input logic [5:0] i);
@@ -128,6 +135,22 @@ module holly_maple
 			6'd7: return 32'h206E7547;
 			6'd8, 6'd9: return 32'h20202020;
 			6'd27: return 32'h01200069;
+			default: return status_word(i);
+		endcase
+	endfunction
+	// a mouse's (Flycast's maple_mouse: 3 buttons, 3 axes, its own name and currents)
+	function automatic logic [31:0] mou_word(input logic [5:0] i);
+		case (i)
+			6'd0: return 32'h00020000;
+			6'd1: return 32'h00070E00;
+			6'd4: return 32'h6D4500FF;
+			6'd5: return 32'h74616C75;
+			6'd6: return 32'h44206465;
+			6'd7: return 32'h6D616572;
+			6'd8: return 32'h74736163;
+			6'd9: return 32'h756F4D20;
+			6'd10: return 32'h20206573;
+			6'd27: return 32'h01F40190;
 			default: return status_word(i);
 		endcase
 	endfunction
@@ -169,12 +192,19 @@ module holly_maple
 		else if (i == 6'd0) ans = {2'd0, n, fh[15:8], fh[23:16], resp};
 		else if (resp == 8'd8)
 			case (i)
-				6'd1: ans = 32'h0100_0000;
-				6'd2: ans = isgun ? {16'h0000, 13'h1FFF, !gun_trig[bus], 2'b11} : {16'h8080, buttons(pad[bus])};
-				default: ans = isgun ? 32'h8080_8080 : axis[bus];
+				6'd1: ans = ismou ? 32'h0002_0000 : 32'h0100_0000;
+				6'd2: ans = ismou ? 32'h0000_00FF : isgun ? {16'h0000, 13'h1FFF, !gun_trig[bus], 2'b11} : {16'h8080, buttons(pad[bus])};
+				6'd3: ans = isgun ? 32'h8080_8080 : axis[bus];
+				default: ans = isgun ? 32'h8080_8080 : ismou ? 32'h0200_0200 : axis[bus];
 			endcase
-		else ans = isgun ? gun_word(i - 6'd1) : status_word(i - 6'd1);
+		else ans = isgun ? gun_word(i - 6'd1) : ismou ? mou_word(i - 6'd1) : status_word(i - 6'd1);
 		if (!mmsel) ans = swap32(ans);
+	end
+
+	always_comb
+	begin
+		mou_take = 4'd0;
+		mou_take[h1[17:16]] = st == S_ANS && resp == 8'd8 && ismou && !nodev && i == 6'd3;
 	end
 
 	always_ff @(posedge clk)
@@ -211,10 +241,11 @@ module holly_maple
 					dev = present[h1[17:16]] && (f[12:8] == 5'd0);
 					nodev <= !dev;
 					isgun <= gun[h1[17:16]];
+					ismou <= mouse[h1[17:16]];
 					case (f[7:0])
 						8'd1: begin resp <= 8'd5; n <= 6'd28; end
-						8'd2: begin resp <= 8'd6; n <= gun[h1[17:16]] ? 6'd28 : 6'd48; end
-						8'd9: begin resp <= 8'd8; n <= 6'd3; end
+						8'd2: begin resp <= 8'd6; n <= (gun[h1[17:16]] || mouse[h1[17:16]]) ? 6'd28 : 6'd48; end
+						8'd9: begin resp <= 8'd8; n <= mouse[h1[17:16]] ? 6'd6 : 6'd3; end
 						8'd3, 8'd4: begin resp <= 8'd7; n <= 6'd0; end
 						default: begin resp <= 8'hFD; n <= 6'd0; end
 					endcase

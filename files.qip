@@ -47,6 +47,8 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/holly_ch2.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/holly_maple.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/aw_guns.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/aw_mon.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/aw_track.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/aw_touch.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/holly_g2dma.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/bg_bias.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/ta_fifo.sv
@@ -64,6 +66,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/aw2d_scanout.sv
 # the AICA
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/bram_be.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/aica_wcache.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/aica_dsp.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/aica_top.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/aica_arm.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/aica_intc.sv

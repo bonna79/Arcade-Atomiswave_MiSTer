@@ -1,7 +1,7 @@
 // tb_core.cpp: bench for aw2d_core. Builds random scenes (rectangles and triangles over a handful of textures in
 // every supported format), renders both fields in the RTL and in the model below, and compares every pixel.
 //
-// usage: Vaw2d_core [-scenes n] [-prims n] [-seed n] [-busy percent] [-alias] [-books] [-pairs] [-tiny] [-modes] [-ppm file] [-quiet]
+// usage: Vaw2d_core [-scenes n] [-prims n] [-seed n] [-busy percent] [-alias] [-books] [-fog] [-pairs] [-tiny] [-modes] [-ppm file] [-quiet]
 //        Vaw2d_core -dump frame.bin [-ta] [-ppm file] [-lmlat clocks] [-txlat clocks]    a game's frame (../work/awprof/tool)
 //        -ta: the lists come from the frame's raw polygon stream through the list builder's model (lbmodel.h),
 //        not from the profiler's parsed strips through the floating-point code below
@@ -16,6 +16,7 @@
 #include <cmath>
 #include <algorithm>
 #include <deque>
+#include <string>
 #include <vector>
 #include "Vaw2d_core.h"
 #include "Vaw2d_core___024root.h"
@@ -29,6 +30,10 @@ static uint32_t pal[1024];
 static int palCtrl;
 static std::vector<uint64_t> lm;
 static uint32_t bgArgb, bgDepth;
+static uint32_t fogCol, fogDen;            // FOG_COL_RAM, FOG_DENSITY
+static uint16_t fogTab[128];                // FOG_TABLE
+static bool fogRand;                        // -fog: random scenes with fog
+static uint64_t fogPx;                      // pixels the model fogged (f above 0)
 static uint32_t rngState = 1;
 static uint32_t rnd() { rngState ^= rngState << 13; rngState ^= rngState >> 17; rngState ^= rngState << 5; return rngState; }
 static int rndi(int lo, int hi) { return lo + (int)(rnd() % (uint32_t)(hi - lo + 1)); }
@@ -150,6 +155,12 @@ static void drawPixel(const Prim& p, int x, int y, Px& px)
     if (p.ofs) for (int c = 0; c < 3; c++) s[c] = add8(s[c], (p.ofsrgb >> (8 * c)) & 255);
     uint32_t dz = px.valid ? px.z : bgDepth, dc = px.valid ? px.argb : bgArgb;
     const uint32_t z = p.zg ? zfloat(p.zexp, at[9]) : p.depth;
+    if (p.fog) {        // the colour to FOG_COL_RAM by the table's value at this depth
+        const int f = fogValue(z, fogDen, fogTab);
+        if (f) fogPx++;
+        for (int c = 0; c < 3; c++) s[c] = add8(mul8(s[c], 255 - f), mul8((fogCol >> (8 * c)) & 255, f));
+        if (prb) printf("fog %d, ", f);
+    }
     bool pass;
     switch (p.zmode) { case 0: pass = false; break; case 1: pass = z < dz; break; case 2: pass = z == dz; break;
                        case 3: pass = z <= dz; break; case 4: pass = z > dz; break; case 5: pass = z != dz; break;
@@ -312,6 +323,8 @@ static Prim makePrim(int n)
             default: break;
         }
     }
+    // -fog: a third with fog (not a textured one with a depth plane outside perspective: the list builder makes none)
+    if (fogRand) p.fog = rndi(0, 2) == 0 && !(p.zg && p.tex && !p.persp);
     (void)n;
     return p;
 }
@@ -358,7 +371,7 @@ static std::pair<uint32_t, int> writeRecord(const Prim& p)
     uint64_t c = 0;
     c |= (uint64_t)p.tri | (uint64_t)p.tex << 1 | (uint64_t)p.grad << 2 | (uint64_t)p.ofs << 3 | (uint64_t)p.usea << 4
        | (uint64_t)p.igna << 5 | (uint64_t)p.src << 6 | (uint64_t)p.dst << 9 | (uint64_t)p.nozw << 12
-       | (uint64_t)p.zmode << 13 | (uint64_t)p.shade << 16;
+       | (uint64_t)p.zmode << 13 | (uint64_t)p.shade << 16 | (uint64_t)p.fog << 18;
     c |= (uint64_t)p.fmt << 32 | (uint64_t)p.vq << 35 | (uint64_t)p.twid << 36 | (uint64_t)p.su << 37
        | (uint64_t)p.sv << 40 | (uint64_t)p.clampu << 43 | (uint64_t)p.clampv << 44 | (uint64_t)p.flipu << 45
        | (uint64_t)p.flipv << 46 | (uint64_t)p.palsel << 47 | (uint64_t)p.bil << 53
@@ -554,6 +567,7 @@ static void addPrim(const DStrip& s, const DVert *v, bool rect, int list)
     p.flipu = (tsp >> 18) & 1; p.flipv = (tsp >> 17) & 1;
     p.clampu = (tsp >> 16) & 1; p.clampv = (tsp >> 15) & 1;
     p.shade = (tsp >> 6) & 3;
+    p.fog = ((tsp >> 22) & 3) == 0;
     p.su = (tsp >> 3) & 7; p.sv = tsp & 7;
     p.fmt = (tcw >> 27) & 7;
     p.vq = (tcw >> 30) & 1;
@@ -699,6 +713,7 @@ static bool loadDump(const char *path)
     std::fill(vram.begin(), vram.end(), 0);
     if (fread(vram.data(), 1, std::min<size_t>(head[10], vram.size()), f) == 0) return false;
     taStream.clear();
+    fogCol = fogDen = 0; memset(fogTab, 0, sizeof(fogTab));
     uint32_t n;
     std::vector<uint8_t> regs;
     if (head[0] == 0x32445741 && fread(&n, 4, 1, f) == 1 && (regs.resize(n), fread(regs.data(), 1, n, f) == n) &&
@@ -717,6 +732,11 @@ static bool loadDump(const char *path)
             }
         }
         if (const char *e = getenv("AW_PRESORT")) preSort = atoi(e) != 0;
+        if (regs.size() >= 0x400) {     // the fog's: FOG_COL_RAM, FOG_DENSITY, FOG_TABLE
+            auto reg = [&](uint32_t a) { uint32_t v; memcpy(&v, &regs[a], 4); return v; };
+            fogCol = reg(0xb0) & 0xffffff; fogDen = reg(0xb8) & 0xffff;
+            for (int i = 0; i < 128; i++) fogTab[i] = reg(0x200 + 4 * i) & 0xffff;
+        }
         taStream.resize(n / 4);
         if (fread(taStream.data(), 4, taStream.size(), f) != taStream.size()) return false;
     }
@@ -918,6 +938,10 @@ static void runScene(int s, const char *ppm)
     top->pal_ctrl = palCtrl;
     for (int i = 0; i < 1024; i++) { top->pal_we = 1; top->pal_waddr = i; top->pal_wdata = pal[i]; tick(); }
     top->pal_we = 0;
+    for (int i = 0; i < 130; i++) {     // the fog: FOG_TABLE, FOG_COL_RAM, FOG_DENSITY
+        top->fog_we = 1; top->fog_waddr = i; top->fog_wdata = i < 128 ? fogTab[i] : i == 128 ? fogCol : fogDen; tick();
+    }
+    top->fog_we = 0;
     for (int field = 0; field < (p240 ? 1 : 2); field++) {
         std::vector<uint32_t> model;
         renderModel(field, model);
@@ -980,6 +1004,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-pairs")) pairs = true;
         else if (!strcmp(argv[i], "-tiny")) tiny = pairs = true;
         else if (!strcmp(argv[i], "-modes")) modes = pairs = true;
+        else if (!strcmp(argv[i], "-fog")) fogRand = true;
         else if (!strcmp(argv[i], "-quiet")) quiet = true;
         else if (!strcmp(argv[i], "-ta")) useTa = true;
         else if (!strcmp(argv[i], "-smallcull")) smallCull = true;
@@ -1019,6 +1044,7 @@ int main(int argc, char **argv)
             printf("VQ in the last field: %d tile entries, %d textures; codebook loads keeping 4/8/16/32: fifo %d %d %d %d, lru %d %d %d %d\n",
                    (int)vqSeq.size(), (int)d.size(), codebookLoads(4, false), codebookLoads(8, false), codebookLoads(16, false),
                    codebookLoads(32, false), codebookLoads(4, true), codebookLoads(8, true), codebookLoads(16, true), codebookLoads(32, true));
+            printf("fog: %llu pixels fogged, both fields\n", (unsigned long long)fogPx);
             printf("clocks by state, both fields:");
             for (int i = 0; i < 16; i++) if (prof[i]) printf("  %s %llu", stName[i], (unsigned long long)prof[i]);
             printf("\nwalker held %llu; back waiting for a line %llu; waiting for a codebook %llu; codebooks loaded %llu\n",
@@ -1033,6 +1059,15 @@ int main(int argc, char **argv)
         palCtrl = rndi(0, 3);
         if (pairs) preSort = rndi(0, 2) == 0;
         bgArgb = rnd(); float bz = 0.0005f; memcpy(&bgDepth, &bz, 4);
+        if (fogRand) {      // the depths are about 2^-10 to 2^-6: densities around 2^6 to 2^14 cover the table
+            fogCol = rnd() & 0xffffff;
+            const int dm = rndi(0, 9) == 0 ? rndi(0, 255) : rndi(128, 255), de = rndi(0, 9) == 0 ? rndi(-128, 127) : rndi(4, 15);
+            fogDen = (uint32_t)dm << 8 | (de & 255);
+            const int kind = rndi(0, 3);
+            for (int i = 0; i < 128; i++)
+                fogTab[i] = kind == 0 ? (uint16_t)rnd() : kind == 1 ? (uint16_t)(rndi(0, 255) * 0x101)
+                          : (uint16_t)(std::min(255, i * 2 + rndi(0, 3)) << 8 | std::min(255, i * 2 + 2));
+        }
         prims.clear();
         if (tiny) { float z = 0.0005f * rndi(1, 6); memcpy(&bgDepth, &z, 4); preSort = rndi(0, 1); makeTiny(nprims); }
         else for (int i = 0; i < nprims; i++) {
@@ -1043,8 +1078,9 @@ int main(int argc, char **argv)
         runScene(s, ppm && s == scenes - 1 ? ppm : nullptr);
         mostEntries = std::max(mostEntries, maxEntries);
     }
-    printf("%d scenes of %d primitives, %llu pixels checked, %llu differ; %llu clocks; at most %d entries a tile\n", scenes,
-           nprims, (unsigned long long)checked, (unsigned long long)differ, (unsigned long long)cycles, mostEntries);
+    printf("%d scenes of %d primitives, %llu pixels checked, %llu differ; %llu clocks; at most %d entries a tile%s\n", scenes,
+           nprims, (unsigned long long)checked, (unsigned long long)differ, (unsigned long long)cycles, mostEntries,
+           fogRand ? ("; " + std::to_string(fogPx) + " pixels fogged").c_str() : "");
     int nc = 0, np = 0, nf = 0; for (auto& c : cvCombo) { nc += c[0] || c[1]; np += c[1] != 0; nf += c[0] != 0; }
     printf("alpha-only %llu; pairs through stage 8 %llu, settings hit %d (lane 1 passed in %d, failed in %d); hazard violations %llu; %s\n",
         (unsigned long long)alphaOnly, (unsigned long long)cvPairs, nc, np, nf, (unsigned long long)cvViol, top->busy ? "HUNG" : "idle");

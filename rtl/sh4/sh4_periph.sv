@@ -14,14 +14,19 @@
             leaves it, and the games rewrite it before every transfer and never read it), DMATCR2 = 0, CHCR2.TE = 1.
             The other channels are storage. No DMAC interrupt.
       INTC  ICR and IPRA-C are storage. The interrupt out is the highest of Holly's IRL level (i_IRL, 15 = none;
-            level 15 - IRL, INTEVT 0x200 + 0x20 * IRL) and the timer underflows (TUNI0-2, levels from IPRA,
-            INTEVT 0x400 + 0x20 * n), IRL first on a tie. Only IRL levels 6 and 4 occur in the games.
+            level 15 - IRL, INTEVT 0x200 + 0x20 * IRL), the timer underflows (TUNI0-2, levels from IPRA,
+            INTEVT 0x400 + 0x20 * n) and the SCIF's receive (RXI, level from IPRC bits 7:4, INTEVT 0x720), in that
+            order on a tie. Only IRL levels 6 and 4 occur in the games, and RXI only in Victory Furlong.
       TMU   all three channels: TCNTn counts down at Pphi/4, /16, /64, /256 or /1024 (TCRn.TPSC) while TSTR.STRn is
             set, Pphi being one i_PCLK_TICK (50 MHz on the board; the system makes the tick from its own clock);
             below 0 it reloads TCORn and sets TCRn.UNF, which software clears by writing 0. The games read TCNT0 in
             busy-wait loops (11,500 times a vblank) and use no timer interrupt. Input capture is not modelled.
       SCI, SCIF  four games print debug text through SCIF: status always reads "transmit empty" (SCFSR2 TDFE and
-            TEND, SCSSR1 TDRE and TEND), every SCFTDR2 write goes out on o_SCIF_TX_*; the FIFO counts read 0.
+            TEND, SCSSR1 TDRE and TEND), every SCFTDR2 write goes out on o_SCIF_TX_*. Received characters
+            (i_SCIF_RX_*: Victory Furlong's touch panel, aw_touch.sv) go into a 16-byte FIFO, as Flycast's
+            serial.cpp: refused while SCSCR2.RE is 0 or SCFCR2.RFRST 1 (which empties it) or when it is full;
+            SCFRDR2 reads and takes the oldest, SCFDR2 reads the count, SCFSR2 reads RDF and DR while it holds
+            any, and RXI is requested meanwhile if SCSCR2.RIE is set. No receive errors.
     Anything else reads 0 and ignores writes. One access at a time: a request is taken into registers, done the next clock and answered the one after.
 
     Room (2026-12-09): the registers that are storage only (BSC but for port A, DMAC channels 0, 1 and 3 and DAR2,
@@ -56,7 +61,9 @@ module sh4_periph (
     output  wire    [31:0]  o_PCTRA,            //port A's control (directions, pull-ups)
 
     output  logic           o_SCIF_TX_VALID,    //a character written to SCFTDR2
-    output  logic   [7:0]   o_SCIF_TX_DATA
+    output  logic   [7:0]   o_SCIF_TX_DATA,
+    input   wire            i_SCIF_RX_VALID,    //a character received (one a clock at most)
+    input   wire    [7:0]   i_SCIF_RX_DATA
 );
 
 wire            cen = i_CEN;
@@ -82,6 +89,14 @@ logic   [15:0]  tcr  [0:2];
 //SCIF (0xFFE8_0000) and SCI (0xFFE0_0000): the status registers
 logic   [15:0]  scfsr2;
 logic   [7:0]   scssr1;
+//the SCIF's receive FIFO, and the bits of IPRC, SCSCR2 and SCFCR2 (st words) it needs at once
+//(registers, not an MLAB, 2026-12-20: the timing check has no path from an MLAB's write side; see sh4_cache.sv's sq)
+(* ramstyle = "logic" *) logic [7:0] rxf [0:15];
+logic   [3:0]   rx_wp, rx_rp;
+logic   [4:0]   rx_n;
+logic   [3:0]   ipr_scif;       //IPRC bits 7:4
+logic           sc_rie, sc_re;  //SCSCR2 bits 6, 4
+logic           sc_rfrst;       //SCFCR2 bit 1
 
 //the storage-only registers: a word of st each. sidx: {it is one, its word}; smask: the bits a write changes
 //(Flycast's masks); srst: its reset value
@@ -215,7 +230,10 @@ always_comb begin
         32'hFFA0_0040: rd = dmaor;
         32'hFFD0_0004: rd = {16'd0, ipra};
         32'hFFD8_0004: rd = {24'd0, tstr};
-        32'hFFE8_0010: rd = {16'd0, scfsr2 | 16'h0060};  //TEND, TDFE: always room to send
+        32'hFFE8_0010: rd = {16'd0, scfsr2 | 16'h0060 | {14'd0, {2{rx_n != 5'd0}}}};  //TEND, TDFE: always room
+                                                        //to send; RDF, DR: received characters wait
+        32'hFFE8_0014: rd = {24'd0, rxf[rx_rp]};        //SCFRDR2
+        32'hFFE8_001C: rd = {27'd0, rx_n};              //SCFDR2 (nothing waits to be sent)
         32'hFFE0_0010: rd = {24'd0, scssr1 | 8'h84};    //TDRE, TEND
         default:
             if(a >= 32'hFFD8_0008 && a < 32'hFFD8_002C)         //TMU channels: 12 bytes apart
@@ -257,6 +275,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         ipra <= 16'd0; tstr <= 8'd0;
         for(int n = 0; n < 3; n++) begin tcor[n] <= 32'hFFFF_FFFF; tcnt[n] <= 32'hFFFF_FFFF; tcr[n] <= 16'd0; end
         scfsr2 <= 16'h0060; scssr1 <= 8'h84;
+        rx_wp <= 4'd0; rx_rp <= 4'd0; rx_n <= 5'd0; ipr_scif <= 4'd0; sc_rie <= 1'b0; sc_re <= 1'b0; sc_rfrst <= 1'b0;
         presc <= 10'd0;
         o_SCIF_TX_VALID <= 1'b0; o_SCIF_TX_DATA <= 8'd0;
     end
@@ -275,6 +294,17 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             rsp_q <= q_write ? 32'd0 : rd;
         end
         o_SCIF_TX_VALID <= 1'b0;
+
+        //the SCIF's receive FIFO: a character in, the oldest read out (SCFRDR2)
+        begin
+            logic push, pop;
+            push = i_SCIF_RX_VALID && sc_re && !sc_rfrst && rx_n != 5'd16;
+            pop  = q_v && !q_write && a == 32'hFFE8_0014 && rx_n != 5'd0;
+            if(push) rx_wp <= rx_wp + 4'd1;
+            if(pop)  rx_rp <= rx_rp + 4'd1;
+            rx_n <= rx_n + {4'd0, push} - {4'd0, pop};
+            if(sc_rfrst) begin rx_wp <= 4'd0; rx_rp <= 4'd0; rx_n <= 5'd0; end
+        end
 
         //the timer: the prescaler, then each running channel on its edge
         if(i_PCLK_TICK) presc <= presc + 10'd1;
@@ -313,6 +343,10 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 //SCFSR2: a status bit is cleared by writing 0 to it; TDFE and TEND read 1 anyway
                 32'hFFE8_0010: if(q_wstrb[0]) scfsr2 <= scfsr2 & {8'hFF, q_wdata[7:0]};
                 32'hFFE0_0010: if(q_wstrb[0]) scssr1 <= scssr1 & q_wdata[7:0];
+                //(their st words are written too, below)
+                32'hFFD0_000C: if(q_wstrb[0]) ipr_scif <= q_wdata[7:4];
+                32'hFFE8_0008: if(q_wstrb[0]) begin sc_rie <= q_wdata[6]; sc_re <= q_wdata[4]; end
+                32'hFFE8_0018: if(q_wstrb[0]) sc_rfrst <= q_wdata[1];
                 default:
                     for(int n = 0; n < 3; n++) begin
                         if(a == 32'hFFD8_0008 + 12 * n) tcor[n] <= upd(tcor[n], 32'hFFFF_FFFF);
@@ -329,6 +363,9 @@ end
 //a storage-only register's write: the word as it reads now, changed within its mask
 always_ff @(posedge i_CLK)
     if(cen && wr && si[6]) st[si[5:0]] <= upd(sq, smask(si[5:0]));
+//a received character into the FIFO (its count and pointers above)
+always_ff @(posedge i_CLK)
+    if(cen && i_SCIF_RX_VALID && sc_re && !sc_rfrst && rx_n != 5'd16) rxf[rx_wp] <= i_SCIF_RX_DATA;
 
 ///////////////////////////////////////////////////////////
 //////  Interrupt arbitration
@@ -348,6 +385,10 @@ always_comb begin
             lvl  = p;
             code = 12'h400 | (12'(n) << 5);
         end
+    end
+    if(sc_rie && rx_n != 5'd0 && ipr_scif > lvl) begin      //RDF or DR with RIE: RXI
+        lvl  = ipr_scif;
+        code = 12'h720;
     end
     o_INT_VALID = lvl != 4'd0;
     o_INT_LEVEL = lvl;

@@ -107,9 +107,11 @@ module aica_vdp (
             if (div_busy) begin
                 logic [1:0]  d;
                 logic [33:0] r;
-                if (r4 >= a3) begin d = 2'd3; r = r4 - a3; end
-                else if (r4 >= a2) begin d = 2'd2; r = r4 - a2; end
-                else if (r4 >= a1) begin d = 2'd1; r = r4 - a1; end
+                logic [34:0] s1, s2, s3;    // (each compare from its subtract's borrow, 2026-12-19, room)
+                s1 = {1'b0, r4} - {1'b0, a1}; s2 = {1'b0, r4} - {1'b0, a2}; s3 = {1'b0, r4} - {1'b0, a3};
+                if (!s3[34]) begin d = 2'd3; r = s3[33:0]; end
+                else if (!s2[34]) begin d = 2'd2; r = s2[33:0]; end
+                else if (!s1[34]) begin d = 2'd1; r = s1[33:0]; end
                 else begin d = 2'd0; r = r4; end
                 dr <= r; dq <= {dq[23:0], d}; dd <= {dd[23:0], 2'b00}; dn <= dn - 5'd1;
             end

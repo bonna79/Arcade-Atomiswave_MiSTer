@@ -1071,6 +1071,9 @@ int main(int argc, char **argv)
 		}
 		else if (++idle > 20000) { why = "no instruction retired in 20,000 clocks"; result = 1; break; }
 
+		// no fold at the instruction the next interrupt follows (int_pipe.sv dbg_nofold_pc), from 256 before it
+		top->rootp->trace_top__DOT__u_core__DOT__u_int_pipe__DOT__dbg_nofold_pc =
+			(inTrace && irqK != ~0u && irqK < ins.size() && committed + 256 >= irqK) ? ins[irqK].pc : 1;
 		top->rsp_valid = bus.rspValid;
 		top->rsp_rdata = bus.rdata;
 		top->rsp_two = bus.rspValid && bus.rspTwo;

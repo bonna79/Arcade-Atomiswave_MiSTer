@@ -25,6 +25,8 @@ module cpu_top (
 	output logic [15:0] pdtra,
 	output logic        scif_tx_valid,
 	output logic [7:0]  scif_tx_data,
+	input  logic        scif_rx_valid,
+	input  logic [7:0]  scif_rx_data,
 	// debug
 	output logic        ret_valid,
 	output logic [31:0] ret_pc,
@@ -54,6 +56,7 @@ module cpu_top (
 		.i_CH2_DONE(ch2_done), .i_CH2_LEN(ch2_len),
 		.i_PDTRA_IN(pdtra_in), .o_PDTRA(pdtra), .o_PCTRA(),
 		.o_SCIF_TX_VALID(scif_tx_valid), .o_SCIF_TX_DATA(scif_tx_data),
+		.i_SCIF_RX_VALID(scif_rx_valid), .i_SCIF_RX_DATA(scif_rx_data),
 		.dbg_o_RETIRE_VALID(ret_valid), .dbg_o_RETIRE_PC(ret_pc),
 		.dbg_o_EXC_VALID(exc_valid), .dbg_o_EXC_CAUSE(exc_cause), .dbg_o_EXC_PC(exc_pc)
 	);

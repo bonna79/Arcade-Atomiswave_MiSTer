@@ -16,7 +16,13 @@
 // says so ("never went idle"), its writes then landing within passes. On a difference it lists the voices whose output
 // differs (the engine's taken from its mix as each voice is added).
 //
-// usage: Vaica_top [-samples n] [-seed n] [-busy pct] [-lat min max] [-voices n] [-noarm] [-nowrites] [-phase1]
+// -dsp n (a build with AW_DSP, run_aicawave.sh DSP=1): the DSP runs a random program with n ring-buffer steps a sample
+// (KOF XI has 33), its ring buffer at 0x30000-0x33FFF (clear of the ARM's loop and the voices' data), its outputs mixed
+// at random levels (EFSDL, EFPAN; the mixer's sums checked against Flycast's VolumePan): its reads and writes compete
+// with the voices' and the ARM's for sound RAM; a sample's start that finds the DSP still running the sample before
+// last is counted (the DSP then skips one). (From the branch dsp-experiment, 48ddeca.)
+//
+// usage: Vaica_top [-samples n] [-seed n] [-busy pct] [-lat min max] [-voices n] [-noarm] [-nowrites] [-phase1] [-dsp n]
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -56,6 +62,16 @@ static uint64_t ddrReads, clk;
 static aicav::Chip model;
 // every pass the engine makes (audio_tick) steps the model, wherever the bench is: the two stay in step
 static long passes, compared, bad, skipped;
+#ifdef AW_DSP
+static const bool DSPON = true;         // the voices send to the DSP: no oD >> 4 into the mix for a voice without DISDL
+static long dspMissed, dspRuns, dspLate;
+static int32_t efUsedL, efUsedR;                       // the DSP's sums the engine mixed into this pass
+static int32_t efExpL, efExpR; static bool efPending;  // the sums the mixer should give (VolumePan in C++)
+static long efChecked, efBad;
+static int32_t sx21(uint32_t v) { return (int32_t)(v << 11) >> 11; }
+#else
+static const bool DSPON = false;
+#endif
 static uint64_t passT0, passLen, passMax, passN;      // a pass of the voices: its clocks from the sample's tick
 static int skip;                                        // passes not compared (after a collision)
 static long lastCollide = -1000000;                     // the pass of the last collision write
@@ -67,9 +83,12 @@ static void onPass()
 	for (int v = 0; v < 64; v++) {                       // the model's voices one by one (as Chip::step does)
 		int32_t l = 0, r = 0, x[16] = {};
 		vst[v] = model.v[v].aegState; vev[v] = model.v[v].aegVal >> 16;
-		model.v[v].step(l, r, x, false);
+		model.v[v].step(l, r, x, DSPON);
 		vl[v] = l; vr[v] = r; ml += l; mr += r;
 	}
+#ifdef AW_DSP
+	ml += efUsedL; mr += efUsedR;                       // the DSP's outputs (the mixer checked in dspEdge)
+#endif
 	ml >>= 3; mr >>= 3;                                 // aica_top's output: the mix at -18 dB, then clamped
 	ml = std::max(-32768, std::min(32767, ml)); mr = std::max(-32768, std::min(32767, mr));
 	passes++;
@@ -105,6 +124,47 @@ static void memWrite(uint32_t w, uint64_t v, uint32_t be)
 static bool foreignWrite(uint32_t w, uint64_t v, uint32_t be);
 static int fwW = -1; static uint64_t fwV; static uint32_t fwBe;
 
+#ifdef AW_DSP
+// before the clock edge: the sums the engine takes into the mix at it (with v_done); after it: the EFREG mixer's sums
+// against VolumePan of the outputs and levels it started from, and the DSP's runs
+static bool dspPre()
+{
+	const auto *r = t->rootp;
+	if (r->P(v_done)) { efUsedL = sx21(r->P(efl)); efUsedR = sx21(r->P(efr)); }
+	return r->P(e2_v) && r->P(e2_last);
+}
+static void dspPost(bool efEnd)
+{
+	const auto *r = t->rootp;
+	if (r->P(ef_i) == 0 && !r->P(e0_v)) {
+		static const int64_t vt[16] = {0, 256, 362, 512, 724, 1024, 1448, 2048, 2896, 4096, 5792, 8192, 11585, 16384, 23170, 32768};
+		int64_t l = 0, rr = 0;
+		for (int i = 0; i < 16; i++) {
+			const int64_t e = (int16_t)r->P(u_dsp__DOT__ef_m)[i];
+			const uint32_t lv = (uint32_t)r->P(ef_sdl)[i] << 5 | r->P(ef_pan)[i];
+			const int64_t tt = (e * vt[(lv >> 5) & 15]) >> 15, sc = (tt * vt[15 - (lv & 15)]) >> 15;
+			if (lv & 16) { l += tt; rr += sc; } else { l += sc; rr += tt; }
+		}
+		efExpL = (int32_t)l; efExpR = (int32_t)rr; efPending = true;
+	}
+	if (efEnd && efPending) {
+		efChecked++; efPending = false;
+		if (sx21(r->P(efl)) != efExpL || sx21(r->P(efr)) != efExpR) {
+			if (efBad < 4) printf("EFREG mixer: %d %d, expected %d %d\n", sx21(r->P(efl)), sx21(r->P(efr)), efExpL, efExpR);
+			efBad++;
+		}
+	}
+	if (r->P(v_done)) {
+		dspRuns++;
+		if (r->P(u_dsp__DOT__run)) dspLate++;
+		if (r->P(u_dsp__DOT__pend)) dspMissed++;
+	}
+}
+#else
+static bool dspPre() { return false; }
+static void dspPost(bool) {}
+#endif
+
 #ifdef AW_SND_SDRAM
 static int fwSt;                        // the other master's write: 0 none, 1 offered, 2 taken (until the port is quiet)
 static void tick()
@@ -114,7 +174,9 @@ static void tick()
 	t->p_we = fwSt == 1; t->p_addr = fwW >= 0 ? (uint32_t)fwW : 0; t->p_wdata = fwV; t->p_be = fwBe;
 	t->clk = 0; t->eval();
 	const bool took = fwSt == 1 && !t->p_busy;
+	const bool efEnd = dspPre();
 	t->clk = 1; t->eval();
+	dspPost(efEnd);
 	// the chip: its writes go into the model's RAM as they are made
 	if (!(t->sd_cmd & 8) && (t->sd_cmd & 7) == 4) {
 		const uint32_t hw = (uint32_t)sdm.bank[t->sd_ba].row << 9 | (t->sd_a & 511);
@@ -131,7 +193,7 @@ static void tick()
 		if (r->P(u_voices__DOT__qs) == 10 && r->P(u_voices__DOT__d_done)) {
 			const int v = r->P(u_voices__DOT__v);
 			int32_t ol = (int32_t)r->P(u_voices__DOT__d_ol), orr = (int32_t)r->P(u_voices__DOT__d_or);
-			if (ol + orr == 0) ol = orr = (int32_t)r->P(u_voices__DOT__d_od) >> 4;
+			if (ol + orr == 0 && !DSPON) ol = orr = (int32_t)r->P(u_voices__DOT__d_od) >> 4;
 			rtlL[v] = ol; rtlR[v] = orr; rtlA[v] = r->P(u_voices__DOT__aegs);
 		}
 		if (r->P(sample)) passT0 = clk;
@@ -170,13 +232,15 @@ static void tick()
 		}
 	}
 	if (fwW >= 0 && !took) { memWrite((uint32_t)fwW, fwV, fwBe); sndPending = fwW; fwW = -1; }
+	const bool efEnd = dspPre();
 	t->clk = 1; t->eval();
+	dspPost(efEnd);
 	{   // a voice's output as the engine adds it into the mix (Q_DPW with d_done)
 		const auto *r = t->rootp;
 		if (r->P(u_voices__DOT__qs) == 10 && r->P(u_voices__DOT__d_done)) {
 			const int v = r->P(u_voices__DOT__v);
 			int32_t ol = (int32_t)r->P(u_voices__DOT__d_ol), orr = (int32_t)r->P(u_voices__DOT__d_or);
-			if (ol + orr == 0) ol = orr = (int32_t)r->P(u_voices__DOT__d_od) >> 4;
+			if (ol + orr == 0 && !DSPON) ol = orr = (int32_t)r->P(u_voices__DOT__d_od) >> 4;
 			rtlL[v] = ol; rtlR[v] = orr; rtlA[v] = r->P(u_voices__DOT__aegs);
 		}
 		if (r->P(sample)) passT0 = clk;
@@ -197,7 +261,7 @@ static void regWrite(uint32_t addr, uint32_t data)
 {
 	model.regWrite(addr, 2, data & 0xffff);
 	t->r_req = 1; t->r_we = 1; t->r_addr = addr; t->r_wdata = data; t->r_be = 0x3;
-	for (int i = 0; i < 1000 && !t->r_ack; i++) { tick(); t->r_req = 0; }
+	for (int i = 0; i < 4000 && !t->r_ack; i++) { tick(); t->r_req = 0; }   // (a DSP register waits while the DSP runs)
 	t->r_req = 0; t->r_we = 0;
 	tick();
 }
@@ -234,7 +298,7 @@ static std::vector<Loop> loops;
 int main(int argc, char **argv)
 {
 	Verilated::commandArgs(argc, argv);
-	long samples = 400000, keyRounds = 600; int nv = 32; bool arm = true, nowrites = false, phase1only = false;
+	long samples = 400000, keyRounds = 600; int nv = 32, dspSteps = 0; bool arm = true, nowrites = false, phase1only = false;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-samples")) samples = atol(argv[++i]);
 		else if (!strcmp(argv[i], "-seed")) rs ^= strtoull(argv[++i], nullptr, 0) * 0x2545F4914F6CDD1Dull;
@@ -245,7 +309,11 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-nowrites")) nowrites = true;
 		else if (!strcmp(argv[i], "-phase1")) phase1only = true;
 		else if (!strcmp(argv[i], "-keys")) keyRounds = atol(argv[++i]);
+		else if (!strcmp(argv[i], "-dsp")) dspSteps = atoi(argv[++i]);
 	}
+#ifndef AW_DSP
+	if (dspSteps) { printf("-dsp: a build with AW_DSP (run_aicawave.sh DSP=1)\n"); return 2; }
+#endif
 	model.ram.assign(2 << 20, 0);
 	// the ARM's copy loop (tb_aicamem's): 0x10000 to 0x20100, 256 bytes round and round
 	const uint32_t prog[] = { 0xE3A00801, 0xE3A04802, 0xE3844C01, 0xE3A05000, 0xE7901005, 0xE7841005, 0xE2855004,
@@ -269,6 +337,19 @@ int main(int argc, char **argv)
 	for (int i = 0; i < 600; i++) tick();                // (with the SDRAM: past the chip's start)
 	regWrite(0x2800, 0x000F);                            // MVOL 15: the output is the mix
 	if (arm) regWrite(0x2C00, 0);                        // ARMRST off: the ARM starts at 0
+	if (dspSteps) {                                      // RBP 0x30000, RBL 8K words; TABLE 0 in every step (in the ring)
+		regWrite(0x2804, 0x30000 / 2048);
+		for (int i = 0; i < 16; i++) regWrite(0x2000 + 4 * i, ((rnd() % 16) << 8) | (rnd() % 32));   // EFSDL, EFPAN
+		for (int i = 0; i < 64; i++) regWrite(0x3200 + 4 * i, rnd() & 0xffff);
+		for (int st = 0; st < 128; st++) {
+			const bool mem = st * dspSteps / 128 != (st + 1) * dspSteps / 128;
+			const uint32_t w2 = (rnd() & 0x0fff) | (mem ? (rnd() % 2 ? 0x4000u : 0x2000u) : 0u);
+			regWrite(0x3400 + 16 * st, rnd() & 0xffff);
+			regWrite(0x3404 + 16 * st, rnd() & 0xffff);
+			regWrite(0x3408 + 16 * st, w2);
+			regWrite(0x340C + 16 * st, rnd() & 0xff80);
+		}
+	}
 
 	auto setup = [&](bool pcmOnly) {
 		loops.clear();
@@ -412,6 +493,13 @@ int main(int argc, char **argv)
 		printf("phase 3: %ld KYONEX writes at random clocks, %ld voices ended in the wrong state\n", keyEvents, keyBad);
 	}
 	if (keyBad) bad += keyBad;
+#ifdef AW_DSP
+	if (dspSteps) {
+		printf("DSP: %d ring-buffer steps a sample, %ld runs, %ld started late, %ld samples found it a sample behind\n", dspSteps, dspRuns, dspLate, dspMissed);
+		printf("EFREG mixer: %ld passes checked, %ld wrong\n", efChecked, efBad);
+		if (dspMissed || efBad || !efChecked) bad++;
+	}
+#endif
 	printf("%s: %ld passes, %ld compared, %ld differ (%ld skipped after collisions); %ld words rewritten between passes, "
 		   "%ld while their line was filled; %llu DDR3 reads, %llu clocks (%.0f a pass); the voices' pass %.0f clocks, longest %llu\n", bad ? "FAIL" : "PASS", passes,
 		   compared, bad, skipped, between, collide, (unsigned long long)ddrReads, (unsigned long long)clk,

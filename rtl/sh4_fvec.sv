@@ -184,21 +184,17 @@ module sh4_fvec (
 		topS = 5'd0;
 		for (int k = 0; k < 30; k++) if (absS[k]) topS = 5'(k);
 	end
-	// S8: to 24 bits: sh = top - 23 bits off (at most 6) with the rounding's facts, or shifted up
+	// S8: to 24 bits: the sum shifted up until its top bit is bit 29, its top 24 bits; the 6 below them (all 0 where
+	// top <= 23) are the bits shifted off, more than half or half (one shift, 2026-12-19, room: there were a shift down
+	// by top - 23 with a mask and a compare for the bits off, and a shift up by 23 - top)
 	logic [23:0] q8;
 	logic        gt8, eq8;
 	always_comb begin
-		logic signed [5:0] sh;
-		logic [29:0] rem, half;
-		sh = $signed({1'b0, s8_top}) - 6'sd23;
-		gt8 = 1'b0; eq8 = 1'b0; rem = 30'd0; half = 30'd0;
-		if (sh > 6'sd0) begin
-			q8   = 24'(s8_M >> sh);
-			rem  = s8_M & ((30'd1 << sh) - 30'd1);
-			half = 30'd1 << (sh - 6'sd1);
-			gt8  = rem > half;
-			eq8  = rem == half;
-		end else q8 = 24'(s8_M << (-sh));
+		logic [29:0] n;
+		n   = s8_M << (5'd29 - s8_top);
+		q8  = n[29:6];
+		gt8 = n[5] && |n[4:0];
+		eq8 = n[5] && !(|n[4:0]);
 	end
 	// S9: rounded, the exponent, the specials
 	logic [31:0] r9;
@@ -271,10 +267,11 @@ module sh4_fvec (
 			s6_x[j] <= (s4_d[j] >= 9'd28) ? 28'd0 : p >> s4_d[j][4:0];
 		end
 		// S7: the sum
-		s7_S <= (s6_sgq[0] ? -$signed({3'd0, s6_x[0]}) : $signed({3'd0, s6_x[0]})) +
-		        (s6_sgq[1] ? -$signed({3'd0, s6_x[1]}) : $signed({3'd0, s6_x[1]})) +
-		        (s6_sgq[2] ? -$signed({3'd0, s6_x[2]}) : $signed({3'd0, s6_x[2]})) +
-		        (s6_sgq[3] ? -$signed({3'd0, s6_x[3]}) : $signed({3'd0, s6_x[3]}));
+		// (-x as ~x + 1: the four terms inverted where negative, and the number of them added, 2026-12-19, room: there
+		// were four negations)
+		s7_S <= ({3'd0, s6_x[0]} ^ {31{s6_sgq[0]}}) + ({3'd0, s6_x[1]} ^ {31{s6_sgq[1]}}) +
+		        ({3'd0, s6_x[2]} ^ {31{s6_sgq[2]}}) + ({3'd0, s6_x[3]} ^ {31{s6_sgq[3]}}) +
+		        31'(3'({2'd0, s6_sgq[0]} + {2'd0, s6_sgq[1]} + {2'd0, s6_sgq[2]} + {2'd0, s6_sgq[3]}));
 		// S8
 		s8_M <= absS[29:0]; s8_top <= topS; s8_sign <= s7_S[30]; s8_zero <= s7_S == 31'sd0;
 		// S9: exponent = top + emax - 280 + 127

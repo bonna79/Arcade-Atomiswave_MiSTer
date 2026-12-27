@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the release zip in MiSTer's SD card structure from the repository (after the owner's tecmosys-mister tool):
 
-  _Arcade/_Atomiswave/_DV1/<title>.mra                   the DV1 / CRT build's MRAs, with _alternatives/ and _preliminary/
+  _Arcade/_Atomiswave/_DV1/<title>.mra                   the DV1 / CRT build's MRAs, with _alternatives/ (and _preliminary/, if any)
   _Arcade/cores/AtomiswaveDV1_<YYYYMMDDx>.rbf            its core                       (releases/AtomiswaveDV1_*.rbf, the newest)
   (later _Arcade/_Atomiswave/_HDMI/ and _Arcade/cores/AtomiswaveHDMI_*.rbf the same way, when the HDMI build exists)
 

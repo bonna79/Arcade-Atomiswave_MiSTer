@@ -36,6 +36,8 @@ module sh4_cpu #(
 
     output  wire            o_SCIF_TX_VALID,    //debug text the game prints
     output  wire    [7:0]   o_SCIF_TX_DATA,
+    input   wire            i_SCIF_RX_VALID,    //a character received (Victory Furlong's touch panel)
+    input   wire    [7:0]   i_SCIF_RX_DATA,
 
     output  wire            dbg_o_RETIRE_VALID,
     output  wire    [31:0]  dbg_o_RETIRE_PC,
@@ -155,7 +157,9 @@ sh4_periph u_periph (
     .o_PDTRA                (o_PDTRA                                ),
     .o_PCTRA                (o_PCTRA                                ),
     .o_SCIF_TX_VALID        (o_SCIF_TX_VALID                        ),
-    .o_SCIF_TX_DATA         (o_SCIF_TX_DATA                         )
+    .o_SCIF_TX_DATA         (o_SCIF_TX_DATA                         ),
+    .i_SCIF_RX_VALID        (i_SCIF_RX_VALID                        ),
+    .i_SCIF_RX_DATA         (i_SCIF_RX_DATA                         )
 );
 
 ///////////////////////////////////////////////////////////

@@ -279,6 +279,8 @@ int main(int argc, char **argv)
 	for (u32 r : regs) reg(true, r, preg(r));
 
 	for (u32 i = 0; i < 1024; i++) reg(true, 0x1000 + 4 * i, rd32(palAt + 4 * i));
+	reg(true, 0x0B0, preg(0x0B0)); reg(true, 0x0B8, preg(0x0B8));     // the fog: FOG_COL_RAM, FOG_DENSITY, FOG_TABLE
+	for (u32 i = 0; i < 128; i++) reg(true, 0x200 + 4 * i, preg(0x200 + 4 * i));
 	reg(true, 0x128, preg(0x020));               // TA_ISP_BASE: the picture STARTRENDER will ask for
 	reg(true, 0x144, 0x80000000);                // TA_LIST_INIT
 	tick(); tick();

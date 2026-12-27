@@ -29,6 +29,10 @@ module aica_vregs (
     output logic signed [12:0] q,
     output logic [31:0] feg_rate [0:3],  // attack, decay 1, decay 2, release
     output logic [12:0] flv [0:4],
+    // the rates of the envelopes' states now (2026-12-19, room: one table and one key scaling each, the rate's 5 bits
+    // picked first; the voice engine used the four of each by state)
+    input  logic [1:0]  aeg_st, feg_st,
+    output logic [31:0] aeg_r, feg_r,
     output logic [9:0]  att_l, att_r, att_d,
     output logic [3:0]  isel
 );
@@ -97,6 +101,13 @@ module aica_vregs (
         feg_rate[1] = aeg_dsr(eff(r[16][4:0]));     // FD1R
         feg_rate[2] = aeg_dsr(eff(r[17][12:8]));    // FD2R
         feg_rate[3] = aeg_dsr(eff(r[17][4:0]));     // FRR
+        begin
+            logic [4:0] ac, fc;
+            ac = (aeg_st == 2'd0) ? r[4][4:0] : (aeg_st == 2'd1) ? r[4][10:6] : (aeg_st == 2'd2) ? r[4][15:11] : r[5][4:0];
+            aeg_r = (aeg_st == 2'd0) ? aeg_att(eff(ac)) : aeg_dsr(eff(ac));
+            fc = (feg_st == 2'd0) ? r[16][12:8] : (feg_st == 2'd1) ? r[16][4:0] : (feg_st == 2'd2) ? r[17][12:8] : r[17][4:0];
+            feg_r = aeg_dsr(eff(fc));
+        end
         begin
             logic [9:0] full, pan;
             full = (voff ? 10'd0 : {2'd0, tl}) + {2'd0, send(r[9][11:8])};

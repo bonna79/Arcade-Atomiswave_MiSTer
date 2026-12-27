@@ -1,7 +1,7 @@
 #!/bin/bash
 # regress.sh <out dir>: the 2D renderer's checks after a change. Builds both benches, then:
 #   tile core      random scenes, scenes that make one texture's lines share cache places, scenes with more VQ
-#                  textures than codebooks are kept; every game frame in ~/awprof/dumps and ~/awprof/dumps_v1 with
+#                  textures than codebooks are kept, scenes with fog; every game frame in ~/awprof/dumps and ~/awprof/dumps_v1 with
 #                  lists made by the bench's floating-point code (pictures and a line each in <out dir>)
 #   list builder   RTL against its model (lbmodel.h), word for word: random streams, every game frame's stream
 #   both           every frame of ~/awprof/dumps drawn from its stream: with the model's lists, then with the list
@@ -30,6 +30,11 @@ echo "== tile core: forty textures, most of them VQ"
 $B -scenes 4 -prims 1500 -books -quiet | tail -n 1
 $B -scenes 4 -prims 800 -books -seed 12 -busy 40 -txlat 20 -lmlat 2 -quiet | tail -n 1
 $B -scenes 3 -prims 600 -books -alias -seed 4 -txlat 2 -lmlat 30 -quiet | tail -n 1
+echo "== tile core: fog by the table (random tables, densities and colours)"
+$B -scenes 3 -prims 500 -seed 1 -fog -busy 30 -quiet | tail -n 1
+$B -scenes 4 -prims 800 -seed 5 -fog -busy 60 -txlat 30 -lmlat 20 -quiet | tail -n 1
+$B -scenes 4 -prims 400 -fog -alias -seed 3 -txlat 4 -busy 40 -quiet | tail -n 1
+$B -scenes 4 -prims 1500 -fog -books -quiet | tail -n 1
 echo "== tile core: game frames, lists by the floating-point code"
 DUMPS=~/awprof/dumps_v1 bash $S/frames.sh "$OUT/frames_v1" > "$OUT/frames_v1.txt" 2>&1
 bash $S/frames.sh "$OUT/frames" > "$OUT/frames.txt" 2>&1

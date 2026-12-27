@@ -164,8 +164,7 @@ module aw_bus #(
 	logic        write, burst;
 	logic        rq_sent;                // S_REG: the strobe went out
 	logic [31:0] ans;
-	logic [31:0] lw [0:7];              // the line
-	logic [3:0]  ls [0:7];
+	logic [3:0]  ls [0:7];              // the line's byte strobes (its longwords: lwe and lwo, below)
 	logic [7:0]  got;
 	logic [2:0]  first, k;              // line read: the longword asked for, the next to answer; line write: beats gathered
 	logic [5:0]  nb;                    // beats of a burst given
@@ -198,6 +197,17 @@ module aw_bus #(
 	logic [5:0]  pj;                    // their longwords answered, after the first line's
 	(* ramstyle = "MLAB, no_rw_check" *) logic [63:0] pfb [0:31];   // the seven lines' beats
 	wire  [63:0] pfb_q = pfb[5'd4 + pj[4:0]];               // (read in one place: one read port)
+	// The line's eight longwords, even and odd in two small memories (2026-12-20, room: 256 registers, each with its
+	// own write choice, and four read multiplexers before). Each is written in one place (lw_we*, below) and read at
+	// k: a longword is answered, sent to the TA or written to DDR3 as k walks the line (S_LWDDR steps k with nb).
+	(* ramstyle = "MLAB, no_rw_check" *) logic [31:0] lwe [0:3];
+	(* ramstyle = "MLAB, no_rw_check" *) logic [31:0] lwo [0:3];
+	logic        lw_we0, lw_we1;
+	logic [1:0]  lw_wa;
+	logic [31:0] lw_wd0, lw_wd1;
+	wire  [31:0] lw_e = lwe[k[2:1]];
+	wire  [31:0] lw_o = lwo[k[2:1]];
+	wire  [31:0] lw_k = k[0] ? lw_o : lw_e;
 	logic [18:0] seq_last;              // the last line a miss brought
 	wire  [18:0] pf_line = addr[23:5] + 19'(nb[3:2]);       // the line a beat of the burst belongs to
 	wire         l2_off = sw_on || iv || (ivn != 3'd0) || l2_dis || dis_q;
@@ -293,7 +303,7 @@ module aw_bus #(
 	begin
 		q_take = 1'b0;
 		m_rd = 1'b0; m_we = 1'b0; m_addr = word; m_burst = 8'd1; m_wdata = '0; m_be = 8'h00; m_wrap = 1'b0;
-		tw_valid = 1'b0; tw_data = lw[k]; tw_last = 1'b0;
+		tw_valid = 1'b0; tw_data = lw_k; tw_last = 1'b0;
 		r_req = '0;
 		case (st)
 			S_IDLE: q_take = q_valid;
@@ -319,20 +329,20 @@ module aw_bus #(
 				if (tgt == T_DDR32)
 				begin
 					m_burst = 8'd8;
-					m_wdata = {lw[nb[2:0]], lw[nb[2:0]]};
+					m_wdata = {lw_k, lw_k};                    // (k is nb here)
 					m_be = lane ? {ls[nb[2:0]], 4'h0} : {4'h0, ls[nb[2:0]]};
 				end
 				else
 				begin
 					m_burst = 8'd4;
-					m_wdata = {lw[{nb[1:0], 1'b1}], lw[{nb[1:0], 1'b0}]};
+					m_wdata = {lw_o, lw_e};                    // (k is 2 nb here)
 					m_be = {ls[{nb[1:0], 1'b1}], ls[{nb[1:0], 1'b0}]};
 				end
 			end
 			S_LWTA:
 			begin
 				tw_valid = (tgt == T_TA);
-				tw_data = lw[k];
+				tw_data = lw_k;
 				tw_last = (k == 3'd7);
 			end
 			S_REG: r_req[dev] = !rq_sent;
@@ -349,6 +359,41 @@ module aw_bus #(
 	assign r_addr = addr;
 	assign r_wdata = wdata;
 	assign r_be = wstrb;
+
+	// the line's one write port (the writes the transaction makes, below)
+	always_comb
+	begin
+		lw_we0 = 1'b0; lw_we1 = 1'b0; lw_wa = q_addr[4:3]; lw_wd0 = q_wdata; lw_wd1 = q_wdata;
+		case (st)
+			S_IDLE, S_LWG:      // a line write's longwords as they are gathered
+				if (q_valid && (st == S_LWG || (q_burst && q_write))) begin lw_we0 = !q_addr[2]; lw_we1 = q_addr[2]; end
+			S_L2B, S_L2R:       // a hit's beats from the second-level cache
+				if ((st == S_L2R || (l2_hit && !write)) && !rc[2])
+				begin
+					lw_we0 = 1'b1; lw_we1 = 1'b1; lw_wa = addr[4:3] + rc[1:0]; lw_wd0 = l2d_q[31:0]; lw_wd1 = l2d_q[63:32];
+				end
+			S_LRDW:             // a line read's beats from DDR3
+				if (m_rvalid)
+				begin
+					if (tgt == T_DDR32)
+					begin
+						lw_we0 = !nb[0]; lw_we1 = nb[0]; lw_wa = nb[2:1];
+						lw_wd0 = lane ? m_rdata[63:32] : m_rdata[31:0]; lw_wd1 = lw_wd0;
+					end
+					else if (nb[5:2] == 4'd0)
+					begin
+						lw_we0 = 1'b1; lw_we1 = 1'b1; lw_wa = wm ? nb[1:0] + first[2:1] : nb[1:0];
+						lw_wd0 = m_rdata[31:0]; lw_wd1 = m_rdata[63:32];
+					end
+				end
+			default: ;
+		endcase
+	end
+	always_ff @(posedge clk)
+	begin
+		if (lw_we0) lwe[lw_wa] <= lw_wd0;
+		if (lw_we1) lwo[lw_wa] <= lw_wd1;
+	end
 
 	always_ff @(posedge clk)
 	begin
@@ -376,7 +421,7 @@ module aw_bus #(
 					pj <= 6'd0;
 					if (q_burst && q_write)
 					begin
-						lw[q_addr[4:2]] <= q_wdata; ls[q_addr[4:2]] <= q_wstrb;
+						ls[q_addr[4:2]] <= q_wstrb;
 						k <= 3'd1;                              // beats gathered, the first one taken now
 						st <= S_LWG;
 					end
@@ -408,8 +453,6 @@ module aw_bus #(
 				begin
 					if (!rc[2])
 					begin
-						lw[{addr[4:3] + rc[1:0], 1'b0}] <= l2d_q[31:0];
-						lw[{addr[4:3] + rc[1:0], 1'b1}] <= l2d_q[63:32];
 						got[{addr[4:3] + rc[1:0], 1'b0}] <= 1'b1;
 						got[{addr[4:3] + rc[1:0], 1'b1}] <= 1'b1;
 						rc <= rc + 3'd1;
@@ -438,7 +481,7 @@ module aw_bus #(
 				else if (got[k])
 				begin
 					a_push <= 1'b1;
-					a_data <= lw[k];
+					a_data <= lw_k;
 					k <= k + 3'd1;
 					if (k + 3'd1 == first) st <= S_IDLE;
 				end
@@ -466,7 +509,6 @@ module aw_bus #(
 				begin
 					if (tgt == T_DDR32)
 					begin
-						lw[nb[2:0]] <= lane ? m_rdata[63:32] : m_rdata[31:0];
 						got[nb[2:0]] <= 1'b1;
 					end
 					else if (nb[5:2] == 4'd0)
@@ -474,8 +516,6 @@ module aw_bus #(
 						// the line's beats: in order, or (wm) from the one asked for, wrapping
 						logic [1:0] bj;
 						bj = wm ? nb[1:0] + first[2:1] : nb[1:0];
-						lw[{bj, 1'b0}] <= m_rdata[31:0];
-						lw[{bj, 1'b1}] <= m_rdata[63:32];
 						got[{bj, 1'b0}] <= 1'b1;
 						got[{bj, 1'b1}] <= 1'b1;
 					end
@@ -486,7 +526,7 @@ module aw_bus #(
 				if (got[k] && !adone)
 				begin
 					a_push <= 1'b1;
-					a_data <= lw[k];
+					a_data <= lw_k;
 					k <= k + 3'd1;
 					if (sfill) adone <= 1'b1;
 					else if (k + 3'd1 == first) begin if (pf || ah) adone <= 1'b1; else st <= S_IDLE; end
@@ -506,7 +546,7 @@ module aw_bus #(
 			S_LWG:
 				if (q_valid)
 				begin
-					lw[q_addr[4:2]] <= q_wdata; ls[q_addr[4:2]] <= q_wstrb;
+					ls[q_addr[4:2]] <= q_wstrb;
 					k <= k + 3'd1;
 					if (k == 3'd7)
 					begin
@@ -523,6 +563,7 @@ module aw_bus #(
 				if (w_take)
 				begin
 					nb <= nb + 6'd1;
+					k <= k + ((tgt == T_DDR32) ? 3'd1 : 3'd2);    // the next beat's longwords
 					if (nb == ((tgt == T_DDR32) ? 6'd7 : 6'd3))
 					begin
 						a_push <= 1'b1; a_data <= 32'd0;

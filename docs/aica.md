@@ -278,7 +278,13 @@ then is a size worth measuring.
 - **The voices:** 64 slots a sample, each reading 16- or 8-bit PCM or 4-bit ADPCM (the Yamaha one, both modes) from
   sound RAM at its pitch, with the envelope generator, the two LFOs and the filter. One voice slot at a time through
   one datapath: 64 slots × 44.1 kHz is 2.8 million slots a second, 29 clocks a slot at 81 MHz.
-- **The DSP:** 128 steps a sample, its coefficient and address memories, the delay line in sound RAM.
+- **The DSP:** 128 steps a sample, its coefficient and address memories, the delay line in sound RAM. Built as an
+  option, `AW_DSP` (`rtl/aica_dsp.sv`, after skmp's caique; its model `sim/aica/dsp_model.h`, bench `run_dsp.sh`), on
+  in the releases since 20261224 (the owner listened: "Sounds OK", 2026-12-23). The voices' 16 sends go through a small memory read after the voices'
+  pass, the DSP runs its steps with the delay line in sound RAM (it goes ahead of the ARM in the memory engine), and its
+  16 outputs are mixed with EFSDL and EFPAN into the next sample. `run_aicawave.sh` with `DSP=1` and `-dsp n` checks the
+  mixer against Flycast's: with the sound RAM in SDRAM (`SD=1`) 0 wrong and no run late in 20,000 samples
+  (2026-12-20); in DDR3 its reads fall behind (most runs late, a sample in six behind), so it needs `AW_SND_SDRAM`.
 - **The chip's register file around them:** the ARM's and the SH-4's (through G2) access to the voice, common and
   DSP registers, the slot monitor, and the AICA's own DMA.
 - **Sound RAM:** 2 MB on the Atomiswave (the ARM traces' snapshot is 2,097,152 bytes, as MAME's driver says), in

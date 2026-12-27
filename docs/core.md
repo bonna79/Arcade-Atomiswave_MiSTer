@@ -20,7 +20,7 @@ arcade cores load), with nothing converted:
 |---|---|
 | `releases/AtomiswaveDV1_<date>.rbf` | `/media/fat/_Arcade/cores/`, its name kept (it must start with `AtomiswaveDV1_`) |
 | (or the release zip, `dist/Atomiswave_MiSTer_<date>.zip` from `tools/package.py`: unzipped over the SD card's root it puts the core in `_Arcade/cores/` and the MRAs in `_Arcade/_Atomiswave/_DV1/`) | |
-| the folder `mra/_DV1/` (24 games; `_alternatives/` with five clones; `_preliminary/` with four preliminary games, most of them not tested for play yet, and one clone) | a folder of `/media/fat/_Arcade/` whose name starts with `_`, for example `/media/fat/_Arcade/_Atomiswave/_DV1/` |
+| the folder `mra/_DV1/` (28 games; `_alternatives/` with six clones) | a folder of `/media/fat/_Arcade/` whose name starts with `_`, for example `/media/fat/_Arcade/_Atomiswave/_DV1/` |
 | your `kofxi.zip`, `mslug6.zip`, ... and `awbios.zip` | `/media/fat/games/mame/` |
 
 Each build of the core has its own name and its own set of `.mra` files (since 2026-11-30): the DV1 / CRT build is
@@ -52,8 +52,8 @@ The clones MAME 0.289 has are in `_alternatives/_<the parent's name>/`, as in th
 Fighters NeoWave (Japan), NeoGeo Battle Coliseum (Japan) (the Japanese cartridges, their network data filled in), The
 Rumble Fish (prototype), The Rumble Fish 2 (prototype), Animal Basket (19 Jan 2005) and Sega Bass Fishing Challenge
 (the version before Version A). Each looks in its own zip, then in the parent's (merged sets keep the clones' files
-there). Since 2026-11-30 the four games the owner has not tested for play (most need a gun, a wheel or a fishing reel)
-are in `_preliminary/` (Block Pong-Pong, there from 2026-12-13 for its logo's marks in 240p, is in the main folder since the owner saw the logo right on 2026-12-16, build `20261215b`, Maximum Speed, Extreme Hunting and Ranger Mission since the owner played them on 2026-12-16, Victory Furlong, a touch-screen game, since the owner's call that day, Sports Shooting USA since the owner's two-player game that day, both players' shots where aimed), their clone (Sega Bass Fishing Challenge) in `_preliminary/_alternatives/`; the README's games
+there). From 2026-11-30 the games the owner had not tested for play (most need a gun, a wheel or a fishing reel)
+were in `_preliminary/` (Block Pong-Pong, there from 2026-12-13 for its logo's marks in 240p, is in the main folder since the owner saw the logo right on 2026-12-16, build `20261215b`, Maximum Speed, Extreme Hunting and Ranger Mission since the owner played them on 2026-12-16, Victory Furlong, a touch-screen game, since the owner's call that day, Sports Shooting USA since the owner's two-player game that day, both players' shots where aimed, Extreme Hunting 2, Sega Clay Challenge and Faster Than Speed since the owner's tests on 2026-12-18). The last of them, Sega Bass Fishing Challenge and its clone, moved to the main folder after the owner's test on 2026-12-24 (build `20261223a`: its trackballs and buttons work, its gameplay is slow), so `_preliminary/` is empty now; the README's games
 table gives every game's state. As MAME has it, the Atomiswave has no region setting: the BIOS (one Sammy BIOS) only boots the cartridge and checks the backup
 memory, and each game has its own test menu.
 
@@ -74,7 +74,7 @@ its "Load game" line for `.aw` images was taken out on 2026-11-29.
 | Test, Service | the board's test and service buttons (the OSD's Service menu line presses Test too; no default place in any game's MRA). The games' system menu (Sammy's "sx_SystemSetting") moves with Test and enters with Service ("SELECT WITH TEST SWITCH, PUSH SERVICE SWITCH TO ENTER"; the board, 2026-12-18: KOF XI's also moves with the stick and changes a value with a button, Samurai Shodown VI's takes neither, the owner's report that it could not be moved), so map both in the OSD's input mapping: the MRAs give them no default place (as the owner's other cores do); the Service menu line enters the menu without them |
 
 Players 1 and 2 are on Maple buses 0 and 1. Guilty Gear Isuka's players 3 and 4 and WaiWai Drive's trackballs are not
-connected in this build.
+connected in this build (Sega Bass Fishing Challenge's are, below).
 
 ### Light guns (2026-12-12; not yet tried on the board)
 
@@ -97,7 +97,12 @@ as a "Dreamcast Gun" whose only key is the trigger. A game asks where a gun poin
 the DMA then stays busy, SPG_TRIGGER_POS takes {line, dot} when the screen's line counter reaches the aimed line,
 SB_MDST clears there or at vblank-in, and the DMA's interrupt comes with the next vblank-out (`holly_maple.sv`,
 `holly_pvr.sv`). The line's and the dot's lowest bits change from one aim to the next, as in Flycast: the games
-read the same place twice as a miss. The elastic vblank is off in these games. Benches: `sim/holly/run_dma.sh` (the
+read the same place twice as a miss. The elastic vblank was off in these games until 2026-12-19, a precaution never
+measured; with it on (build `20261219a`'s debug twin, the board) the gun tests read what they read without it and on
+release `20261218`: Ranger Mission and Sports Shooting USA dot 562-563 and 840-841, line 200-201 and 366-367 for the two
+aims, Extreme Hunting's test the 15 kHz table's centre (620-621, 152) either way. But Extreme Hunting's gun does not work
+with it (the owner's test of build `20261219a`, 2026-12-19; the other four work), so its header has bit 4 and Auto
+leaves it off there; its gain was small (44 / 46% below). Benches: `sim/holly/run_dma.sh` (the
 guns' answers and the held DMA against Flycast's, 23,016 checks), `sim/sys/run_pvr.sh -gun` (120 aims in the three
 video modes, both tables).
 
@@ -154,6 +159,61 @@ wheel, -128 for the pedals at rest. The owner's saves from before the wheel was 
 12-10 on the MMS2) held zeros there, so nothing moved, with any MRA; with the save moved aside and the screen gone
 through once, the game plays (the owner, 2026-12-16, on the MiSTercade).
 
+### Touch panel (2026-12-20; not yet tried on the board)
+
+Victory Furlong is played on a touch screen. Its panel is not on Maple (its device table at 0x8C396710 asks for
+controllers only) but a serial touch controller on the SH-4's SCIF: the game sets 9600 baud 8N1 (SCBRR2 0xA2), RIE,
+TE and RE (SCSCR2 0x70), SCIF's interrupt level 15 (IPRC bits 7:4), and its receive handler (0x8C311C60) takes one
+character a RXI into a 4 KB ring. Its driver (0x8C2FE0BC) reads ten-character packets: 'U' 'T', a status (0x01 the
+first touch, 0x02 still touching, 0x04 let go), X and Y (12 bits each, little endian; X left to right, Y bottom to top:
+the game puts the touch at x = X * 640 / 4096, y = 480 - Y * 480 / 4096), Z, and the sum (0xAA + the nine before) &
+0xFF. Neither Flycast nor MAME has the panel, so this follows the game's own code (work/exp/inputs/RESEARCH.md has the
+addresses). The game sends the panel a reset and set-up commands, which need no answer.
+
+- rtl/sh4/sh4_periph.sv: SCIF receives (i_SCIF_RX_*) into a 16-byte FIFO, as Flycast's serial.cpp: refused while
+  SCSCR2.RE is 0 or SCFCR2.RFRST 1 (which empties it) or when full; SCFRDR2 takes the oldest, SCFDR2 reads the count,
+  SCFSR2 reads RDF and DR while it holds any, and RXI (INTEVT 0x720, IPRC's level) is requested meanwhile with RIE.
+- rtl/aw_touch.sv: a packet a field while touching and one when let go, from player 1's aim (aw_guns.sv: the mouse,
+  the left stick or the d-pad, turned with the screen) and button 1 or the mouse's left button; made on the
+  machine's clock and held, a toggle crosses to the CPU's, which sends the ten characters one a clock.
+- The header's bit 6 (mkmra.py TOUCH) turns it on; its MRA names button 1 Touch, and button 1 is not the
+  controller's BTN0 then. Player 1's crosshair is always shown as the pointer; the stick and mouse lines show.
+
+Checked: sim/sh4/tb_cache.cpp step 13 on the whole CPU (characters waiting with RIE off, RFRST, ten RXI each taking
+one character in order, as the game's handler does); sim/inputs/tb_touch.cpp (3,000 random fields on two unrelated
+clocks: the status sequence, X, Y, the sum, whole bursts). Not checked: the game itself with it (its title's "touch
+the screen" and its I/O TEST's X and Y are the first things to try).
+
+On the board (2026-12-21) the touch worked, but after a touch the game asked for an AW card ("insert AW card", then
+"an error has occurred") and pressing Test hung it, its music looping. At start it shows "ERROR1: the communication
+cartridge is not connected properly" (the AW-NET cartridge, which the core does not have) and goes on. Its network
+settings (20 bytes read at start by 0x8C23A4F4; the first a mask, bit 0 the AW card, bit 1 the network, the test
+menu's NETWORK PLAY) default to the mask 2. With the network on, the way to the test menu flushes the network
+library's transfers (0x8C316AA8), and one never times out: the library's clock (0x8C301120) reads the communication
+cartridge's driver (0x8C44C340), which was never opened, and returns 0 without it. The main loop then waits for a
+vertical blank count that stops. Found from main RAM dumped while hung (the stack, then the register log's PC samples
+of the 20261219 debug build). Its MRA patches three places (`mkmra.py` CART_PATCHES): the defaults' mask made 0
+(NETWORK PLAY OFF), the defaults taken at every start (so a save with the network or the card on gets them off too),
+and the clock's no-driver branch a count that runs 100 microseconds a read, so the library's timeouts pass even with
+the network off (the test menu still hung with only the first two). Checked on the MiSTercade: no card asked for,
+the play mode menu (its network play greyed out), and the Service menu opens the SYSTEM MENU.
+
+### Trackballs (2026-12-20; not yet tried on the board)
+
+Sega Bass Fishing Challenge asks for two Dreamcast mice on Maple buses 2 and 3 (its device table at 0x8C1AD828 is
+01 01 02 02, and it writes 0x20 then 0xA0 to 0x600284); its own texts call them trackballs ("PULSE X", "PULSE Y" in its
+I/O test). Flycast gives it two maple_mouse devices there. Until now those buses answered "no device". With the
+header's analogue mode 3 (bits 2:1, flags 6 in its MRAs) holly_maple.sv answers there as Flycast's mouse: its status
+(function 0x00020000, "Emulated Dreamcast Mouse", 28 words for device request and all-status) and a six-word get
+condition, no buttons and eight 0x200-centred axes, X and Y the motion since the game last read it (0x200 + -511..511),
+the rest 0x200. rtl/aw_track.sv holds that motion per player and empties it when the game reads it (about once a
+picture), so a slow frame loses nothing. It is moved by the mouse, for the player the **Mouse aims** line gives it (X
+right positive, Y down positive, as Flycast's GetMouseInput; its left and right buttons are buttons 1 and 2 of that
+player, Rotate Left and Right), and by the left stick, once a field past a dead zone of 8, its deflection / 8 (up to 16
+counts a field). The game takes the direction and the speed of the motion. Checked: sim/holly/tb_dma.cpp, with
+Flycast's maple_mouse as a third model (both SB_MMSEL byte orders, the motion read once per answered get condition).
+Not checked: the stick's speed and the Y direction in play (the game's I/O TEST shows both).
+
 ## The menu
 
 - **Video:** 480i (default) or 240p, for a 15 kHz CRT; **480i fields**, **480i flicker filter** (on: the games' own
@@ -163,14 +223,19 @@ through once, the game plays (the owner, 2026-12-16, on the MiSTercade).
   Status bit 14 (13 was the 125 MHz test clock, taken out). **Elastic vblank** (an OSD option, status bit 15, in the builds of
   2026-12-09 and 12-10; always on and no longer in the OSD from build `20261210n`: the owner tested build `20261210h` with it on in
   the slow games and many full-speed ones on 12-10 and found no harm, Dolphin Blue, Demolish Fist and both Rumble
-  Fishes much faster; back in the OSD since 2026-12-17 as **Auto / On / Off**, status bits 20:19, hidden in the gun games,
-  after a player compared games both ways: Auto is the header's choice below, On and Off force it): the games start a picture's drawing (STARTRENDER) in their vertical
+  Fishes much faster; back in the OSD since 2026-12-17 as **Auto / On / Off**, status bits 20:19 (the line after Flip screen since
+  2026-12-19), hidden in the gun games until 2026-12-19, after a player compared games both ways: Auto is the header's choice below, On and Off force it): the games start a picture's drawing (STARTRENDER) in their vertical
   blank interrupt, for the scene whose lists were complete by then, so a scene that takes the CPU 1.1 fields waits
   0.9 fields for the next interrupt and the game runs at half speed. With the option the vblank-in interrupt waits
   while a scene is being sent to the tile accelerator (a list open at its input, a word waiting, or either within the last
   32,768 clocks) and is raised when that ends, at the third vblank at the latest; the picture, SPG_STATUS and the
-  scan-out keep the screen's time (`holly_pvr.sv`). Not for the light-gun games, nor (since 2026-12-16, the header's bit 4:
-  `mkmra.py` NO_ELASTIC) for Metal Slug 6 and Dirty Pigskin Football: they draw a picture every two interrupts, and an interrupt
+  scan-out keep the screen's time (`holly_pvr.sv`). In the light-gun games since 2026-12-19 (off there before; the debug
+  twin of build `20261219a`, attract, 115.7 MHz, 12 rounds a game both ways, STARTRENDERs a field off / on: Ranger Mission
+  88 / 93%, its scenes at 50% now 61 to 84%; Sports Shooting USA 67 / 85%; Extreme Hunting 44 / 46%; Extreme Hunting 2
+  89 / 88%, its demo scenes at 50% either way with the CPU no longer busy throughout: it paces itself there; Sega Clay
+  Challenge 92 / 92%; in play after the gun tests Ranger Mission 69 / 87%, Sports Shooting USA 50 / 92%). Not (since 2026-12-16, the header's bit 4:
+  `mkmra.py` NO_ELASTIC; NeoGeo Battle Coliseum's intro stutters with it, the owner's test of 2026-12-18; Extreme
+  Hunting's gun does not work with it, the owner's test of build `20261219a`) for Metal Slug 6 and Dirty Pigskin Football: they draw a picture every two interrupts, and an interrupt
   held for the scene stretches both (board, attract, game frames a second without / with it: Metal Slug 6 40.5 / 21 to 27,
   as a player found on release 20261213; Dirty Pigskin 34.4 / 28.0; Victory Furlong, Fist of the North Star, Bass Fishing
   and Demolish Fist the same or a little faster with it). The DV1 / CRT build (the releases, `_DV1`) has no HDMI scaler, so it also leaves out what only the
@@ -338,7 +403,12 @@ The LED is on while the game loads, then blinks with the fields drawn.
 | `20261212b` | 4299f97: `a`, the light guns and the analogue axes (Controls, above). 98 to 99% as the fitter counts it (41,241 to 41,394 ALMs; seed 4 39,978): about 450 LUTs were added, the rest is the fitter packing less densely near the chip's end. Seeds, CPU / system: 5 -0.823 / -0.270, 1 +0.086 / -0.316, 6 -0.005 / -0.067, 2 +0.060 / -0.255, 4 +0.487 / -0.745. None met both clocks: discarded, not on the board. |
 | `20261212c` | 09af721: `b` with room made: the cartridge board's DMA a beat at a time (9213c02: 1,058 to 608 registers and 1,450 to 1,257 LUTs, the block synthesized alone; it held a chunk's five beats and sixteen words) and the guns' crosshair test with one add an axis (09af721: 542 to 468 LUTs alone). 93% again (39,154 and 39,163 ALMs). Seeds, CPU / system: 6 -0.485 / +0.486, 2 -0.627 / -0.710, 4 -1.030 / -0.306, 3 -0.542 / -0.604, 5 -0.443 / +0.201, **1 +0.032 / +0.047 (39,202 ALMs): met both clocks and failed the board screen at 115.7 MHz** (a flat picture in all 14 games; Metal Slug 6 boots at 73.6, 90 and 101 MHz). The analysis is at 73.6 MHz only (`Atomiswave.sdc`), so whether a placement runs at 115.7 MHz is found on the board; `d` seed 13, the same design, runs there. Discarded. |
 | `20261212d` | 6837242: `c` and more room: the cartridge board with one decryption instead of two (44af74e) and its sums through one adder (b0479b0: 1,450 LUTs and 1,058 registers in `b`, 842 and 566 now, the block synthesized alone; 523 ALMs in the whole design, 795 in `c`), and the guns' steps through one adder an axis (111783e: 468 to 400 LUTs alone). 93 to 95% (38,809 to 39,639 ALMs). Seeds, CPU / system: 7 +0.205 / -0.028, 8 -0.118 / -0.231, 9 +0.163 / -0.540, 10 -0.174 / -0.647, 11 -0.001 / -0.625, 12 -0.229 / -0.138, 21 +0.248 / -0.177, 14 +0.226 / -0.322, **13: CPU +0.211, system +0.148 ns (39,639 ALMs): passed the screen and the full qualification (27 of 27 games at 115.7 MHz, 12-13 03:20 to 04:50); the active core.** Seeds 13 and 14 were compiled on the owner's second PC (the same Quartus 17.0.2 Lite, about 35 minutes a seed). The guns, the analogue axes and the 8-clock divide have run the qualification's attract modes only: the controls themselves are not tried on the board yet. Needs the SDRAM module. **Released as `20261213`** (`releases/AtomiswaveDV1_20261213.rbf`; the qsf, the sdc and `AW_DDR_WOVR` in `Atomiswave.sv` now hold this build's settings: seed 13, `AW_SND_SDRAM`, the fitter's 0.25 ns on the system clock, writes over reads on). Its fitter summary was not kept (the second PC's next seed wrote over it). The owner's test of it, 2026-12-13: the README's tables. |
-| `20261217b` | 1501c63: every fix of 2026-12-16 (build `20261216d`, with PR #3's f2sdram terminator), a single FCMP's T into the running T a clock later (b308b14), the **Elastic vblank** OSD line (d062daf), the filter envelope's release heading for FLV4 (1501c63), and room, each change bit-exact in its benches: the CPU's control writes from gpr0_data, the FPU divider's normalising and FTRC with smaller shifters, the list builder's shifters, adders, compares and copies, the texture unit's sideband delay and the PVR's background words in block RAM, the background bias normalised a place a clock, the sound's shared adders, narrower mixes and no state copy (576e93a to 3e24995). Before it, `20261216d` (14 seeds) and `20261217a` (b308b14, 6 seeds, 98%: 41,174 to 41,244 ALMs) met both clocks in no seed. **Seed 22, the first tried: CPU +0.591, system +0.238 ns, 94% (39,524 ALMs, 508 of 553 block memories, 85 of 112 DSPs); passed the full qualification on the MMS2 (boot, Faster Than Speed's race, the gun tests, 27 of 27 games at 115.7 MHz, 2026-12-18 00:25 to 02:12); the active core.** Needs the SDRAM module. The filter release not yet listened to on the board. The owner's test of it, 2026-12-18: Extreme Hunting 2, Sega Clay Challenge and Faster Than Speed to the main folder (the README). **Released as `20261218`** (`releases/AtomiswaveDV1_20261218.rbf`, MD5 418fa630; the qsf and the sdc now hold this build's settings: seed 22, the fitter's 0.15 ns on the system clock), with the MRAs of fe34f58 and the prototype converter (`tools/aw_rom/awproto.py`). |
+| `20261217b` | 1501c63: every fix of 2026-12-16 (build `20261216d`, with PR #3's f2sdram terminator), a single FCMP's T into the running T a clock later (b308b14), the **Elastic vblank** OSD line (d062daf), the filter envelope's release heading for FLV4 (1501c63), and room, each change bit-exact in its benches: the CPU's control writes from gpr0_data, the FPU divider's normalising and FTRC with smaller shifters, the list builder's shifters, adders, compares and copies, the texture unit's sideband delay and the PVR's background words in block RAM, the background bias normalised a place a clock, the sound's shared adders, narrower mixes and no state copy (576e93a to 3e24995). Before it, `20261216d` (14 seeds) and `20261217a` (b308b14, 6 seeds, 98%: 41,174 to 41,244 ALMs) met both clocks in no seed. **Seed 22, the first tried: CPU +0.591, system +0.238 ns, 94% (39,524 ALMs, 508 of 553 block memories, 85 of 112 DSPs); passed the full qualification on the MMS2 (boot, Faster Than Speed's race, the gun tests, 27 of 27 games at 115.7 MHz, 2026-12-18 00:25 to 02:12); active until `20261219a`.** Needs the SDRAM module. The filter release not yet listened to on the board. The owner's test of it, 2026-12-18: Extreme Hunting 2, Sega Clay Challenge and Faster Than Speed to the main folder (the README). **Released as `20261218`** (`releases/AtomiswaveDV1_20261218.rbf`, MD5 418fa630; the qsf and the sdc now hold this build's settings: seed 22, the fitter's 0.15 ns on the system clock), with the MRAs of fe34f58 and the prototype converter (`tools/aw_rom/awproto.py`). |
+| `20261219a` | a8a182f: release `20261218` (`20261217b` seed 22) with the **Elastic vblank** in the gun games too: the OSD line shown there and Auto on in all five (their headers have no bit 4); the logic of the other games unchanged. On the debug build (seed 22 with the register log) Sports Shooting USA drew 67% of the pictures with it off and 85% on in its attract (50% and 92% in play), Ranger Mission 88% and 93% (69% and 87% in play); Extreme Hunting, Extreme Hunting 2 and Sega Clay Challenge about the same; the aims the same both ways and as `20261218`. The release's settings (`AW_SND_SDRAM`, writes over reads on, the fitter's 0.5 / 0.15 ns). 94% (39,284 to 39,492 ALMs). Seeds, CPU / system: 22 +0.659 / -0.319, 18 +0.041 / +0.302 (failed the qualification: Samurai Shodown VI froze, game 6; it ran in two repeats on the same build), 26 -0.017 / +0.292, 14 +0.082 / +0.070 (failed: Knights of Valour froze, game 5), 24 -0.633 / -0.173, 16 +0.250 / -0.162, 6 +0.192 / +0.040 (failed: Sports Shooting USA and Ranger Mission froze in the gun tests, and in their attracts with the elastic vblank Off as well), 2 +0.158 / -0.585, 10 +0.319 / +0.163 (a spare, not board-tested), **8: CPU +0.301, system +0.214 ns, 94% (39,352 ALMs, 508 of 553 block memories, 85 of 112 DSPs); passed the full qualification on the MMS2 (boot, Faster Than Speed's race, the gun tests with the aims of `20261218`, Extreme Hunting 2, Maximum Speed, 27 of 27 games at 115.7 MHz, 2026-12-19 09:43 to 11:45); active until `20261220g`.** Between the failures the release core ran the 27 games again with none stuck (2026-12-19 07:27 to 08:53): the board was as on 12-18 and the freezes were those placements' (the analysis is at 73.6 MHz, so slack there does not say which placement runs at 115.7). Needs the SDRAM module. |
+| `20261220g` | 50f1569: `20261219a` with the room pass (about 30 changes, each bit-exact in its benches: the list builder, the CPU's multiplier, divider, vector unit and FPU, the store queues, the sound, the OSD's text from a block RAM), fog by the table, the line end (from bonna79's fork, guarded), Victory Furlong's touch panel, Sega Bass Fishing Challenge's trackballs, the effect DSP as an option (`AW_DSP`, off), the cache's answer chosen by its registered valid flags, the instruction folding (from bonna79's fork), ADDC/SUBC/NEGC/DIV1's x + y + 1 on one carry chain, the DDR3 side held with MiSTer's reset at start-up, and the store queues, the line buffer and the SCIF's receive FIFO in registers again. Builds on the way: `20261220a` seed 8 (CPU +0.150) did not boot at 115.7 MHz; `20261220e` seed 8 (CPU +0.447, system +0.132, 90%) froze Knights of Valour about 50 s into its attract at 115.7 MHz every time and ran it at 73.6 MHz; `20261220d` seed 6 (+0.003 / +0.067) did not reach its attract at 115.7 MHz. The fitter's 0.55 / 0.25 ns. Seeds, CPU / system: 8 +0.521 / -0.341, 22 +0.694 / -0.069, **13: CPU +0.473, system +0.028 ns, 91% (38,062 ALMs); Knights of Valour 5 minutes at 115.7 MHz, then the full qualification on the MMS2 (boot, Faster Than Speed's race, the gun tests with the aims of `20261218`, Extreme Hunting 2, Maximum Speed, 27 of 27 games at 115.7 MHz, 2026-12-21 00:54 to 02:41); active until `20261220h`.** Needs the SDRAM module. |
+| `20261220h` | 50f1569 with the effect DSP on (`AW_DSP=1`): `20261220g`'s sources and settings otherwise. 92% (38,379 ALMs, 528 of 553 block memories, 93 of 112 DSPs). Seeds, CPU / system, at the fitter's 0.55 / 0.25 ns: 8 -0.155 / +0.127, 22 -0.112 / -0.276, 13 +0.161 / -0.190, 6 -0.145 / +0.138; at 0.65 / 0.25: 10 +0.899 / -0.532, 3 +0.037 / -0.177, 11 +0.291 / -0.163, 17 +0.483 / -0.196, 1 -0.485 / +0.166, 2 +0.183 / +0.222 (failed the qualification: Dolphin Blue froze, game 3; Animal Basket ran on `20261220g` after it), 4 -0.052 / +0.042, 5 -0.319 / -0.218; at 0.75 / 0.25: 9 +0.493 / -0.126, **7: CPU +0.211, system +0.276 ns; Knights of Valour 5 minutes at 115.7 MHz, then the full qualification on the MMS2 (boot, Faster Than Speed's race, the gun tests with the aims of `20261218`, Extreme Hunting 2, Maximum Speed, 27 of 27 games at 115.7 MHz, 2026-12-21 11:22 to 13:12); active until `20261222a`.** The first build with the CPU under 0.3 ns to pass (five before it froze a game). The most common CPU path: the operand cache's tag RAM through the hit, the redo and the folding's pair to the fetch. Needs the SDRAM module. |
+| `20261222a` | fe74d93: `20261220h` with the trackballs moved by the d-pad or a digital stick too (7a97f44) and the G2 DMA's debug switch (debug builds only); the effect DSP on. The fitter's 0.55 / 0.25 ns. Seeds, CPU / system: 2 +0.481 / +0.400 (failed the qualification: The King of Fighters XI froze, the gun aims read 0), 7 and 9 (the owner's second PC) and 6 (-0.370) missed the system clock, **10: CPU +0.647, system +0.090 ns, 92% (38,726 ALMs); the full qualification on the MMS2, 27 of 27 games at 115.7 MHz, 2026-12-23; active until `20261223a`.** The owner's test of it (2026-12-23, with the MRA patches of Dolphin Blue, Knights of Valour and Fist of the North Star): Knights of Valour's IGS logo sound right, Dolphin Blue faster, Victory Furlong's touch panel right, Fist of the North Star's song no longer replays (a tiny thump sometimes stays); Sega Bass Fishing Challenge took every input as the menu's choice (fixed in 1175e03), and The King of Fighters XI stayed black after the OSD's Reset (the effect DSP kept its program through a reset: fixed in 64c8267). |
+| `20261223a` | 64c8267: `20261222a` with the effect DSP's program memory cleared after a reset (The King of Fighters XI, NeoGeo Battle Coliseum and The Rumble Fish 2 stayed black or grey after the OSD's Reset with the DSP on; builds without it came back) and Sega Bass Fishing Challenge's directions on its trackball only, buttons 3 and 4 its spot change (1175e03). The fitter's 0.55 / 0.25 ns. Seeds, CPU / system: 10 +0.583 / -0.360, **2: CPU +0.658, system +0.037 ns, 93% (38,894 ALMs, 528 of 553 block memories, 93 of 112 DSPs); the OSD's Reset in those three games, then the full qualification on the MMS2 (boot, Faster Than Speed's race, the gun tests, Extreme Hunting 2, Maximum Speed, 27 of 27 games at 115.7 MHz, 2026-12-23 18:30 to 20:14).** The owner's test of it, 2026-12-24: Sega Bass Fishing Challenge's controls right (to the main folder, 35bd644) and the Reset fixed in all three. **Released as `20261224`** (`releases/AtomiswaveDV1_20261224.rbf`, MD5 822fe185; the qsf and the sdc now hold this build's settings: seed 2, the effect DSP on, the fitter's 0.55 / 0.25 ns). Needs the SDRAM module. |
 | `20261205s6` (20261206), release | `AtomiswaveDV1_20261206.rbf`, the third release: build `20261205s` seed 6 (above), from commit b29dc43 with `Atomiswave.qsf`'s seed 6 and `Atomiswave.sdc`'s fitter-only tightening (both in the repository since this release). 93% of the chip (38,805 ALMs), 479 of 553 RAM blocks, 79 of 112 DSP blocks; timing met at 73.6 MHz (CPU +0.162 ns, system +0.478 ns). The MRAs of commit 06de8ee (Dirty Pigskin Football in the main folder). A rebuild from the repository the next day (b29dc43's sources with this `Atomiswave.qsf` and `Atomiswave.sdc`, clone D) placed differently: MD5 e2f59306, 38,912 ALMs, both clocks short at the sign-off (CPU -0.221 ns, system -0.238 ns). Its only source difference is the build date compiled into the core (`build_id.v`: 261206 against the release's 261205; besides, the qsf's macro lines stand in another order and the sdc's two fitter-only blocks are one, the same constraints), and the fitter's placement follows any change of the netlist: `v8`'s rebuild matched to the bit because it was made on its own build day. The release's RBF is the one in `releases/` |
 
 What `d` showed, and `e`: recordings of Flycast's SH-4 (4 million instructions each, at nine points of every game's

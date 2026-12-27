@@ -1,0 +1,13 @@
+# aw_bus out of context on the DE10-Nano's FPGA. Copy this file, aw_bus_ooc.sv and aw_bus_ooc.sdc into a build
+# directory beside a copy of rtl/ and compile with: quartus_sh --flow compile aw_bus_ooc
+set_global_assignment -name FAMILY "Cyclone V"
+set_global_assignment -name DEVICE 5CSEBA6U23I7
+set_global_assignment -name TOP_LEVEL_ENTITY aw_bus_ooc
+set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
+set_global_assignment -name NUM_PARALLEL_PROCESSORS ALL
+set_global_assignment -name VERILOG_INPUT_VERSION SYSTEMVERILOG_2005
+set_global_assignment -name TIMEQUEST_MULTICORNER_ANALYSIS ON
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/aw_bus.sv
+set_global_assignment -name SYSTEMVERILOG_FILE aw_bus_ooc.sv
+set_global_assignment -name SDC_FILE aw_bus_ooc.sdc
+set_global_assignment -name SEARCH_PATH rtl

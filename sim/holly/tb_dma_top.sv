@@ -8,6 +8,8 @@ module tb_dma_top (
 	input  logic        mmsel,
 	input  logic [3:0]  present,
 	input  logic [3:0]  gun, gun_trig,
+	input  logic [3:0]  mouse,
+	output logic [3:0]  mou_take,
 	input  logic [31:0] axis0, axis1, axis2, axis3,
 	input  logic        occ_end,
 	output logic        occ_set,
@@ -43,10 +45,14 @@ module tb_dma_top (
 	logic [15:0] pads [0:3];
 	assign pads[0] = pad0; assign pads[1] = pad1; assign pads[2] = pad2; assign pads[3] = pad3;
 	holly_maple u_maple (.clk, .rst, .start(md_start), .mdstar, .mmsel, .present, .pad(pads), .done(md_done),
-		.axis('{axis0, axis1, axis2, axis3}), .gun, .gun_trig, .occ_set, .occ_bus, .occ_end,
+		.axis('{axis0, axis1, axis2, axis3}), .gun, .gun_trig, .mouse, .mou_take, .occ_set, .occ_bus, .occ_end,
 		.m_rd(m_rd[0]), .m_we(m_we[0]), .m_addr(m_addr[0]), .m_burst(m_burst[0]), .m_wdata(m_wdata[0]), .m_be(m_be[0]),
 		.m_busy(m_busy[0]), .m_rvalid(m_rvalid[0]), .m_rdata);
-	holly_g2dma u_g2 (.clk, .rst, .start(ad_start), .adstag, .adstar, .adlen, .addir, .done(ad_done),
+	holly_g2dma u_g2 (
+`ifdef AW_DBGG2
+		.slow(1'b1),                     // run_dma.sh with DBGG2=1: the debug build's slow G2 bus
+`endif
+		.clk, .rst, .start(ad_start), .adstag, .adstar, .adlen, .addir, .done(ad_done),
 		.m_rd(m_rd[1]), .m_we(m_we[1]), .m_addr(m_addr[1]), .m_burst(m_burst[1]), .m_wdata(m_wdata[1]), .m_be(m_be[1]),
 		.m_busy(m_busy[1]), .m_rvalid(m_rvalid[1]), .m_rdata);
 	aw2d_ddrarb #(.N(2), .AW(26), .BASE(29'h400_0000)) u_arb (.clk, .rst, .wovr('0), .rdhi('0), .flush(2'b00), .quiet(),

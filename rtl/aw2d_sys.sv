@@ -137,7 +137,7 @@ module aw2d_sys (
 	aw2d_core u_core (
 		.clk, .rst(hold), .start(c_start), .field(c_field), .hdr_base(24'd0), .bg_argb, .bg_depth, .presort(1'b0), .busy(c_busy),
 		.lm_req, .lm_addr, .lm_len, .lm_ack, .lm_valid, .lm_data(m_rdata),
-		.pal_ctrl, .pal_we, .pal_waddr, .pal_wdata,
+		.pal_ctrl, .pal_we, .pal_waddr, .pal_wdata, .fog_we(1'b0), .fog_waddr(8'd0), .fog_wdata(24'd0),   // (no fog)
 		.tx_req, .tx_addr, .tx_beats, .tx_ack, .tx_valid, .tx_data(m_rdata),
 		.fb_valid, .fb_ready, .fb_x, .fb_y, .fb_rgb
 	);

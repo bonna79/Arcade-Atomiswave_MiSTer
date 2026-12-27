@@ -30,6 +30,7 @@
 struct Prim {
     bool tri, tex, grad, ofs, usea, igna, nozw, vq, twid, clampu, clampv, flipu, flipv, bil, bilv;  // filter u, v
     bool fill;                          // a texel with alpha 0 takes its vertical partner's colour
+    bool fog = false;                   // fog by the table (TSP bits 23:22 = 0)
     bool vqmip = false;                 // VQ and mipmapped: the largest level's codes after the smaller levels'
     int src, dst, zmode, shade, fmt, su, sv, palsel;
     uint32_t texaddr, depth, ofsrgb, flat;
@@ -55,7 +56,7 @@ static inline void packRecord(const Prim& p, std::vector<uint64_t>& b)
     uint64_t c = 0;
     c |= (uint64_t)p.tri | (uint64_t)p.tex << 1 | (uint64_t)p.grad << 2 | (uint64_t)p.ofs << 3 | (uint64_t)p.usea << 4
        | (uint64_t)p.igna << 5 | (uint64_t)p.src << 6 | (uint64_t)p.dst << 9 | (uint64_t)p.nozw << 12
-       | (uint64_t)p.zmode << 13 | (uint64_t)p.shade << 16;
+       | (uint64_t)p.zmode << 13 | (uint64_t)p.shade << 16 | (uint64_t)p.fog << 18;
     c |= (uint64_t)p.fmt << 32 | (uint64_t)p.vq << 35 | (uint64_t)p.twid << 36 | (uint64_t)p.su << 37
        | (uint64_t)p.sv << 40 | (uint64_t)p.clampu << 43 | (uint64_t)p.clampv << 44 | (uint64_t)p.flipu << 45
        | (uint64_t)p.flipv << 46 | (uint64_t)p.palsel << 47 | (uint64_t)p.bil << 53
@@ -85,7 +86,7 @@ static inline Prim unpackRecord(const uint64_t *b)
     auto s26 = [](uint64_t v) { return (int32_t)((uint32_t)(v & 0x3ffffff) << 6) >> 6; };
     p.tri = c & 1; p.tex = (c >> 1) & 1; p.grad = (c >> 2) & 1; p.ofs = (c >> 3) & 1; p.usea = (c >> 4) & 1;
     p.igna = (c >> 5) & 1; p.src = (c >> 6) & 7; p.dst = (c >> 9) & 7; p.nozw = (c >> 12) & 1; p.zmode = (c >> 13) & 7;
-    p.shade = (c >> 16) & 3; p.fmt = (c >> 32) & 7; p.vq = (c >> 35) & 1; p.twid = (c >> 36) & 1; p.su = (c >> 37) & 7;
+    p.shade = (c >> 16) & 3; p.fog = (c >> 18) & 1; p.fmt = (c >> 32) & 7; p.vq = (c >> 35) & 1; p.twid = (c >> 36) & 1; p.su = (c >> 37) & 7;
     p.sv = (c >> 40) & 7; p.clampu = (c >> 43) & 1; p.clampv = (c >> 44) & 1; p.flipu = (c >> 45) & 1;
     p.flipv = (c >> 46) & 1; p.palsel = (c >> 47) & 63; p.bil = (c >> 53) & 1;
     p.bilv = (c >> 54) & 1; p.fill = (c >> 55) & 1; p.vqmip = (c >> 56) & 1; p.zg = (c >> 57) & 1;
@@ -118,6 +119,26 @@ static inline uint32_t zfloat(int zexp, int32_t v)
     if (e >= 255) return 0x7f7fffffu;
     const uint32_t m = p >= 23 ? (uint32_t)v >> (p - 23) : (uint32_t)v << (23 - p);
     return (uint32_t)e << 23 | (m & 0x7fffff);
+}
+
+// Fog by the table as the tile core does it (aw2d_core.sv, "fog"): the depth z (float bits, 12 bits of its mantissa)
+// times FOG_DENSITY (den: 15:8 a mantissa with 7 fraction bits, 7:0 a signed exponent), clamped to [1, 256); its
+// exponent and the first 4 bits of its mantissa pick the entry of FOG_TABLE (tab, 16 bits each), the next 8 bits fr
+// weigh the entry's two bytes: b1 + (b0 - b1) * fr / 256, rounded down. 0..255, the fog colour's share in 255ths.
+static inline int fogValue(uint32_t z, uint32_t den, const uint16_t *tab)
+{
+    const int e = (z >> 23) & 255, dm = (den >> 8) & 255, de = (int8_t)(den & 255);
+    const uint32_t P = (0x1000u | ((z >> 11) & 0xfff)) * (uint32_t)dm;     // 19 fraction bits
+    int idx = 0, fr = 0;
+    if (!(z >> 31) && e != 0 && dm != 0) {
+        const int L = 31 - __builtin_clz(P);
+        const int X = e + de - 146 + L;
+        const uint32_t pn = (P << (20 - L)) & 0x1fffff;
+        if (X > 7) { idx = 127; fr = 255; }
+        else if (X >= 0) { idx = X << 4 | ((pn >> 16) & 15); fr = (pn >> 8) & 255; }
+    }
+    const int b0 = tab[idx] & 255, b1 = tab[idx] >> 8, d = (b0 - b1) * fr;
+    return b1 + (d >= 0 ? d >> 8 : -((-d + 255) >> 8));
 }
 
 // The perspective divide as the tile core does it: 1 / Z from a table of 1024 (the reciprocal of each step's middle,
@@ -551,6 +572,7 @@ struct LbModel {
         p.flipu = (tsp >> 18) & 1; p.flipv = (tsp >> 17) & 1;
         p.clampu = (tsp >> 16) & 1; p.clampv = (tsp >> 15) & 1;
         p.shade = (tsp >> 6) & 3;
+        p.fog = ((tsp >> 22) & 3) == 0;
         p.su = (tsp >> 3) & 7; p.sv = tsp & 7;
         p.fmt = (tcw >> 27) & 7;
         p.vq = (tcw >> 30) & 1;

@@ -2,7 +2,8 @@
 // the I/O registers (rtl/aw_io.sv) against Flycast's maple_DoDma / maple_atomiswave_controller, Write_SB_ADST and
 // atomiswave.cpp. Random command lists (buses, patterns, commands, recipients, SB_MMSEL, which buses have a controller,
 // the pads) with every answer checked in main RAM; random G2 copies both ways between main RAM and sound RAM; the coin
-// register's RAM-test skip and 100 ms limit. Build and run: run_dma.sh [rounds]
+// register's RAM-test skip and 100 ms limit. Mice (Flycast's maple_mouse) on some buses: their answers, and a motion
+// read (mou_take) for each get condition answered. Build and run: run_dma.sh [rounds]
 #include "Vtb_dma_top.h"
 #include "verilated.h"
 #include "ddr3port.h"
@@ -21,6 +22,7 @@ static uint32_t rng = 31337;
 static uint32_t rnd() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; }
 
 static int occSets, occBus;     // holly_maple's occ_set pulses and the last one's bus
+static int takes[4];            // mou_take's clocks, per bus
 static void tick()
 {
 	ddr.before();
@@ -30,6 +32,7 @@ static void tick()
 	t->clk = 1; t->eval();
 	t->md_start = 0; t->ad_start = 0; t->r_req = 0; t->occ_end = 0;
 	if (t->occ_set) { occSets++; occBus = t->occ_bus; }
+	for (int b = 0; b < 4; b++) if ((t->mou_take >> b) & 1) takes[b]++;
 	clocks++;
 }
 static void expect(bool ok, const char *what, u32 got, u32 want)
@@ -40,7 +43,19 @@ static void expect(bool ok, const char *what, u32 got, u32 want)
 static u32 swap32(u32 w) { return (w >> 24) | ((w >> 8) & 0xff00) | ((w << 8) & 0xff0000) | (w << 24); }
 
 // Flycast's controller answer (outbuf words) to a frame
-static std::vector<u32> status, gstatus;
+static std::vector<u32> status, gstatus, mstatus;
+// Flycast's maple_mouse: device request and all-status alike
+static void mkMouseStatus()
+{
+	std::string b;
+	auto w32 = [&](u32 v) { for (int i = 0; i < 4; i++) b += (char)(v >> (8 * i)); };
+	auto wstr = [&](const char *s, size_t n) { size_t l = strlen(s); b.append(s, l); b.append(n - l, ' '); };
+	w32(0x00020000); w32(0x00070E00); w32(0); w32(0); b += (char)0xFF; b += (char)0;
+	wstr("Emulated Dreamcast Mouse", 30); wstr("Produced By or Under License From SEGA ENTERPRISES,LTD.", 60);
+	b += (char)0x90; b += (char)0x01; b += (char)0xF4; b += (char)0x01;
+	mstatus.resize(b.size() / 4);
+	memcpy(mstatus.data(), b.data(), b.size());
+}
 // Flycast's maple_lightgun: device request and all-status alike
 static void mkGunStatus()
 {
@@ -78,7 +93,7 @@ int main(int argc, char **argv)
 	Verilated::commandArgs(argc, argv);
 	const int rounds = argc > 1 ? atoi(argv[1]) : 300;
 	t = new Vtb_dma_top;
-	mkStatus(); mkGunStatus();
+	mkStatus(); mkGunStatus(); mkMouseStatus();
 	bool occ = false;           // Flycast's SDCKBOccupied
 	t->rst = 1; tick(); tick(); t->rst = 0; tick();
 	u64 frames = 0, g2s = 0;
@@ -93,6 +108,11 @@ int main(int argc, char **argv)
 		// guns on some buses, in one round of four (the gun games have theirs on 2 and 3)
 		const u32 gun = (rnd() % 4 == 0) ? (rnd() & 15) & present : 0, trig = rnd() & 15;
 		t->gun = gun; t->gun_trig = trig;
+		// mice on some buses, in another round of four (Sega Bass Fishing Challenge has its on 2 and 3)
+		const u32 mou = (rnd() % 4 == 1) ? (rnd() & 15) & present & ~gun : 0;
+		t->mouse = mou;
+		int wantTakes[4] = { 0, 0, 0, 0 };
+		for (int b = 0; b < 4; b++) takes[b] = 0;
 		const u32 axes[4] = { rnd(), rnd(), rnd(), rnd() };
 		t->axis0 = axes[0]; t->axis1 = axes[1]; t->axis2 = axes[2]; t->axis3 = axes[3];
 		t->mmsel = mmsel; t->present = present;
@@ -133,10 +153,12 @@ int main(int argc, char **argv)
 				std::vector<u32> pay;
 				switch (cmd)
 				{
-				case 1: resp = 5; pay.assign(status.begin(), status.begin() + 28); if ((gun >> bus) & 1) pay = gstatus; break;
-				case 2: resp = 6; pay = ((gun >> bus) & 1) ? gstatus : status; break;
+				case 1: resp = 5; pay.assign(status.begin(), status.begin() + 28); if ((gun >> bus) & 1) pay = gstatus;
+					if ((mou >> bus) & 1) pay = mstatus; break;
+				case 2: resp = 6; pay = ((gun >> bus) & 1) ? gstatus : ((mou >> bus) & 1) ? mstatus : status; break;
 				case 9: resp = 8; pay = { 0x01000000, 0x80800000u | buttons(pads[bus]), axes[bus] };
 					if ((gun >> bus) & 1) { pay[1] = ((trig >> bus) & 1) ? 0x0000FFFB : 0x0000FFFF; pay[2] = 0x80808080; }
+					if ((mou >> bus) & 1) { pay = { 0x00020000, 0x000000FF, axes[bus], 0x02000200, 0x02000200, 0x02000200 }; wantTakes[bus]++; }
 					break;
 				case 3: case 4: resp = 7; break;
 				default: resp = 0xFD; break;
@@ -167,6 +189,7 @@ int main(int argc, char **argv)
 		expect(t->md_done, "Maple done", t->md_done, 1);
 		expect(occSets == wantSets, "gun aims", occSets, wantSets);
 		if (wantSets) expect(occBus == wantBus, "gun aim's bus", occBus, wantBus);
+		for (int b = 0; b < 4; b++) expect(takes[b] == wantTakes[b], "mouse motion reads", takes[b], wantTakes[b]);
 		for (int w = 0; w < 64; w++) tick();
 		for (auto &wt : wants)
 		{
@@ -197,7 +220,11 @@ int main(int argc, char **argv)
 			while (!t->ad_done && m < 200000) { tick(); m++; }
 			expect(t->ad_done, "G2 done", t->ad_done, 1);
 			// not before the G2 bus's time (52 clocks a 32 bytes), nor long after it when the copy is quicker
+#ifdef AW_DBGG2
+			const int busT = 240 * (int)(len / 32);   // the debug build's slow G2 bus (holly_g2dma.sv, AW_DBGG2)
+#else
 			const int busT = 52 * (int)(len / 32);
+#endif
 			expect(m + 1 >= busT && m + 1 <= busT + 4 + (int)len, "G2 done after the bus's time", m + 1, busT);
 			for (int w = 0; w < 64; w++) tick();
 			int bad = 0;

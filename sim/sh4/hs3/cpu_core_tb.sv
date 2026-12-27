@@ -69,6 +69,7 @@ logic   [31:0]  exception_entry_pc;
 
 logic           retire_valid;
 logic   [31:0]  retire_pc;
+logic           retire_fold;    //SH-4 port: a folded retire, the instruction at retire_pc + 2 with it (int_pipe.sv)
 logic   [15:0]  retire_inst;
 logic           retire_gpr_we;
 logic   [4:0]   retire_gpr;
@@ -122,6 +123,7 @@ cpu_core #(.SH4(1'b0)) u_dut (   //SH-4 port: HS3's own cache under its own benc
 
     .dbg_o_RETIRE_VALID        (retire_valid),
     .dbg_o_RETIRE_PC           (retire_pc),
+    .dbg_o_RETIRE_FOLD         (retire_fold),
     .dbg_o_RETIRE_INST         (retire_inst),
     .dbg_o_RETIRE_GPR_WE       (retire_gpr_we),
     .dbg_o_RETIRE_GPR          (retire_gpr),
@@ -387,6 +389,10 @@ always_ff @(posedge clk or negedge rst_n) begin
             if(retire_valid) begin
                 retired_seen[retire_pc[11:1]] <= 1'b1;
                 retire_count[retire_pc[11:1]] <= retire_count[retire_pc[11:1]] + 1;
+                if(retire_fold) begin   //SH-4 port: the folded second instruction retires with it
+                    retired_seen[retire_pc[11:1] + 11'd1] <= 1'b1;
+                    retire_count[retire_pc[11:1] + 11'd1] <= retire_count[retire_pc[11:1] + 11'd1] + 1;
+                end
             end
             if(exc_valid) begin
                 exc_seen     <= 1'b1;
@@ -434,7 +440,7 @@ always_ff @(posedge clk or negedge rst_n) begin
                 if(retire_valid && !bench_started) bench_started <= 1'b1;
                 if(bench_started) begin
                     bench_arch_cycles <= bench_arch_cycles + 1;
-                    if(retire_valid) bench_retires <= bench_retires + 1;
+                    if(retire_valid) bench_retires <= bench_retires + (retire_fold ? 2 : 1);
                     //IF-vs-MA conflict probes (see the declaration note).
                     if(u_dut.u_int_pipe.early_i_req_raw_valid && u_dut.u_int_pipe.l_is_data) begin
                         bench_if_supp <= bench_if_supp + 1;

@@ -113,7 +113,8 @@ module holly_pvr
 		A_TA_ITP_CURRENT = 11'h04E, A_TA_LIST_INIT = 11'h051, A_TA_NEXT_OPB = 11'h04D, A_TA_NEXT_OPB_INIT = 11'h059,
 		A_FB_R_SOF1 = 11'h014, A_FB_R_SOF2 = 11'h015, A_FB_R_SIZE = 11'h017, A_FB_W_SOF1 = 11'h018,
 		A_FB_W_CTRL = 11'h012, A_FB_W_LINESTRIDE = 11'h013, A_FB_X_CLIP = 11'h01A, A_FB_Y_CLIP = 11'h01B,
-		A_REGION_BASE = 11'h00B, A_FPU_PARAM_CFG = 11'h01F, A_ISP_FEED_CFG = 11'h026;
+		A_REGION_BASE = 11'h00B, A_FPU_PARAM_CFG = 11'h01F, A_ISP_FEED_CFG = 11'h026, A_FOG_COL_RAM = 11'h02C,
+		A_FOG_DENSITY = 11'h02E;
 	// Who sorts a picture's translucent polygons (Flycast's getRegionSettings): with the short region entries
 	// (FPU_PARAM_CFG bit 21 clear) ISP_FEED_CFG bit 0, else bit 29 of the region array's first entry that has a list
 	// (the first may be a dummy with none). Set: the game sends them in drawing order and the core must not sort
@@ -156,6 +157,12 @@ module holly_pvr
 	logic [9:0]  pal_waddr;
 	logic [31:0] pal_wdata;
 	logic        plw_we;                // the CPU's write, into the palette as the CPU has it
+	logic        flw_we;                // and into the fog's (FOG_TABLE 0..127, FOG_COL_RAM 128, FOG_DENSITY 129)
+	logic [7:0]  flw_addr;
+	logic [23:0] flw_data;
+	logic        fog_we;                // to the tile core's, with the palette
+	logic [7:0]  fog_waddr;
+	logic [23:0] fog_wdata;
 	logic [9:0]  plw_addr;
 	logic [31:0] plw_data;
 	logic [1:0]  pal_ctrl_r;
@@ -171,6 +178,7 @@ module holly_pvr
 		startrender <= 1'b0;
 		list_init <= 1'b0;
 		plw_we <= 1'b0;
+		flw_we <= 1'b0;
 		rd_pend <= 1'b0;
 		store_q <= store[ri];
 		if (r_req && r_we)
@@ -209,6 +217,11 @@ module holly_pvr
 			if (ri[10])                                     // the palette, 0x1000-0x1FFF
 			begin
 				plw_we <= 1'b1; plw_addr <= ri[9:0]; plw_data <= r_wdata;
+			end
+			if (ri[10:7] == 4'b0001 || ri == A_FOG_COL_RAM || ri == A_FOG_DENSITY)   // FOG_TABLE 0x200-0x3FC
+			begin
+				flw_we <= 1'b1; flw_addr <= ri[10:7] == 4'b0001 ? {1'b0, ri[6:0]} : {7'b1000000, ri == A_FOG_DENSITY};
+				flw_data <= ri == A_FOG_COL_RAM ? r_wdata[23:0] : {8'd0, r_wdata[15:0]};
 			end
 		end
 		else if (r_req)
@@ -271,7 +284,7 @@ module holly_pvr
 		: {1'b0, spg_load[9:0]} + 11'd1;
 	logic [9:0]  nxt, dvb;
 	// The elastic vblank (an OSD option from 2026-12-09, always on since 12-10: the owner played with it on in the
-	// slow games and the full-speed ones and found only the gain; `elastic` is low at the top level only for the gun games and the games whose header has bit 4: Metal Slug 6 and Dirty Pigskin). The games write STARTRENDER in their vblank-in interrupt, for
+	// slow games and the full-speed ones and found only the gain; `elastic` is low at the top level when the OSD says Off, and in Auto for the games whose header has bit 4: Metal Slug 6, Dirty Pigskin, NeoGeo Battle Coliseum and Extreme Hunting; the other gun games have it since 2026-12-19). The games write STARTRENDER in their vblank-in interrupt, for
 	// the scene whose lists were complete by then (Dolphin Blue's register log): a scene that takes the CPU 1.4 fields
 	// is complete 0.4 fields after a vblank, and the game idles 0.6 fields to the next one, so 1.01 fields of work
 	// cost 2. With the option the vblank-in interrupt (and a vblank-out due behind it) waits while a scene is being
@@ -959,6 +972,10 @@ module holly_pvr
 	(* ramstyle = "M10K, no_rw_check" *) logic [31:0] pal_live [0:1023];
 	(* ramstyle = "M10K, no_rw_check" *) logic [31:0] pal_pend [0:1023];
 	logic [31:0] pl_q, pp_q;
+	// The fog's registers likewise (FOG_TABLE, FOG_COL_RAM, FOG_DENSITY: 130 entries), in the palette's first clocks
+	(* ramstyle = "M10K, no_rw_check" *) logic [23:0] fog_live [0:255];
+	(* ramstyle = "M10K, no_rw_check" *) logic [23:0] fog_pend [0:255];
+	logic [23:0] fl_q, fp_q;
 	logic [10:0] pc_i, pp_i;
 	logic [9:0]  pc_a, pp_a;
 	logic        pc_owed, pc_run, pc_v, pp_run, pp_v;
@@ -974,6 +991,10 @@ module holly_pvr
 		pp_q <= pal_live[pp_i[9:0]];
 		if (pp_v) pal_pend[pp_a] <= pp_q;
 		pl_q <= pal_pend[pc_i[9:0]];
+		if (flw_we) fog_live[flw_addr] <= flw_data;
+		fp_q <= fog_live[pp_i[7:0]];
+		if (pp_v && pp_a < 10'd130) fog_pend[pp_a[7:0]] <= fp_q;
+		fl_q <= fog_pend[pc_i[7:0]];
 	end
 	always_ff @(posedge clk)
 	begin
@@ -987,6 +1008,7 @@ module holly_pvr
 		if (startrender) begin pp_run <= 1'b1; pp_i <= 11'd0; pal_ctrl_s <= pal_ctrl; end
 		// a picture handed over: pal_pend into the tile core's palette
 		pal_we <= pc_v; pal_waddr <= pc_a; pal_wdata <= pl_q;
+		fog_we <= pc_v && pc_a < 10'd130; fog_waddr <= pc_a[7:0]; fog_wdata <= fl_q;
 		pc_v <= pc_run && !pc_i[10]; pc_a <= pc_i[9:0];
 		if (snap_req || (startrender && pc_run)) pc_owed <= 1'b1;
 		if (pc_run)
@@ -1024,7 +1046,7 @@ module holly_pvr
 		.clk, .rst, .start(c_start), .field(c_field), .hdr_base(sb24), .bg_argb(bg_argb),
 		.bg_depth(bg_depth), .presort(presort_b[dbuf]), .busy(c_busy),
 		.lm_req, .lm_addr, .lm_len, .lm_ack, .lm_valid, .lm_data(m_rdata),
-		.pal_ctrl(pal_ctrl_r), .pal_we, .pal_waddr, .pal_wdata,
+		.pal_ctrl(pal_ctrl_r), .pal_we, .pal_waddr, .pal_wdata, .fog_we, .fog_waddr, .fog_wdata,
 		.tx_req, .tx_addr, .tx_beats, .tx_ack, .tx_valid, .tx_data(m_rdata),
 		.fb_valid, .fb_ready, .fb_x, .fb_y, .fb_rgb, .fb_a
 	);

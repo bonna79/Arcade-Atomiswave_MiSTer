@@ -14,6 +14,10 @@ module holly_g2dma
 (
 	input  logic        clk,
 	input  logic        rst,
+`ifdef AW_DBGG2
+	input  logic        slow,           // a debug build's switch (AW_DBGG2): 240 system clocks a 32 bytes (10.8 MB/s,
+	                                    // about SEGA's 11.3 MB/s for AICA DMA) instead of Flycast's 52
+`endif
 	input  logic        start,          // holly_sb ad_start
 	input  logic [31:0] adstag,
 	input  logic [31:0] adstar,
@@ -39,7 +43,11 @@ module holly_g2dma
 	logic [63:0] buf_m [0:15];
 	logic        s_hit, d_hit;
 	logic [25:0] s_w, d_w;
+`ifdef AW_DBGG2
+	logic [27:0] bus_t;
+`else
 	logic [25:0] bus_t;                 // system clocks the G2 bus still takes (52 a 32 bytes)
+`endif
 
 	wire rd_take = m_rd && !m_busy;
 	wire wr_take = m_we && !m_busy;
@@ -65,7 +73,12 @@ module holly_g2dma
 					src <= addir ? adstag[28:0] : adstar[28:0];
 					dst <= addir ? adstar[28:0] : adstag[28:0];
 					left <= {3'b0, adlen[24:5], 2'd0};
+`ifdef AW_DBGG2
+					bus_t <= slow ? {adlen[24:5], 8'd0} - {4'd0, adlen[24:5], 4'd0}
+					              : {adlen[24:5], 5'd0} + {1'b0, adlen[24:5], 4'd0} + {3'b0, adlen[24:5], 2'd0};
+`else
 					bus_t <= {adlen[24:5], 5'd0} + {1'b0, adlen[24:5], 4'd0} + {3'b0, adlen[24:5], 2'd0};
+`endif
 					st <= S_GO;
 				end
 			S_GO:

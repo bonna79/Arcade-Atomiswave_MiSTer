@@ -39,6 +39,8 @@ int main(int argc, char **argv)
         v.lfoState = rnd() & 255;
         v.lfoCounter = 1 + rnd() % v.lfoStart;
         v.lfoRecompute();
+        const int as = rnd() & 3, fs = rnd() & 3;
+        top->aeg_st = as; top->feg_st = fs;
         const int op = rnd() % 3;
         top->lfo_cnt = v.lfoCounter; top->lfo_st = v.lfoState; top->lfo_reload = op == 1; top->lfo_step = op == 2;
         if (op == 1) { v.updateLFO(); reloads++; }
@@ -52,7 +54,10 @@ int main(int argc, char **argv)
             && top->att_r == (uint32_t)v.DRAtt && top->att_d == (uint32_t)v.DSPAtt && top->isel == (uint32_t)v.ISEL
             && top->n_lfo_cnt == v.lfoCounter && top->n_lfo_st == v.lfoState && top->alfo == (uint32_t)v.alfo
             && top->plfo == (uint32_t)v.plfoStep;
+        const uint32_t ar[4] = {v.attackRate, v.d1Rate, v.d2Rate, v.relRate};
+        ok = ok && top->aeg_r == ar[as];
         if (v.fegActive) {
+            ok = ok && top->feg_r == v.fegRate[fs];
             ok = ok && ((int32_t)(top->q << 19) >> 19) == v.q;
             for (int j = 0; j < 4; j++) ok = ok && top->feg_rate[j] == v.fegRate[j];
         }

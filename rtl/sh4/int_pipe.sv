@@ -131,7 +131,8 @@ localparam logic [2:0] EXC_IFETCH     = 3'd3; //instruction-port fault
 localparam logic [2:0] EXC_DATA       = 3'd4; //data-port fault
 localparam logic [2:0] EXC_ADDRESS    = 3'd5; //misaligned word or longword
 
-(* direct_enable *) wire cen = i_CEN; //architectural edge enable; binds to DFF CE
+wire cen = i_CEN;   // (no direct_enable: i_CEN is 1 in the core and every bench, and as a kept enable net it made every
+                    // conditional load a feedback LUT, 2026-12-19, room; the architectural edge enable)
 
 ///////////////////////////////////////////////////////////
 //////  Architectural State

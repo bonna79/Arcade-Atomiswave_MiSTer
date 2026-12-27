@@ -95,6 +95,7 @@ localparam CONF_STR = {
 	"D1O[3],480i fields,Normal,Swapped;",
 	"D1O[6],480i flicker filter,On,Off;",
 	"O[14],Flip screen,Off,On;",
+	"O[20:19],Elastic vblank,Auto,On,Off;",
 `ifndef MISTER_DEBUG_NOHDMI
 	"O[4],HDMI deinterlace,Weave,Bob;",
 `endif
@@ -113,7 +114,6 @@ localparam CONF_STR = {
 	"P1-,is raised (no voltage) so it;",
 	"P1-,should not harm the MiSTer.;",
 	"P1-,Use it at your own risk.;",
-	"H4O[20:19],Elastic vblank,Auto,On,Off;",
 	"-;",
 	"O[10],Autosave NVRAM,On,Off;",
 	"T[11],Save NVRAM;",
@@ -123,8 +123,8 @@ localparam CONF_STR = {
 	"H2O[46:45],Crosshair,Off,P1,P2,P1+P2;",
 	"H3O[48:47],P1 stick,Auto,Aim,D-pad;",
 	"H3O[50:49],P2 stick,Auto,Aim,D-pad;",
-	"H3O[52:51],Mouse aims,P1,P2,Off;",
-	"H3-;",
+	"H4O[52:51],Mouse aims,P1,P2,Off;",
+	"H4-;",
 `ifndef MISTER_DEBUG_NOHDMI
 	"O[122:121],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
 	"O[34:32],Scale,Normal,V-Integer,HV-Integer,Narrower HV-Integer,HV-Integer+;",
@@ -174,6 +174,8 @@ wire  [24:0] ps2_mouse;
 wire   [7:0] hdr_flags;         // the game's header (tools/aw_rom/mkmra.py): bit 0 a light-gun game
 wire         gun_game;          // a light-gun game is loaded: its OSD lines, its inputs (below)
 wire         pdl_game, whl_game; // a paddle game, a driving game: their controllers' analogue axes (below)
+wire         trk_game;          // a trackball game (Sega Bass Fishing Challenge): its mice's motion (aw_track.sv)
+wire         tch_game;          // a touch-panel game (Victory Furlong): player 1's aim is the touch (aw_touch.sv)
 wire         no_elastic;        // a game that runs slower with the elastic vblank (the header's bit 4, mkmra.py)
 
 wire         ioctl_upload;
@@ -183,7 +185,9 @@ reg          nv_req = 1'b0;
 localparam [7:0] NV_INDEX = 8'd4;     // the backup SRAM: the MRA's <nvram index="4" size="131072"/>
 reg        pm_info_req = 1'b0;   // the speed monitor's message (SPEED MONITOR, below)
 reg  [7:0] pm_info = 8'd1;
-hps_io #(.CONF_STR(CONF_STR)) hps_io
+// (the menu text from a block RAM, the framework's own option: its byte a clock after the count, which the HPS's
+// strobes are far apart for; 2026-12-19, room: was a mux over the whole string)
+hps_io #(.CONF_STR(CONF_STR), .CONF_STR_BRAM(1)) hps_io
 (
 	.clk_sys(clk_sys),
 	.HPS_BUS(HPS_BUS),
@@ -191,9 +195,9 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 
 	.buttons(buttons),
 	.status(status),
-	.status_menumask({11'd0, gun_game, ~(gun_game | pdl_game), ~gun_game, status[2], direct_video}),
+	.status_menumask({11'd0, ~(gun_game | pdl_game | trk_game | tch_game), ~(gun_game | pdl_game | tch_game), ~gun_game, status[2], direct_video}),
 	// 1: 240p chosen, the 480i lines greyed out; 2: not a gun game, the crosshair's line hidden; 3: neither a gun nor
-	// a paddle game, the aim's lines hidden; 4: a gun game, the elastic vblank's line hidden (always off there)
+	// a paddle game, the aim's lines hidden
 	.info_req(pm_info_req),
 	.info(pm_info),
 	.forced_scandoubler(forced_scandoubler),
@@ -241,10 +245,15 @@ end
 assign gun_game = loaded && hdr_flags[0];
 assign pdl_game = loaded && hdr_flags[2:1] == 2'd1;
 assign whl_game = loaded && hdr_flags[2:1] == 2'd2;
+assign trk_game = loaded && hdr_flags[2:1] == 2'd3;
+assign tch_game = loaded && hdr_flags[6];
 assign no_elastic = loaded && hdr_flags[4];
-// the OSD's Elastic vblank (status 20:19, 2026-12-17, asked for by a player): Auto as the game's header says (off in Metal
-// Slug 6 and Dirty Pigskin Football), On, Off; never in the gun games (their guns' timing follows the vblank)
-wire         elastic = ~gun_game & ((status[20:19] == 2'd0) ? ~no_elastic : (status[20:19] == 2'd1));
+// the OSD's Elastic vblank (status 20:19, 2026-12-17, asked for by a player; the line after Flip screen since
+// 2026-12-19, the owner's order): Auto as the game's header says (off in Metal Slug 6, Dirty Pigskin Football, NeoGeo
+// Battle Coliseum and Extreme Hunting), On, Off; in the gun games too since 2026-12-19 (off there before, as a
+// precaution never measured: Ranger Mission and Extreme Hunting 2 drew every second vblank with the CPU just over a
+// field; Extreme Hunting's gun does not work with it, the owner's test of build 20261219a: its header has bit 4)
+wire         elastic = (status[20:19] == 2'd0) ? ~no_elastic : (status[20:19] == 2'd1);
 
 // The backup SRAM to and from the SD card (as the owner's PGM2 and Atari GX2 cores): a game's load clears it first (the
 // last game's must not stay), Main_MiSTer then sends the saved file if there is one (index 4); the core asks it to
@@ -283,6 +292,20 @@ begin
 	hold <= hold_why | (hold_n != 12'd0) | ccb_s[1];
 	hold_ld <= hold_why | (hold_n != 12'd0) | ccb_s[1];
 end
+// The DDR3 side (the arbiter, the scan-out, aw_nvram.sv) is held with the MiSTer's own reset, RESET, and 1,024 clocks
+// after it (2026-12-20, from another build of this core). Main_MiSTer keeps the FPGA's DDR3 ports in reset while it
+// loads a core and opens them after the configuration, with RESET up until then. Released by the PLL's lock alone, the
+// scan-out's first read could go out before the ports were open: lost, with the arbiter waiting for its data for ever
+// and every write behind it (no header read, a game that never starts; a second load runs). hold outlasts it (4,096).
+(* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] rst_sys_s = 2'b11;
+reg  [9:0] rst_mem_n = 10'h3FF;
+reg        rst_mem = 1'b1;
+always @(posedge clk_sys)
+begin
+	rst_sys_s <= {rst_sys_s[0], RESET};
+	rst_mem_n <= (rst_sys_s[1] | ~pll_locked) ? 10'h3FF : (rst_mem_n != 10'd0) ? rst_mem_n - 10'd1 : 10'd0;
+	rst_mem <= rst_sys_s[1] | ~pll_locked | (rst_mem_n != 10'd0);
+end
 
 ///////////////////////   INPUT   ///////////////////////
 
@@ -314,9 +337,25 @@ endfunction
 function automatic [15:0] whlpad(input [15:0] p);
 	whlpad = {p[15:2], 2'b00};
 endfunction
-assign pad[0] = (gun_game ? gunpad(awpad(joystick_0), gun_pump[0]) : whl_game ? whlpad(awpad(joystick_0)) : awpad(joystick_0))
-              | ((svc_n != 25'd0) ? 16'h4000 : 16'h0000);
-assign pad[1] = gun_game ? gunpad(awpad(joystick_1), gun_pump[1]) : whl_game ? whlpad(awpad(joystick_1)) : awpad(joystick_1);
+// A trackball game: the mouse's left and right buttons are buttons 1 and 2 of the player it moves (Rotate Left / Right
+// in Sega Bass Fishing Challenge), so a mouse alone plays
+// Its cabinet has a trackball and four buttons and no stick: the d-pad and the sticks roll the trackball (aw_track.sv)
+// and are not the controller's directions; buttons 3 and 4 are its left and right point (Change spot). The game takes
+// any controller input in its menus as the choice made (Flycast: UP, DOWN, LEFT, RIGHT, BTN0, BTN1 all chose the first
+// option), and moves their cursor by the trackball only (the owner's report, 2026-12-23: the stick chose at once).
+function automatic [15:0] trkpad(input [15:0] p);
+	trkpad = {p[15:11], 1'b0, p[9:8], p[10], p[0], 2'b00, p[3:1], 1'b0};
+endfunction
+wire  [1:0] trk_btn [0:1];
+assign trk_btn[0] = (trk_game && status[52:51] == 2'd0) ? ps2_mouse[1:0] : 2'b00;
+assign trk_btn[1] = (trk_game && status[52:51] == 2'd1) ? ps2_mouse[1:0] : 2'b00;
+// A touch-panel game: button 1 is the touch (aw_touch.sv), and nothing on the controller
+assign pad[0] = (gun_game ? gunpad(awpad(joystick_0), gun_pump[0]) : whl_game ? whlpad(awpad(joystick_0))
+                : tch_game ? (awpad(joystick_0) & ~16'h0004) : trk_game ? trkpad(awpad(joystick_0)) : awpad(joystick_0))
+              | {13'd0, trk_btn[0][0], trk_btn[0][1], 1'b0} | ((svc_n != 25'd0) ? 16'h4000 : 16'h0000);
+assign pad[1] = (gun_game ? gunpad(awpad(joystick_1), gun_pump[1]) : whl_game ? whlpad(awpad(joystick_1))
+                : trk_game ? trkpad(awpad(joystick_1)) : awpad(joystick_1))
+              | {13'd0, trk_btn[1][0], trk_btn[1][1], 1'b0};
 assign pad[2] = awpad(joystick_2);
 assign pad[3] = awpad(joystick_3);
 wire  [3:0] coin = {joystick_3[10], joystick_2[10], joystick_1[10], joystick_0[10]};
@@ -325,6 +364,7 @@ wire  [3:0] coin = {joystick_3[10], joystick_2[10], joystick_1[10], joystick_0[1
 //     (its position), the d-pad (four steps a field) or the mouse
 //   the driving games: the wheel, the accelerator, the brake, 0x80. The wheel is the stick's X, or all the way while
 //     the d-pad is held; the pedals are buttons 2 and 3, all the way down
+//   Sega Bass Fishing Challenge: its trackballs' motion, {Y, X} (aw_track.sv: the mouse and the left stick)
 wire [15:0] pdl_pos [0:1];
 function automatic [7:0] ainv(input [7:0] v);
 	ainv = (v == 8'd0) ? 8'hFF : 8'd0 - v;
@@ -338,9 +378,11 @@ function automatic [31:0] whl_axis(input [31:0] j, input [15:0] a);
 	end
 endfunction
 wire [31:0] pad_axis [0:1];
-assign pad_axis[0] = whl_game ? whl_axis(joystick_0, joystick_l_analog_0)
+wire [31:0] trk_xy [0:1];
+wire  [1:0] trk_take;
+assign pad_axis[0] = trk_game ? trk_xy[0] : whl_game ? whl_axis(joystick_0, joystick_l_analog_0)
                               : {pdl_pos[0][15:8], pdl_pos[0][7:0], pdl_pos[0][15:8], ainv(pdl_pos[0][7:0])};
-assign pad_axis[1] = whl_game ? whl_axis(joystick_1, joystick_l_analog_1)
+assign pad_axis[1] = trk_game ? trk_xy[1] : whl_game ? whl_axis(joystick_1, joystick_l_analog_1)
                               : {pdl_pos[1][15:8], pdl_pos[1][7:0], pdl_pos[1][15:8], ainv(pdl_pos[1][7:0])};
 
 ///////////////////////   THE MACHINE   ///////////////////////
@@ -371,8 +413,8 @@ wire signed [15:0] audio_l, audio_r;
 `endif
 aw_sys #(.PCLK_NUM(17), .PCLK_DEN(25), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
-	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(~pll_locked), .rst(hold), .rst_ld(hold_ld), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
-	.pad(pad), .pad_present(4'b0011), .coin(coin), .gun_aim(gun_aim), .gun_trig(gun_trig), .pad_axis(pad_axis), .hdr_flags(hdr_flags),
+	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(rst_mem), .rst(hold), .rst_ld(hold_ld), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
+	.pad(pad), .pad_present(4'b0011), .coin(coin), .gun_aim(gun_aim), .gun_trig(gun_trig), .pad_axis(pad_axis), .trk_take(trk_take), .tch_pos(pdl_pos[0]), .tch_on(gun_trig[0]), .hdr_flags(hdr_flags),
 	.p240(status[2]), .swap(status[3]), .filt(~status[6]), .flip(status[14]), .elastic(elastic), .ta_late(`AW_TA_LATE), .ddr_wovr(`AW_DDR_WOVR), .spg_fast(1'b0), .l2_dis(1'b0),
 	.ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb,
 	.audio_l, .audio_r,
@@ -395,17 +437,24 @@ assign AUDIO_R = audio_r;
 
 // (status bits 5 and 7 were the diagnostic overlay and the second-level cache's switch, taken out 2026-11-29 for the
 // room they took: the debug builds' register log, AW_DBGLOG, shows what the overlay did)
-// the guns' crosshairs (OSD) over the picture
+// the guns' crosshairs (OSD) over the picture; in the touch-panel game player 1's, always (the pointer)
 wire [23:0] gun_rgb;
 aw_guns u_guns
 (
-	.clk(clk_sys), .rst(hold | ~(gun_game | pdl_game)), .fast(pdl_game), .pos0(pdl_pos[0]), .pos1(pdl_pos[1]),
+	.clk(clk_sys), .rst(hold | ~(gun_game | pdl_game | tch_game)), .fast(pdl_game), .pos0(pdl_pos[0]), .pos1(pdl_pos[1]),
 	.joy0(joystick_0), .joy1(joystick_1), .ana0(joystick_l_analog_0), .ana1(joystick_l_analog_1), .mouse(ps2_mouse),
 	.mode0(status[48:47]), .mode1(status[50:49]), .ms_who(status[52:51]), .flip(status[14]),
 	.aim0(gun_aim[0]), .aim1(gun_aim[1]), .trig(gun_trig), .pump(gun_pump),
-	.show(gun_game ? status[46:45] : 2'b00), .ce(ce_pix), .hblank(hblank), .vblank(vblank), .rgb_in(rgb), .rgb_out(gun_rgb)
+	.show(gun_game ? status[46:45] : tch_game ? 2'b01 : 2'b00), .ce(ce_pix), .hblank(hblank), .vblank(vblank), .rgb_in(rgb), .rgb_out(gun_rgb)
 );
 wire [23:0] ovl_rgb = hold ? 24'd0 : gun_rgb;
+// a trackball game's two trackballs
+aw_track u_track
+(
+	.clk(clk_sys), .rst(hold | ~trk_game), .ana0(joystick_l_analog_0), .ana1(joystick_l_analog_1),
+	.dp0(joystick_0[3:0]), .dp1(joystick_1[3:0]), .mouse(ps2_mouse),
+	.ms_who(status[52:51]), .vblank(vblank), .take(trk_take), .xy0(trk_xy[0]), .xy1(trk_xy[1])
+);
 
 wire        vga_de_mix;
 assign CLK_VIDEO = clk_sys;

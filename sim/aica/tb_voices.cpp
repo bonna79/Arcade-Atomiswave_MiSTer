@@ -173,14 +173,20 @@ int main(int argc, char **argv)
             for (int i = 0; i < 64; i++) le0[i] = model.v[i].loopEnds;
             model.step(ml, mr, ms);
             if (hwRules) { v[0] = (uint32_t)ml; v[1] = (uint32_t)mr; for (int i = 0; i < 16; i++) v[2 + i] = (uint32_t)ms[i]; }
-            bool ok = (uint32_t)top->mixl == v[0] && (uint32_t)top->mixr == v[1];
-            for (int i = 0; i < 16; i++) ok = ok && (uint32_t)top->mixs[i] == v[2 + i];
+            // the sends, read through the DSP's port (20 bits, a clock after the address; its bank flag a clock after
+            // done; run_voices.sh builds with AW_DSP, without which there are none)
+            uint32_t sends[16];
+            const uint32_t mxl = top->mixl, mxr = top->mixr;
+            tick();
+            for (int i = 0; i < 16; i++) { top->ms_ra = i; tick(); sends[i] = top->ms_rd; }
+            bool ok = mxl == v[0] && mxr == v[1];
+            for (int i = 0; i < 16; i++) ok = ok && sends[i] == (v[2 + i] & 0xFFFFF);
             if (!ok) {
                 if (bad < 8) {
-                    printf(hwRules ? "sample %u: engine %d %d, model %d %d;" : "sample %u: engine %d %d, Flycast %d %d;", sample, (int32_t)top->mixl, (int32_t)top->mixr,
+                    printf(hwRules ? "sample %u: engine %d %d, model %d %d;" : "sample %u: engine %d %d, Flycast %d %d;", sample, (int32_t)mxl, (int32_t)mxr,
                            (int32_t)v[0], (int32_t)v[1]);
                     for (int i = 0; i < 16; i++)
-                        if ((uint32_t)top->mixs[i] != v[2 + i]) printf(" MIXS%d %d/%d", i, (int32_t)top->mixs[i], (int32_t)v[2 + i]);
+                        if (sends[i] != (v[2 + i] & 0xFFFFF)) printf(" MIXS%d %05X/%05X", i, sends[i], v[2 + i] & 0xFFFFF);
                     printf("\n");
                 }
                 bad++;

@@ -29,7 +29,7 @@ module aw_sys
 	input  logic        clk_cpu,
 	input  logic [7:0]  pclk_num,       // (PCLK_RT) changes only while rst holds the machine
 	input  logic        clk,
-	input  logic        rst_mem,        // the DDR3 arbiter (power-on only: the loader writes through it)
+	input  logic        rst_mem,        // the DDR3 arbiter and the scan-out (the MiSTer's own reset, not the machine's: the loader writes through it)
 	input  logic        rst_ld,         // = rst, from a register of its own: the loader's bus request (m_rd/m_we[12]) hangs on it
 	input  logic        rst,            // the whole machine, held while the game image loads; after it the image's header
 	                                    // is read (key, cartridge size) and then the machine starts
@@ -39,11 +39,19 @@ module aw_sys
 	input  logic [3:0]  pad_present,
 	input  logic [18:0] gun_aim [0:1],  // the light guns (aw_guns.sv): { y of 480, x of 640 }
 	input  logic [1:0]  gun_trig,
-	input  logic [31:0] pad_axis [0:1], // an analogue game's axes 2 to 5 (holly_maple.sv), players 1 and 2
+	input  logic [31:0] pad_axis [0:1], // an analogue game's axes 2 to 5 (holly_maple.sv), players 1 and 2; a trackball
+	                                    // game's motion, {Y, X} (aw_track.sv)
+	output logic [1:0]  trk_take,       // a trackball game read the player's motion (aw_track.sv)
+	input  logic [15:0] tch_pos,        // a touch game's touch (aw_touch.sv): player 1's position, { vy, vx } of 256
+	input  logic        tch_on,         //   across the picture (aw_guns.sv), and whether it touches
 	output logic [7:0]  hdr_flags,      // the header's fourth word: bit 0 a light-gun game (guns on Maple buses 2 and 3),
-	                                    // bits 2:1 an analogue game (1 paddles, 2 a wheel: controllers on buses 2 and 3),
+	                                    // bits 2:1 an analogue game (1 paddles, 2 a wheel: controllers on buses 2 and 3;
+	                                    // 3 trackballs: mice on buses 2 and 3),
 	                                    // bit 3 a gun game whose library takes its 15 kHz gun table (holly_pvr.sv),
-	                                    // bit 4 a game that runs slower with the elastic vblank (Atomiswave.sv: off)
+	                                    // bit 4 a game that runs slower with the elastic vblank (Atomiswave.sv: off),
+	                                    // bit 5 Sega Clay Challenge's gun tables (holly_pvr.sv), bit 6 a touch-panel
+	                                    // game (Victory Furlong: its panel on the CPU's serial port, aw_touch.sv);
+	                                    // bit 7 a debug build's slow G2 bus (holly_g2dma.sv, AW_DBGG2), else unused
 	input  logic [3:0]  coin,
 
 	input  logic        p240,
@@ -151,13 +159,17 @@ module aw_sys
 	logic [15:0] pdtra_cpu, pdtra_in_cpu;
 	logic        ret_valid;
 	logic [31:0] ret_pc;
+	logic        scif_rx_v;             // the touch panel's characters, on the CPU's clock (aw_touch.sv)
+	logic [7:0]  scif_rx_d;
+	aw_touch u_touch (.clk, .rst(rst_core || !hdr_flags[6]), .pos(tch_pos), .touch(tch_on), .flip, .vblank,
+		.clk_cpu, .rx_valid(scif_rx_v), .rx_data(scif_rx_d));
 	sh4_cpu #(.RESET_PC(32'hA000_0000), .BIG_ENDIAN(1'b0)) u_cpu (
 		.i_RST_n(rst_cpu_n), .i_CLK(clk_cpu), .i_CEN(1'b1), .I_BUS(CC),
 		.i_PCLK_TICK(pclk_tick), .i_IRL(irl_cpu),
 		.o_DMAC_SAR2(sar2_cpu), .o_DMAC_DMATCR2(dmatcr2_cpu), .o_DMAC_CHCR2(chcr2_cpu), .o_DMAC_DMAOR(dmaor_cpu),
 		.i_CH2_DONE(ch2_done_cpu), .i_CH2_LEN(ch2_len_cpu),
 		.i_PDTRA_IN(pdtra_in_cpu), .o_PDTRA(pdtra_cpu), .o_PCTRA(),
-		.o_SCIF_TX_VALID(), .o_SCIF_TX_DATA(),
+		.o_SCIF_TX_VALID(), .o_SCIF_TX_DATA(), .i_SCIF_RX_VALID(scif_rx_v), .i_SCIF_RX_DATA(scif_rx_d),
 		.dbg_o_RETIRE_VALID(ret_valid), .dbg_o_RETIRE_PC(ret_pc), .dbg_o_EXC_VALID(exc_v), .dbg_o_EXC_CAUSE(), .dbg_o_EXC_PC(exc_pc),
 		.dbg_o_EXPEVT(exc_ev), .dbg_o_EXC_ACCESS_ADDR(exc_aa), .dbg_o_FILL(fill_ev)
 	);
@@ -239,6 +251,7 @@ module aw_sys
 	logic [2:0]  rdev;
 	always_ff @(posedge clk) for (int k = 0; k < 7; k++) if (r_req[k]) rdev <= 3'(k);
 	assign r_ack = |ack;
+	logic [63:0] aica_dbg;              // the AICA's state (aica_top dbg; a debug build samples the ARM's from it)
 `ifdef AW_DBGLOG
 	// at each vertical blank the CPU side's counters (its clocks, instructions retired, the second-level cache's
 	// events) are taken over and logged as seven records at addresses FFFF01 to FFFF07, written as writes
@@ -318,12 +331,19 @@ module aw_sys
 	logic [15:0] pcs_n;
 	logic        pcs_due;
 	wire         pcs_st = pcs_due && !r_ack && !dl_st;
+	// and as often, half way between, the sound CPU's: FFFF21 {ARMRST, FIQ, a request, a fetch, the memory engine's
+	// state, the address} (aica_top dbg)
+	logic        arms_due;
+	wire         arms_st = arms_due && !r_ack && !dl_st && !pcs_st;
+	wire  [31:0] arms_d = {aica_dbg[59], aica_dbg[44], aica_dbg[47], aica_dbg[46], aica_dbg[55:52], aica_dbg[39:16]};
 	always_ff @(posedge clk)
 	begin
 		pcs_n <= (pcs_n == 16'd42187) ? 16'd0 : pcs_n + 16'd1;
 		if (pcs_n == 16'd0) pcs_due <= 1'b1;
 		else if (pcs_st) pcs_due <= 1'b0;
-		if (rst_core) pcs_due <= 1'b0;
+		if (pcs_n == 16'd21093) arms_due <= 1'b1;
+		else if (arms_st) arms_due <= 1'b0;
+		if (rst_core) begin pcs_due <= 1'b0; arms_due <= 1'b0; end
 	end
 	// FFFF11..FFFF14: the renderer's state word (holly_pvr dbg, high first), FFFF15: the texture copy's (vram_snap dbg)
 	wire  [31:0] dl_d = (dsx == 5'd8) ? dn_smp : (dsx == 5'd9) ? dn_pass : (dsx == 5'd22) ? dn_aacc :
@@ -338,9 +358,9 @@ module aw_sys
 		.ev_addr(audio_tick ? 24'hA0D10 : {19'h7FFF8, dsx}),
 		.ev_data(audio_tick ? {audio_l, audio_r} : dl_d),
 `else
-	dbg_log u_dbglog (.clk, .rst(rst_core), .ev(r_ack || dl_st || pcs_st), .ev_we(r_ack ? r_we : 1'b1),
-		.ev_addr(r_ack ? r_addr[23:0] : dl_st ? {19'h7FFF8, dsx} : 24'hFFFF20),
-		.ev_data(r_ack ? (r_we ? r_wdata : r_rdata) : dl_st ? dl_d : pc_s2),
+	dbg_log u_dbglog (.clk, .rst(rst_core), .ev(r_ack || dl_st || pcs_st || arms_st), .ev_we(r_ack ? r_we : 1'b1),
+		.ev_addr(r_ack ? r_addr[23:0] : dl_st ? {19'h7FFF8, dsx} : pcs_st ? 24'hFFFF20 : 24'hFFFF21),
+		.ev_data(r_ack ? (r_we ? r_wdata : r_rdata) : dl_st ? dl_d : pcs_st ? pc_s2 : arms_d),
 `endif
 		.vblank, .m_rd(m_rd[15]), .m_we(m_we[15]), .m_addr(m_addr[15]), .m_burst(m_burst[15]), .m_wdata(m_wdata[15]),
 		.m_be(m_be[15]), .m_busy(m_busy[15]));
@@ -453,7 +473,6 @@ module aw_sys
 	);
 
 	// the AICA
-	logic [63:0] aica_dbg;
 `ifdef AW_SND_SDRAM
 	logic        sn_vreq, sn_vbyte, sn_vack, sn_areq, sn_awe, sn_an4, sn_aack;
 	logic [20:0] sn_vaddr;
@@ -498,6 +517,10 @@ module aw_sys
 	// an analogue game's axes come from controllers of their own on buses 2 and 3, player 1's and player 2's (the same)
 	wire        ana = hdr_flags[2:1] != 2'd0;
 	wire [3:0]  ana_bus = ana ? 4'b1100 : 4'b0000;
+	// a trackball game's (Sega Bass Fishing Challenge) are mice there, with the motion in pad_axis
+	wire [3:0]  mou_bus = (hdr_flags[2:1] == 2'd3) ? 4'b1100 : 4'b0000;
+	logic [3:0] mou_take;
+	assign trk_take = mou_take[3:2];
 	logic [15:0] mpad [0:3];
 	logic [31:0] maxis [0:3];
 	always_comb
@@ -509,11 +532,14 @@ module aw_sys
 	end
 	holly_maple u_maple (
 		.clk, .rst(rst_core), .start(md_start), .mdstar, .mmsel, .present(pad_present | gun_bus | ana_bus), .pad(mpad), .done(md_done),
-		.axis(maxis), .gun(gun_bus), .gun_trig({gun_trig, 2'b00}), .occ_set(lg_set), .occ_bus(lg_bus), .occ_end(lg_vbo),
+		.axis(maxis), .gun(gun_bus), .gun_trig({gun_trig, 2'b00}), .mouse(mou_bus), .mou_take, .occ_set(lg_set), .occ_bus(lg_bus), .occ_end(lg_vbo),
 		.m_rd(m_rd[10]), .m_we(m_we[10]), .m_addr(m_addr[10]), .m_burst(m_burst[10]), .m_wdata(m_wdata[10]),
 		.m_be(m_be[10]), .m_busy(m_busy[10]), .m_rvalid(m_rvalid[10]), .m_rdata(r_maple)
 	);
 	holly_g2dma u_g2 (
+`ifdef AW_DBGG2
+		.slow(hdr_flags[7]),               // a debug build's G2 bus time: the header's bit 7 (a test MRA's)
+`endif
 		.clk, .rst(rst_core), .start(ad_start), .adstag, .adstar, .adlen, .addir, .done(ad_done),
 		.m_rd(m_rd[11]), .m_we(m_we[11]), .m_addr(m_addr[11]), .m_burst(m_burst[11]), .m_wdata(m_wdata[11]),
 		.m_be(m_be[11]), .m_busy(m_busy[11]), .m_rvalid(m_rvalid[11]), .m_rdata(r_g2)

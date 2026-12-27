@@ -1228,3 +1228,27 @@ Measured (the 31 recordings end as before: 27 match, the same four stop; HS3's b
 0 differences), clocks against main before: Dolphin Blue -2.4%, Knights of Valour -2.5% (summon -1.8%), Block
 Pong-Pong -1.9%, The Rumble Fish -0.7%, The Rumble Fish 2 -0.7%, Demolish Fist -0.7%, Dirty Pigskin's play -0.3%, Metal Slug 6 -0.1 to -0.6%,
 the rest about 0.1% or less.
+
+## Speed work: two instructions a clock (dual issue), from bonna79's fork (2026-12-19)
+
+bonna79 wrote this in their fork (issue #6 of the public repository) and it was taken over commit by commit (each one's
+subject starts "From bonna79's fork"), with the trace bench run at each step.
+
+- **Fetch ahead** (step 0): the response to an even sequential fetch brings a pair, the slot serves the second
+  instruction the next clock, and the fetch fired in that clock asks for the next longword at once, so the front end
+  can bring two instructions a clock. The cache accepts a fetch while a held response is taken (`rsp_ready`), so the
+  fetch ahead costs the next fetch no clock. `AW_NO_FETCH_AHEAD` builds the old front end.
+- **The fold**: an aligned pair whose second instruction is MOV #imm,Rn, ADD #imm,Rn, MOV Rm,Rn or NOP rides the first
+  instruction's packet when the first is one of the listed ALU operations, compares or loads without an address
+  update: one issue slot for both. The second reads its source on the store-data port and writes on lane 1 (the
+  @Rm+ / @-Rn address-update lane, whose hazards and forwarding already exist). BT/S and BF/S fold their delay slot.
+  `AW_NO_FOLD` builds without it.
+- Both only with the fetch bus of its own (as the branch prediction, `BPRED`); HS3's own bench, with HS3's one bus,
+  builds without them. The trace bench checks a folded retire as two instructions and folds nothing at the
+  instruction a trace's interrupt follows, so the interrupt can come where the trace has it.
+- Two of the fork's timing changes for 115.7 MHz came with it: the fold's source read without the cache-hit terms,
+  and the fetch's read addresses decoded from the hit and the held halfwords side by side.
+
+bonna79's measurements (issue #6): CPU clocks in the trace bench Dolphin Blue -17%, Metal Slug 6 -2.2%, Fist of the
+North Star -1.9%, Demolish Fist -1.9%; on their board at 115.7 MHz Dolphin Blue's gameplay 33 -> 38 pictures a second on average.
+In the releases since 20261224.
