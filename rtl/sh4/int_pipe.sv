@@ -778,8 +778,10 @@ logic   [31:0]  fpscr_r;        //RM [1:0], flags, enables, cause, DN 18, PR 19,
 //SZ as the instruction in ID will have it (2026-12-22): an FSCHG on its way to WB turns it, and changes nothing else, so
 //the FMOVs behind one do not wait for it (they waited for its commit; Dolphin Blue's vertex loop has two FSCHGs in 30
 //instructions). Whatever drops the FSCHG drops them too. LDS ...,FPSCR and FRCHG are waited for as before.
-//(the packet carries fschg from ID, so that SZ is seven registers here and no opcode compare)
-wire            id_sz    = fpscr_r[20] ^ (idex.valid && idex.fschg) ^ (exma.valid && exma.fschg) ^ (mawb.valid && mawb.fschg);
+//(the packet carries fschg from ID)
+//In a register (2026-12-28; it was fpscr_r[20] and the three stages' XOR, on the longest path left at 130 MHz: which half
+//of a pair, its hazards, the issue). An FSCHG on its way from EX to FPSCR leaves it alone: it turns as one issues.
+logic           id_sz;
 wire            id_fop   = ifid.inst[15:12] == 4'hF;            //(not STS FPSCR, which reads SZ itself)
 
 //FPU arithmetic in the background (see "FPU arithmetic" below): one operation whose packet has left MA
@@ -1109,6 +1111,20 @@ always_ff @(posedge i_CLK) begin
                    (co && (ao !== fr_o_wa || dO !== fr_o_wd))))
         $fatal(1, "FPR write port differs from the commit-ordered form: inst=%04x", mawb.inst);
 end
+// synthesis translate_on
+
+wire            sz_base  = wb_fpscr_ld ? mawb.gpr0_data[20] ^ (idex.valid && idex.fschg) ^ (exma.valid && exma.fschg) : id_sz;
+always_ff @(posedge i_CLK or negedge i_RST_n) begin
+    if(!i_RST_n) id_sz <= 1'b0;
+    else if(cen) begin
+        if(i_REDIRECT_VALID || (mawb.valid && mawb.fault)) id_sz <= fpscr_r[20];    //(all of them dropped)
+        else id_sz <= sz_base ^ (id_issue && id_decode.fschg) ^ (ex_advance && idex.fschg && ex_fault_dec);
+    end
+end
+// synthesis translate_off
+always @(posedge i_CLK) if(cen && i_RST_n &&
+    id_sz !== (fpscr_r[20] ^ (idex.valid && idex.fschg) ^ (exma.valid && exma.fschg) ^ (mawb.valid && mawb.fschg)))
+    $fatal(1, "int_pipe: SZ as ID has it is not FPSCR's and the FSCHGs' in EX, MA and WB, inst=%04x", ifid.inst);
 // synthesis translate_on
 
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
