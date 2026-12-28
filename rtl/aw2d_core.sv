@@ -388,7 +388,11 @@ module aw2d_core #(
     // From the walker's place 8 (4) pixels fail against ez_zm. (2026-12-28: these were kept for each place of the row and
     // the walker's picked by wx in the clock they are used, the system clock's longest path, wx -> the skip -> cur's step in
     // a third of the builds; now the place the walker goes to is picked as it goes.)
-    reg          ez_h8, ez_h4;
+    // (Kept where they are by dont_retime: the compiler moved them back in front of the pick. Each group of attributes has
+    // its own copy, and its own skip and line end, near its adders.)
+    localparam int EZG = 5;                 // u v; a r g b and depth; the three edges
+    (* dont_retime, dont_merge *) reg ez_h8, ez_h4;
+    (* dont_retime, dont_merge *) reg [EZG-1:0] ezg_h8, ezg_h4, ezg_he;
     reg          ez_v;                      // they are the walker's row's, for the current primitive
     wire         ez8 = ez_v && ez_md && !ge7 && ez_h8;        // (wx + 8 <= xe)
     wire         ez4 = ez_v && ez_md && !ge3 && ez_h4;        // (wx + 4 <= xe)
@@ -420,7 +424,7 @@ module aw2d_core #(
     // a pixel; Dolphin Blue's heaviest fields -7%). ez_he: all from the walker's place to the line's end fail; ez_ev: it is the
     // walker's row's and the current primitive's, and its test has a check (not in the clock after a take-over: made
     // with the last one's end).
-    reg          ez_he;
+    (* dont_retime, dont_merge *) reg ez_he;
     reg          ez_ev;
     wire         ez_end = ez_ev && ez_he;
     // Two pixels in one step (2026-12-26: Dolphin Blue's submarine boss covers the screen seven times over with splashes
@@ -434,6 +438,15 @@ module aw2d_core #(
     wire         pr_end = w_two && covered && rem == 5'd1;      // the pair holds the line's last pixel
     wire         line_end = last_x || x_out || x_out1 || g_end || ez_end || pr_end;
     wire         step2  = w_two && covered;             // (where the line does not end, and after skip8 and skip4)
+    // skip8, skip4 and line_end once more for each group of attributes
+    wire         line_oth = last_x || x_out || x_out1 || g_end || pr_end;
+    (* keep *) wire [EZG-1:0] g_s8, g_s4, g_le;
+    genvar gz;
+    generate for (gz = 0; gz < EZG; gz = gz + 1) begin : g_ezg
+        assign g_s8[gz] = eg8 || (ez_v && ez_md && !ge7 && ezg_h8[gz]);
+        assign g_s4[gz] = eg4 || (ez_v && ez_md && !ge3 && ezg_h4[gz]);     // (after g_s8)
+        assign g_le[gz] = line_oth || (ez_ev && ezg_he[gz]);
+    end endgenerate
     // how many texels on the second pixel's is: the difference's low two bits
     wire  [17:0] pr_u = cur[0][17:0] + ddx[0][17:0], pr_v = cur[1][17:0] + ddx[1][17:0];
     wire   [1:0] pr_du = pr_u[17:16] - cur[0][17:16], pr_dv = pr_v[17:16] - cur[1][17:16];
@@ -938,13 +951,30 @@ module aw2d_core #(
     wire [ROWB-1:0] ez_wa = ezc_busy ? ezc_i : p9_a[TA-1:5];
     wire [EZB-1:0] ez_wd = ezc_busy ? zcode(bg_depth) : zcode(p9_d[63:32]);
     integer       el;
+    // (2026-12-28: written from registers, a clock later: the blend's products were on the way to 32 block memories. A read
+    // at the edge of a write takes that write's code from them: what a read gives, and when, is the same.)
+    reg           ezw_v;
+    reg [ROWB-1:0] ezw_a;
+    reg  [31:0]   ezw_m;                    // the places of the row written
+    reg [EZB-1:0] ezw_d;
+    reg  [31:0]   ezb_m;                    // ezq's places to take from ezb_d
+    reg [EZB-1:0] ezb_d;
+    wire [ROWB-1:0] ez_rr = ez_ra[ROWB + LINE_STEP - 2 : LINE_STEP - 1];
     always_ff @(posedge clk) begin
-        for (el = 0; el < 32; el = el + 1)
-            if (ez_we && (ezc_busy || p9_a[4:0] == el)) ezm[ez_wa][el] <= ez_wd;
-        if (ez_re) ezq <= ezm[ez_ra[ROWB + LINE_STEP - 2 : LINE_STEP - 1]];
+        ezw_v <= ez_we; ezw_a <= ez_wa; ezw_d <= ez_wd;
+        for (el = 0; el < 32; el = el + 1) begin
+            ezw_m[el] <= ezc_busy || p9_a[4:0] == el;
+            if (ezw_v && ezw_m[el]) ezm[ezw_a][el] <= ezw_d;
+        end
+        if (ez_re) begin
+            ezq   <= ezm[ez_rr];
+            ezb_m <= ezw_v && ezw_a == ez_rr ? ezw_m : 32'd0;
+            ezb_d <= ezw_d;
+        end
     end
     reg  [31:0]   ez_f;
-    always_comb for (el = 0; el < 32; el = el + 1) ez_f[el] = ez_zm <= {1'b0, ezq[el]};
+    wire          ez_fb = ez_zm <= {1'b0, ezb_d};
+    always_comb for (el = 0; el < 32; el = el + 1) ez_f[el] = ezb_m[el] ? ez_fb : ez_zm <= {1'b0, ezq[el]};
     // the codes from the walker's place on (none fails past the row's end), and from the next primitive's first place
     wire [31:0]   ez_fw = ez_f >> wx[4:0], ez_fs = ez_f >> s_xs[4:0];
     // to the line's end (the places past it, rem of them on, count as failing) from 8 places on, and the 8 before
@@ -962,8 +992,12 @@ module aw2d_core #(
         ez_ke[8] = &ez_t;
         for (int i = 7; i >= 0; i = i - 1) ez_ke[i] = ez_ke[i + 1] && ez_g[i];
     end
+    // the next clock's, where the walker goes (as wx_n; where a line ends only the take-over on the same row counts, ez_v)
+    wire          ez_ne = !fen ? ez_ke[0] : skip8 ? ez_ke[8] : skip4 ? ez_ke[4] : step2 ? ez_ke[2] : ez_ke[1];
+    wire          ez_n8 = !fen ? ez_k8[0] : line_end ? &ez_fs[7:0] : skip8 ? ez_k8[8] : skip4 ? ez_k8[4] : step2 ? ez_k8[2] : ez_k8[1];
+    wire          ez_n4 = !fen ? ez_k4[0] : line_end ? &ez_fs[3:0] : skip8 ? ez_k4[8] : skip4 ? ez_k4[4] : step2 ? ez_k4[2] : ez_k4[1];
     always_ff @(posedge clk) begin
-        ez_he <= !fen ? ez_ke[0] : skip8 ? ez_ke[8] : skip4 ? ez_ke[4] : step2 ? ez_ke[2] : ez_ke[1];   // (as wx_n)
+        ez_he <= ez_ne; ezg_he <= {EZG{ez_ne}};
         ez_ev <= st == S_WALK && (!fen || !line_end) && ez_md && !ezc_busy && !ezc_d;
     end
     // synthesis translate_off
@@ -982,9 +1016,8 @@ module aw2d_core #(
     // synthesis translate_on
     wire [EZB:0]  ez_zn = {1'b0, zcode(n_depth)} + 2'd2;      // the next primitive's
     always_ff @(posedge clk) begin
-        // (as wx_n; where a line ends only the take-over on the same row counts, ez_v)
-        ez_h8 <= !fen ? ez_k8[0] : line_end ? &ez_fs[7:0] : skip8 ? ez_k8[8] : skip4 ? ez_k8[4] : step2 ? ez_k8[2] : ez_k8[1];
-        ez_h4 <= !fen ? ez_k4[0] : line_end ? &ez_fs[3:0] : skip8 ? ez_k4[8] : skip4 ? ez_k4[4] : step2 ? ez_k4[2] : ez_k4[1];
+        ez_h8 <= ez_n8; ezg_h8 <= {EZG{ez_n8}};
+        ez_h4 <= ez_n4; ezg_h4 <= {EZG{ez_n4}};
         // still the walker's row in the next clock, and still failing for the primitive then: the same one, or the
         // next one taken over at once on the same row whose nearest depth is not nearer (it fails wherever this one
         // does)
@@ -1543,8 +1576,13 @@ module aw2d_core #(
 
     // the attribute registers: first value, then a step per pixel and per line
     // (the next primitive's in s_*, unpacked while the last one is walked; they take over at cp)
+    localparam logic [29:0] EZA = {3'd1, 3'd4, 3'd3, 3'd2, 3'd1, 3'd1, 3'd1, 3'd1, 3'd0, 3'd0};     // attribute 9..0's group
     integer a;
     always_ff @(posedge clk) begin
+        // synthesis translate_off
+        if (!rst && st == S_WALK && (g_s8 != {EZG{skip8}} || (!skip8 && g_s4 != {EZG{skip4}}) || g_le != {EZG{line_end}}))
+            $fatal(1, "aw2d_core: a group's skip or line end is not the walker's");
+        // synthesis translate_on
         for (a = 0; a < 10; a = a + 1) begin
             if (ld && ld_slot == a) begin s_cur[a] <= a_start; s_ddx[a] <= a_ddx; s_ddy[a] <= a_ddy; end
             if (cp) begin
@@ -1557,7 +1595,7 @@ module aw2d_core #(
                 end
             end else if (st == S_WALK && fen) begin
                 // (a primitive that takes two pixels a step has u, v and edges only)
-                if (!line_end) cur[a] <= cur[a] + (skip8 ? $signed({ddx[a], 3'd0}) : skip4 ? $signed({ddx[a][25], ddx[a], 2'd0})
+                if (!g_le[EZA[3 * a +: 3]]) cur[a] <= cur[a] + (g_s8[EZA[3 * a +: 3]] ? $signed({ddx[a], 3'd0}) : g_s4[EZA[3 * a +: 3]] ? $signed({ddx[a][25], ddx[a], 2'd0})
                                                                  : (step2 && (a <= 1 || (a >= 6 && a <= 8))) ? $signed({{2{ddx[a][25]}}, ddx[a], 1'b0})
                                                                  : $signed({{3{ddx[a][25]}}, ddx[a]}));
                 else begin
