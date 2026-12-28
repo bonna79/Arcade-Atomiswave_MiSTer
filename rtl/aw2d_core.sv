@@ -1588,6 +1588,22 @@ module aw2d_core #(
     // the attribute registers: first value, then a step per pixel and per line
     // (the next primitive's in s_*, unpacked while the last one is walked; they take over at cp)
     localparam logic [29:0] EZA = {3'd1, 3'd4, 3'd3, 3'd2, 3'd1, 3'd1, 3'd1, 3'd1, 3'd0, 3'd0};     // attribute 9..0's group
+    (* keep *) wire [2*EZG-1:0] g_sel;      // 3 the line's end, 2 eight pixels, 1 four, 0 one or two
+    wire signed [31:0] row_n [0:9], cur_1 [0:9], cur_4 [0:9], cur_8 [0:9];
+    genvar gs;
+    generate
+        for (gs = 0; gs < EZG; gs = gs + 1) begin : g_gsel
+            assign g_sel[2 * gs + 1] = g_le[gs] || g_s8[gs];
+            assign g_sel[2 * gs]     = g_le[gs] || (!g_s8[gs] && g_s4[gs]);
+        end
+        for (gs = 0; gs < 10; gs = gs + 1) begin : g_sum
+            assign row_n[gs] = row[gs] + ((LINE_STEP == 2) ? $signed({ddy[gs], 1'b0}) : $signed({ddy[gs][25], ddy[gs]}));
+            assign cur_8[gs] = cur[gs] + $signed({ddx[gs], 3'd0});
+            assign cur_4[gs] = cur[gs] + $signed({ddx[gs][25], ddx[gs], 2'd0});
+            assign cur_1[gs] = cur[gs] + ((step2 && (gs <= 1 || (gs >= 6 && gs <= 8))) ? $signed({{2{ddx[gs][25]}}, ddx[gs], 1'b0})
+                                                                                      : $signed({{3{ddx[gs][25]}}, ddx[gs]}));
+        end
+    endgenerate
     integer a;
     always_ff @(posedge clk) begin
         // synthesis translate_off
@@ -1605,14 +1621,12 @@ module aw2d_core #(
                     ddx31[a] <= $signed({s_ddx[a], 5'd0}) - $signed({{5{s_ddx[a][25]}}, s_ddx[a]});
                 end
             end else if (st == S_WALK && fen) begin
+                // Every sum made, and the skip and the line's end pick one (2026-12-28: they picked what was added, two levels
+                // of logic in front of 32 bits of carry, cur's longest path).
                 // (a primitive that takes two pixels a step has u, v and edges only)
-                if (!g_le[EZA[3 * a +: 3]]) cur[a] <= cur[a] + (g_s8[EZA[3 * a +: 3]] ? $signed({ddx[a], 3'd0}) : g_s4[EZA[3 * a +: 3]] ? $signed({ddx[a][25], ddx[a], 2'd0})
-                                                                 : (step2 && (a <= 1 || (a >= 6 && a <= 8))) ? $signed({{2{ddx[a][25]}}, ddx[a], 1'b0})
-                                                                 : $signed({{3{ddx[a][25]}}, ddx[a]}));
-                else begin
-                    cur[a] <= row[a] + ((LINE_STEP == 2) ? $signed({ddy[a], 1'b0}) : $signed({ddy[a][25], ddy[a]}));
-                    row[a] <= row[a] + ((LINE_STEP == 2) ? $signed({ddy[a], 1'b0}) : $signed({ddy[a][25], ddy[a]}));
-                end
+                cur[a] <= g_sel[2 * EZA[3 * a +: 3] + 1] ? (g_sel[2 * EZA[3 * a +: 3]] ? row_n[a] : cur_8[a])
+                                                         : (g_sel[2 * EZA[3 * a +: 3]] ? cur_4[a] : cur_1[a]);
+                if (g_le[EZA[3 * a +: 3]]) row[a] <= row_n[a];
             end
         end
     end
