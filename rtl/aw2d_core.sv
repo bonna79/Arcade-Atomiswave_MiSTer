@@ -952,7 +952,8 @@ module aw2d_core #(
     wire [EZB-1:0] ez_wd = ezc_busy ? zcode(bg_depth) : zcode(p9_d[63:32]);
     integer       el;
     // (2026-12-28: written from registers, a clock later: the blend's products were on the way to 32 block memories. The
-    // walker may find a code a clock older for it: codes only rise, so again it fails no pixel that would pass.)
+    // walker may find a code a clock older for it: codes only rise while a primitive that is
+    // checked is on its way, ez_new below, so again it fails no pixel that would pass.)
     reg           ezw_v;
     reg [ROWB-1:0] ezw_a;
     reg  [31:0]   ezw_m;                    // the places of the row written
@@ -987,17 +988,18 @@ module aw2d_core #(
     wire          ez_n4 = !fen ? ez_k4[0] : line_end ? ezr_4[s_xs[4:0]] : skip8 ? ez_k4[8] : skip4 ? ez_k4[4] : step2 ? ez_k4[2] : ez_k4[1];
     always_ff @(posedge clk) begin
         ez_he <= ez_ne; ezg_he <= {EZG{ez_ne}};
-        ez_rev <= st == S_WALK && (!fen || !line_end) && ez_md && !ezc_busy && !ezc_d && !ezc_d2;
+        ez_rev <= st == S_WALK && (!fen || !line_end) && ez_md && !ezc_busy && !ezc_d && !ezc_d2 && !ez_new;
         ez_ev  <= st == S_WALK && (!fen || !line_end) && ez_rev;
     end
     // synthesis translate_off
     // what was picked ahead against the newest codes: what failed still does
-    always_ff @(posedge clk) if (!rst && st == S_WALK && ((ez_v && !ez_rv) || (ez_ev && !ez_rev) ||
+    always_ff @(posedge clk) if (!rst && st == S_WALK && ez_md && ((ez_v && !ez_rv) || (ez_ev && !ez_rev) ||
         (ez_v && ((ez_h8 && !ezr_8[wx[4:0]]) || (ez_h4 && !ezr_4[wx[4:0]]))) || (ez_ev && ez_he && !ezr_e[wx[4:0]])))
         $fatal(1, "aw2d_core: the early depth check picked ahead leaves out a pixel that passes");
     // synthesis translate_on
     wire [EZB:0]  ez_zn = {1'b0, zcode(n_depth)} + 2'd2;      // the next primitive's
     reg           ezc_d2;
+    reg           ez_new;                   // the walker is in the first clock of a primitive with other settings
     wire          ez_stay = st == S_WALK && (!fen || !line_end || (last_y && fastsw && ez_zn <= ez_zm &&
                 s_ys[ROWB + LINE_STEP - 2 : LINE_STEP - 1] == wy[ROWB + LINE_STEP - 2 : LINE_STEP - 1]));
     always_ff @(posedge clk) begin
@@ -1006,7 +1008,10 @@ module aw2d_core #(
         // still the walker's row in the next clock, and still failing for the primitive then: the same one, or the
         // next one taken over at once on the same row whose nearest depth is not nearer (it fails wherever this one
         // does)
-        ez_rv <= ez_stay && !ezc_busy && !ezc_d && !ezc_d2;     // (the fill's last row is written a clock after it)
+        ez_rv <= ez_stay && !ezc_busy && !ezc_d && !ezc_d2 && !ez_new;
+        // (the fill's last row is written a clock after it; and so is the depth of the last pixel before the primitive, which
+        // its test may have put back)
+        ez_new <= kflip;
         ez_v  <= ez_stay && ez_rv;
         ezc_d2 <= ezc_d;
         ezc_d <= ezc_busy;
