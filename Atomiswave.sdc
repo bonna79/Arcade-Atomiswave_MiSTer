@@ -25,7 +25,7 @@ set_false_path -to [get_registers {*u_cpuclk|sel_s1[*] *u_cpuclk|hold_s1 *u_cpuc
 set_false_path -to [get_registers {*ccb_s[0]}]
 set_false_path -to [get_registers {*u_bridge|pclk_s1[*]}]
 
-# (A trial build: up to 130 MHz, 1300 MHz over 10, analysed at 76.5 MHz, 13.077 ns; the fitter's 1.2 ns below: a goal of 11.88 ns, about what the worst paths reach, so that it goes on working on them (0.027 = the 125 MHz build's goal). What follows is the other builds'.)
+# (A trial build: up to 130 MHz, 1300 MHz over 10, analysed at 76.5 MHz, 13.077 ns; the fitter's 2.0 ns below: a goal of 11.08 ns, past what the worst paths reach, so that it goes on working on them (0.027 = the 125 MHz build's goal). What follows is the other builds'.)
 # The CPU runs at up to 115.7 MHz (the OSD's choice, divider 7 of 810 MHz: 8.642 ns), but only its 73.6 MHz clock is
 # analysed (divider 11: 13.580 ns): timing analysis signs the CPU off at 73.6 MHz, and whether a placement runs at 115.7 MHz is
 # found on a MiSTer (each release is run at 115.7 MHz on every game first). Constraining the CPU's paths for 115.7 MHz
@@ -37,6 +37,6 @@ set_false_path -to [get_registers {*u_bridge|pclk_s1[*]}]
 # timing analysis still signs off at the true clocks): placements then meet timing more often with the chip 92-95% full.
 # Every build since 2026-12-03 is made so, the release 20261224 (build 20261223a) with SEED 2.
 if {$::quartus(nameofexecutable) == "quartus_fit"} {
-	set_clock_uncertainty -setup -add -from [get_clocks {*u_cpuclk*general[0]*divclk}] -to [get_clocks {*u_cpuclk*general[0]*divclk}] 1.2
+	set_clock_uncertainty -setup -add -from [get_clocks {*u_cpuclk*general[0]*divclk}] -to [get_clocks {*u_cpuclk*general[0]*divclk}] 2.0
 	set_clock_uncertainty -setup -add -from [get_clocks {*pll_inst|altera_pll_i*general[0]*divclk}] -to [get_clocks {*pll_inst|altera_pll_i*general[0]*divclk}] 0.25
 }
