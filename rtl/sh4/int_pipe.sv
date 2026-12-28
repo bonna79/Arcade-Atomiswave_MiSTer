@@ -2209,6 +2209,8 @@ always_comb begin
     cpl_frsp_ref  = (exma.mem_op == MEM_MAC || exma.mem_op == MEM_RMW);
 end
 always @(posedge i_CLK) if(cen && i_RST_n) begin
+    if(exma.cp_ld !== (exma.mem_op == MEM_LOAD) || exma.arith !== (exma.valid && exma.fpu_op == FOP_ARITH))
+        $fatal(1, "a load or an arithmetic in MA decoded in EX is not the instruction's: inst=%04x", exma.inst);
     if(ma_cpl_now !== cpl_now_ref || ma_mv_hold !== mv_hold_ref)
         $fatal(1, "MA's completion decoded in EX is not the instruction's: inst=%04x", exma.inst);
     if(exma.valid && !exma.fault && (ma_cpl_on_rsp !== cpl_rsp_ref || ma_cpl_on_frsp !== cpl_frsp_ref ||
@@ -3512,6 +3514,7 @@ always_comb begin
     ex_result.fpu_opc       = idex.fpu_opc;
     //When it leaves MA (ma_cpl_now). A fault leaves at once whatever these say
     ex_result.cp_dsp        = ex_dsp;
+    ex_result.cp_ld         = idex.mem_op == MEM_LOAD;
     ex_result.cp_now        = idex.mem_op != MEM_RMW && (ex_dsp ? idex.mem_op != MEM_MAC : idex.fpu_op != FOP_ARITH &&
                                                          (idex.mem_op == MEM_NONE || idex.mem_op == MEM_STORE));
     ex_result.cp_tst        = idex.mem_op == MEM_RMW && idex.byte_op == BYTE_TST;
@@ -3612,6 +3615,7 @@ always_comb begin
         ex_result.fschg      = 1'b0;
     end
     if(ex_result.fault) begin
+        ex_result.cp_ld      = 1'b0;
         ex_result.gpr0_we    = 1'b0;
         ex_result.gpr1_we    = 1'b0;
         ex_result.mem_op     = MEM_NONE;
@@ -4403,11 +4407,11 @@ assign  o_INT_NEXT_PC = arch_next_pc;
 //WB's word: the cache's, which the hit picks at the register; else the early ones (ma_gpr0_early), kept apart for that.
 (* keep *) logic [31:0] ma_gpr0_early;
 always_comb begin
-    if(exma.mem_op == MEM_LOAD)        ma_gpr0_early = load_miss;
-    else if(exma.fpu_op != FOP_ARITH)  ma_gpr0_early = exma.gpr0_data;
+    if(exma.cp_ld)                     ma_gpr0_early = load_miss;
+    else if(!exma.arith)               ma_gpr0_early = exma.gpr0_data;
     else ma_gpr0_early = ma_dbl ? dpu_res[31:0] : fpu_res;
 end
-wire    [31:0]  ma_gpr0 = (L_BUS.rsp_hit_d && exma.mem_op == MEM_LOAD) ? load_hit : ma_gpr0_early;
+wire    [31:0]  ma_gpr0 = (L_BUS.rsp_hit_d && exma.cp_ld) ? load_hit : ma_gpr0_early;
 
 always_comb begin
     //MA substitutes formatted load data, then copies all other pending commit fields.
@@ -4528,8 +4532,11 @@ end
 //packet cancels the unit: in MA before it starts, or for one in the background in its WB clock
 //(bgf_armed). The unit runs on every clock: it assumes i_CEN = 1, as the 2D core has it.
 logic           fpu_started;
+//Arithmetic waits in MA for its unit: whose operands the FPU's read port takes, MA's or EX's. In a register (2026-12-28):
+//it was exma.arith && !fpu_started, in front of the port's register numbers, the file's read and the forwards
+logic           op_ma;
 logic           fpu_t;
-wire            fpu_arith_ma = exma.valid && exma.arith;
+wire            fpu_arith_ma = exma.arith;              //(not in an empty packet, 2026-12-28)
 wire            ftrv_ma      = exma.fpu_dst[5:4] == 2'b11;                    //FTRV: fpu_dst 11_00nn
 wire            fpu_bg_op    = exma.cf_bg;  //(not FTRC: FPUL)
 //The divider (2026-12-05): FDIV, FSQRT and FSRRA run in a unit of their own (u_fdiv, sh4_fpu with DIVU), so that
@@ -4621,7 +4628,6 @@ logic           fpu_busy, div_busy;
 //The background write for this port, kept as a net of its own: with bgf_wr itself read here, synthesis
 //builds every FPU register's write multiplexer anew, 21 inputs instead of 7 (+1,300 ALMs, the build did not fit)
 (* keep *) wire op_bgwr = (bgf_ready || (fpu_done && bgf_busy && !bgf_armed)) && bg_free && (!bgf_dst[5] || fr4_ph);
-wire            op_ma  = fpu_arith_ma && !fpu_started;
 wire    [4:0]   ma_ra  = {ma_fb, exma.fpu_fra};                         //FRm (FTRC's sits in the n field)
 wire    [4:0]   ma_rb  = {ma_fb, exma.inst[11:8]};                      //FRn
 wire    [4:0]   ex_ra  = {ma_fb, idex.fpu_fra};
@@ -5088,6 +5094,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         exma.mq_data      <= 2'd0;
         exma.fpu_op       <= FOP_NONE;
         exma.arith        <= 1'b0;
+        op_ma             <= 1'b0;
         exma.fpu_dst      <= 6'd0;
         exma.fpu_wm       <= 10'd0;
         exma.fpu_first    <= 1'b0;
@@ -5247,6 +5254,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             fwd_dep_a_idx <= 1'b0;
             fwd_dep_b_idx <= 1'b0;
             exma          <= '0;
+            op_ma         <= 1'b0;
             mawb          <= '0;
             fault_hold    <= 1'b0;
             r_s           <= i_SR[1];   //SR.S (exception/RTE entry: resync running flags to committed SR)
@@ -5332,9 +5340,12 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             if(exma_allow) begin
                 exma             <= ex_result;
                 exma.valid       <= ex_advance;
+                exma.arith       <= ex_result.arith && ex_advance;     //(likewise)
+                op_ma            <= ex_result.arith && ex_advance;
                 exma.gpr0_we     <= ex_result.gpr0_we && ex_advance;   //an empty packet writes no register (nor does a
                 exma.gpr1_we     <= ex_result.gpr1_we && ex_advance;   //faulting one): the forwards look at these alone
             end
+            else op_ma <= op_ma && !(fpu_go && !fpu_done);     //(held: until fpu_started, whose own terms these are)
             //Latch the operands and the command as the multiply leaves MA (mac_capture
             //implies ma_complete); it launches from dsp_a/dsp_b the next cycle, when
             //exma already holds the next instruction.
@@ -5546,6 +5557,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 fwd_dep_a_idx <= 1'b0;
                 fwd_dep_b_idx <= 1'b0;
                 exma          <= '0;
+                op_ma         <= 1'b0;
                 mawb          <= '0;
                 mac_armed     <= 1'b0;  //a multiply captured behind the fault does not launch
                 fault_hold    <= 1'b1;

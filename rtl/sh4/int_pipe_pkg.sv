@@ -424,6 +424,7 @@ typedef struct packed {
     logic   [3:0]   fpu_opc;
     //When the packet leaves MA, decoded in EX (2026-12-28; int_pipe.sv, ma_cpl_now): it starts the pipe's advance
     logic           cp_dsp;         //a multiply
+    logic           cp_ld;          //a load into a register (its word, not EX's)
     logic           cp_now;         //nothing to wait for but a background result (mv_*)
     logic           cp_tst;         //TST.B: its second clock
     logic           cp_rsp;         //the access's answer
