@@ -422,6 +422,22 @@ typedef struct packed {
     logic           arith;          //FPU arithmetic without a fault: fpu_op == FOP_ARITH, one bit
     logic   [3:0]   fpu_fra;        //(as in the EX packet)
     logic   [3:0]   fpu_opc;
+    //When the packet leaves MA, decoded in EX (2026-12-28; int_pipe.sv, ma_cpl_now): it starts the pipe's advance
+    logic           cp_dsp;         //a multiply
+    logic           cp_now;         //nothing to wait for but a background result (mv_*)
+    logic           cp_tst;         //TST.B: its second clock
+    logic           cp_rsp;         //the access's answer
+    logic           cp_snd;         //the second access's answer
+    logic           cf_cmp;         //FCMP
+    logic           cf_div;         //the divider's
+    logic           cf_vec;         //FIPR, FTRV
+    logic           cf_dbl;         //double precision with PR = 1
+    logic           cf_bg;          //its result comes from the background
+    logic           cf_dcf;         //it names the register the divider writes
+    logic           mv_c;           //a WB move: FMOV (a pair by SZ)
+    logic           mv_p;           //FNEG, FABS (a pair by PR)
+    logic   [1:0]   mv_f;           //it names the main unit's register: {as a pair, alone}
+    logic   [1:0]   mv_d;           //the divider's
     logic   [1:0]   fv_m;           //the FV the file's fvm port reads in MA: FIPR's FVm, an FCMP's FRm's (int_pipe.sv)
 
     //CPU-state events

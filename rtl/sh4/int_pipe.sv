@@ -2085,10 +2085,7 @@ assign  gpr_wb0_data  = mawb.gpr0_data;
 assign  gpr_wb1_data  = mawb.gpr1_data;
 
 always_comb begin
-    mac_dsp_operation = (exma.mac_cmd == MAC_MULL    || exma.mac_cmd == MAC_MULS_W  ||
-                         exma.mac_cmd == MAC_MULU_W  || exma.mac_cmd == MAC_DMULS_L ||
-                         exma.mac_cmd == MAC_DMULU_L || exma.mac_cmd == MAC_ACCUM_L ||
-                         exma.mac_cmd == MAC_ACCUM_W);
+    mac_dsp_operation = exma.cp_dsp;
 
     //FLATTENED completion: the late cen_n terms (data_response, d_rsp_fault) enter at ONE
     //final OR plane; every product below is a registered-field compare (early). Exactly the
@@ -2098,22 +2095,17 @@ always_comb begin
     //A multiply leaves MA as its operands are captured (a register form at once, MAC.L/MAC.W
     //on its second read below); u_mac_dsp finishes it in the background and the MAC-state
     //readers wait for it in ID (mac_armed / mac_dsp_busy).
+    //(2026-12-28: the instruction's own part of it is decoded in EX, exma.cp_*, cf_* and mv_*; the reference is below)
     ma_cpl_now    = !exma.valid || exma.fault ||
-                    (exma.mem_op == MEM_RMW && exma.byte_op == BYTE_TST && ma_second_access) ||
-                    (exma.mem_op != MEM_RMW && exma.mem_op != MEM_MAC && mac_dsp_operation) ||
-                    (exma.mem_op != MEM_RMW && !mac_dsp_operation && exma.fpu_op != FOP_ARITH && !ma_mv_hold &&
-                     (exma.mem_op == MEM_NONE || exma.mem_op == MEM_STORE)) ||
+                    (exma.cp_tst && ma_second_access) || (exma.cp_now && !ma_mv_hold) ||
                     //SH-4 port: FPU arithmetic, done, or one for the background starting
-                    (exma.fpu_op == FOP_ARITH && ((fpu_started && fpu_done) || fv_last ||
-                                                  (fpu_bg_op && !ftrv_ma && !ma_dbl &&
-                                                   (ma_div ? !bgf_busy && !bgd_busy
-                                                           : (!bgf_busy || (main_wr_now && !ma_vec)) && !div_cf)) ||
-                                                  (ma_fcmp && fcmp_ok) || dpu_cpl));
-    ma_cpl_on_rsp = (exma.mem_op == MEM_RMW && exma.byte_op != BYTE_TST && ma_second_access) ||
-                    (exma.mem_op == MEM_MAC && ma_second_access) ||
-                    (exma.mem_op != MEM_RMW && !mac_dsp_operation &&
-                     exma.mem_op != MEM_NONE && exma.mem_op != MEM_STORE);
-    ma_cpl_on_frsp= (exma.mem_op == MEM_MAC || exma.mem_op == MEM_RMW);
+                    (exma.arith && ((fpu_started && fpu_done) || fv_last ||
+                                    (fpu_bg_op && !ftrv_ma && !ma_dbl &&
+                                     (ma_div ? !bgf_busy && !bgd_busy
+                                             : (!bgf_busy || (main_wr_now && !ma_vec)) && !div_cf)) ||
+                                    (ma_fcmp && fcmp_ok) || dpu_cpl));
+    ma_cpl_on_rsp = (exma.cp_snd && ma_second_access) || exma.cp_rsp;
+    ma_cpl_on_frsp= exma.cp_snd || exma.cp_tst;
 end
 
 //Completion: the FLATTENED early products above, one final OR plane with the live
@@ -2158,11 +2150,75 @@ function automatic logic mv_names(input logic [15:0] inst, input logic [3:0] r, 
     mv_names = (inst[11:10] == r[3:2] && (grp || (inst[9] == r[1] && (whole || inst[8] == r[0])))) ||
                (inst[3:0] == 4'hC && inst[7:6] == r[3:2] && (grp || (inst[5] == r[1] && (whole || inst[4] == r[0]))));
 endfunction
-wire            mv_pairs = exma.inst[3:0] == 4'hC ? (wb_sz || fw_sz) : ((exma.inst[7:5] == 3'b010 && (wb_pr || fw_pr)) ||
+//Its register is compared in EX, as the packet goes to MA (exma.mv_f, mv_d; the divider's for the arithmetic, cf_dcf),
+//with the one the unit's result has in the next clock: a unit takes another register only as its operation leaves MA, so
+//that is one compare for the packet's whole stay (2026-12-28). Pair or single is still MA's to say.
+wire            mv_pairs = exma.mv_c ? (wb_sz || fw_sz) : exma.mv_p && (wb_pr || fw_pr);
+assign          ma_mv_hold = exma.valid && ((bgf_busy && (mv_pairs ? exma.mv_f[1] : exma.mv_f[0])) ||
+                                            (bgd_busy && (mv_pairs ? exma.mv_d[1] : exma.mv_d[0])));
+wire            nxd_go   = fpu_arith_ma && ma_div;                                 //(what is in MA goes to that unit when it
+wire            nxf_go   = fpu_arith_ma && fpu_bg_op && !ma_div && !ma_dbl;        // leaves; till then nothing takes these)
+wire    [4:0]   nxf_dst  = ftrv_ma ? {1'b1, exma.fpu_dst[1:0], 2'b00} : {1'b0, exma.fpu_dst[3:0]};
+wire            ex_mv    = idex.fpu_op == FOP_INT && fpu_wbmv(idex.inst);
+wire            ex_mva   = idex.inst[3:0] == 4'hD && idex.inst[7:4] == 4'hA;       //(FCNVSD: DRn, always a pair)
+function automatic logic [1:0] mv_hits(input logic [15:0] inst, input logic [3:0] r, input logic grp, input logic pair);
+    mv_hits = {mv_names(inst, r, grp, 1'b1), mv_names(inst, r, grp, pair)};
+endfunction
+wire    [1:0]   ex_mv_f  = nxf_go ? mv_hits(idex.inst, nxf_dst[3:0], nxf_dst[4], ex_mva) :
+                                    mv_hits(idex.inst, bgf_dst[3:0], bgf_dst[5], ex_mva);
+wire    [1:0]   ex_mv_d  = nxd_go ? mv_hits(idex.inst, exma.fpu_dst[3:0], 1'b0, ex_mva) :
+                                    mv_hits(idex.inst, bgd_dst[3:0], 1'b0, ex_mva);
+function automatic logic dcf_names(input logic [15:0] inst, input logic [3:0] r);
+    dcf_names = (inst[3:0] == 4'hD && inst[7:4] >= 4'hE) || inst[11:8] == r || inst[7:4] == r || (inst[3:0] == 4'hE && r == 4'd0);
+endfunction
+wire            ex_dcf   = nxd_go ? dcf_names(idex.inst, exma.fpu_dst[3:0]) : dcf_names(idex.inst, bgd_dst[3:0]);
+// synthesis translate_off
+//all of it against the instruction in MA itself, as it was made until 2026-12-28
+wire            mv_pairs_ref = exma.inst[3:0] == 4'hC ? (wb_sz || fw_sz) : ((exma.inst[7:5] == 3'b010 && (wb_pr || fw_pr)) ||
                                                                         exma.inst[7:4] == 4'hA);   //(FCNVSD: DRn)
-assign          ma_mv_hold = exma.valid && exma.fpu_op == FOP_INT && fpu_wbmv(exma.inst) &&
-                             ((bgf_busy && mv_names(exma.inst, bgf_dst[3:0], bgf_dst[5], mv_pairs)) ||
-                              (bgd_busy && mv_names(exma.inst, bgd_dst[3:0], 1'b0, mv_pairs)));
+wire            mv_hold_ref = exma.valid && exma.fpu_op == FOP_INT && fpu_wbmv(exma.inst) &&
+                             ((bgf_busy && mv_names(exma.inst, bgf_dst[3:0], bgf_dst[5], mv_pairs_ref)) ||
+                              (bgd_busy && mv_names(exma.inst, bgd_dst[3:0], 1'b0, mv_pairs_ref)));
+wire            dsp_ref = exma.mac_cmd == MAC_MULL    || exma.mac_cmd == MAC_MULS_W  ||
+                          exma.mac_cmd == MAC_MULU_W  || exma.mac_cmd == MAC_DMULS_L ||
+                          exma.mac_cmd == MAC_DMULU_L || exma.mac_cmd == MAC_ACCUM_L ||
+                          exma.mac_cmd == MAC_ACCUM_W;
+wire            div_ref = exma.inst[3:0] == 4'h3 || (exma.inst[3:0] == 4'hD && (exma.inst[7:4] == 4'h6 || exma.inst[7:4] == 4'h7));
+wire            vec_ref = exma.inst[3:0] == 4'hD && exma.inst[7:4] >= 4'hE;
+wire            dbl_ref = ma_pr && (exma.inst[3:0] <= 4'h2 || exma.inst[3:1] == 3'b010 ||
+                                    (exma.inst[3:0] == 4'hD && exma.inst[7:5] == 3'b001));
+wire            dcf_ref = bgd_busy && (vec_ref || exma.inst[11:8] == bgd_dst[3:0] || exma.inst[7:4] == bgd_dst[3:0] ||
+                                       (exma.inst[3:0] == 4'hE && bgd_dst[3:0] == 4'd0));
+logic           cpl_now_ref, cpl_rsp_ref, cpl_frsp_ref;
+always_comb begin
+    cpl_now_ref   = !exma.valid || exma.fault ||
+                    (exma.mem_op == MEM_RMW && exma.byte_op == BYTE_TST && ma_second_access) ||
+                    (exma.mem_op != MEM_RMW && exma.mem_op != MEM_MAC && dsp_ref) ||
+                    (exma.mem_op != MEM_RMW && !dsp_ref && exma.fpu_op != FOP_ARITH && !mv_hold_ref &&
+                     (exma.mem_op == MEM_NONE || exma.mem_op == MEM_STORE)) ||
+                    //SH-4 port: FPU arithmetic, done, or one for the background starting
+                    (exma.fpu_op == FOP_ARITH && ((fpu_started && fpu_done) || fv_last ||
+                                                  ((!fpu_is_fcmp(exma.inst) && (!exma.fpu_dst[5] || exma.fpu_dst[4])) && !ftrv_ma && !dbl_ref &&
+                                                   (div_ref ? !bgf_busy && !bgd_busy
+                                                           : (!bgf_busy || (main_wr_now && !vec_ref)) && !dcf_ref)) ||
+                                                  (fpu_is_fcmp(exma.inst) && ((!bgf_busy || main_wr_now) && !dcf_ref && !fc_wbhit_q && !ma_pr)) || (fpu_arith_ma && dbl_ref && dpu_fin)));
+    cpl_rsp_ref   = (exma.mem_op == MEM_RMW && exma.byte_op != BYTE_TST && ma_second_access) ||
+                    (exma.mem_op == MEM_MAC && ma_second_access) ||
+                    (exma.mem_op != MEM_RMW && !dsp_ref &&
+                     exma.mem_op != MEM_NONE && exma.mem_op != MEM_STORE);
+    cpl_frsp_ref  = (exma.mem_op == MEM_MAC || exma.mem_op == MEM_RMW);
+end
+always @(posedge i_CLK) if(cen && i_RST_n) begin
+    if(ma_cpl_now !== cpl_now_ref || ma_mv_hold !== mv_hold_ref)
+        $fatal(1, "MA's completion decoded in EX is not the instruction's: inst=%04x", exma.inst);
+    if(exma.valid && !exma.fault && (ma_cpl_on_rsp !== cpl_rsp_ref || ma_cpl_on_frsp !== cpl_frsp_ref ||
+                                     mac_dsp_operation !== dsp_ref))
+        $fatal(1, "MA's answer decoded in EX is not the instruction's: inst=%04x", exma.inst);
+    if(fpu_arith_ma && (ma_div !== div_ref || ma_vec !== vec_ref || ma_dbl !== dbl_ref || div_cf !== dcf_ref ||
+                        ma_fcmp !== fpu_is_fcmp(exma.inst)))
+        $fatal(1, "MA's FPU operation decoded in EX is not the instruction's: inst=%04x", exma.inst);
+end
+// synthesis translate_on
 //A single result written in this clock holds nothing (12-06's speed set): the reader reads the file a clock on at the
 //soonest, or writes its register later.
 wire            fpu_bg_hz = !id_wbmv && ((bgf_busy && fbg_names(ifid.pd, ifid.inst, id_sz, bgf_dst[3:0], bgf_dst[5]) && !st_fwd_f && !st_soon_f &&
@@ -2281,7 +2337,7 @@ always_comb begin
         //fc_pend, as the reader reaches EX): a T reader waits while it is in EX or MA (2026-12-05; it held every
         //younger instruction until past WB). STC SR's committed view waits for it in WB too (mawb.t_we, below).
         ifid.pd.reads_t && ((idex.valid && idex.fpu_op == FOP_ARITH && fpu_is_fcmp(idex.inst)) ||
-                            (exma.valid && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst))),
+                            (exma.valid && exma.fpu_op == FOP_ARITH && ma_fcmp)),
         ifid.pd.reads_t && idex.valid && ar_late,       //the adder's T, deposited a clock after EX (arq_*)
         //STC SR waits for whatever is in EX: most instructions there can write T (CMP/EQ then STC SR read the T of
         //before, 2026-12-23). Not for a delayed branch, which waits for its slot and writes none.
@@ -2369,7 +2425,7 @@ wire    [6:0]   dbg_hz_terms = {
                      (exma.valid && (exma.t_we || exma.s_we || |exma.mq_we)) ||
                      (mawb.valid && (mawb.t_we || mawb.s_we || |mawb.mq_we)))) ||
     (ifid.pd.reads_t && ((idex.valid && idex.fpu_op == FOP_ARITH && fpu_is_fcmp(idex.inst)) ||
-                         (exma.valid && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst)))) ||
+                         (exma.valid && exma.fpu_op == FOP_ARITH && ma_fcmp))) ||
     (ifid.pd.reads_t && idex.valid && ar_late),
     state_hazard };
 
@@ -3440,6 +3496,9 @@ wire            br_spec = (br_mode_q == 2'd1 ||
                            (br_mode_q == 2'd2 &&  r_t) ||
                            (br_mode_q == 2'd3 && !r_t)) && (!idex.branch_delayed || (ifid.valid && !ifid.pred));
 
+wire            ex_dsp       = idex.mac_cmd == MAC_MULL    || idex.mac_cmd == MAC_MULS_W  || idex.mac_cmd == MAC_MULU_W  ||
+                               idex.mac_cmd == MAC_DMULS_L || idex.mac_cmd == MAC_DMULU_L || idex.mac_cmd == MAC_ACCUM_L ||
+                               idex.mac_cmd == MAC_ACCUM_W;
 wire            ex_fault_dec = idex.fetch_fault || idex.illegal || (idex.privileged && !ex_md_view);
 
 always_comb begin
@@ -3451,6 +3510,24 @@ always_comb begin
     ex_result.arith         = idex.fpu_op == FOP_ARITH;     //(no fault: below)
     ex_result.fpu_fra       = idex.fpu_fra;
     ex_result.fpu_opc       = idex.fpu_opc;
+    //When it leaves MA (ma_cpl_now). A fault leaves at once whatever these say
+    ex_result.cp_dsp        = ex_dsp;
+    ex_result.cp_now        = idex.mem_op != MEM_RMW && (ex_dsp ? idex.mem_op != MEM_MAC : idex.fpu_op != FOP_ARITH &&
+                                                         (idex.mem_op == MEM_NONE || idex.mem_op == MEM_STORE));
+    ex_result.cp_tst        = idex.mem_op == MEM_RMW && idex.byte_op == BYTE_TST;
+    ex_result.cp_snd        = (idex.mem_op == MEM_RMW && idex.byte_op != BYTE_TST) || idex.mem_op == MEM_MAC;
+    ex_result.cp_rsp        = idex.mem_op != MEM_RMW && !ex_dsp && idex.mem_op != MEM_NONE && idex.mem_op != MEM_STORE;
+    ex_result.cf_cmp        = fpu_is_fcmp(idex.inst);
+    ex_result.cf_div        = idex.inst[3:0] == 4'h3 || (idex.inst[3:0] == 4'hD && idex.inst[7:5] == 3'b011);
+    ex_result.cf_vec        = idex.inst[3:0] == 4'hD && idex.inst[7:5] == 3'b111;
+    ex_result.cf_dbl        = idex.inst[3:0] <= 4'h2 || idex.inst[3:1] == 3'b010 ||
+                              (idex.inst[3:0] == 4'hD && idex.inst[7:5] == 3'b001);
+    ex_result.cf_bg         = !fpu_is_fcmp(idex.inst) && (!idex.fpu_dst[5] || idex.fpu_dst[4]);
+    ex_result.cf_dcf        = ex_dcf;
+    ex_result.mv_c          = idex.inst[3:0] == 4'hC;
+    ex_result.mv_p          = idex.inst[7:5] == 3'b010;
+    ex_result.mv_f          = ex_mv && !ex_fault_dec ? ex_mv_f : 2'b00;
+    ex_result.mv_d          = ex_mv && !ex_fault_dec ? ex_mv_d : 2'b00;
     ex_result.delay_slot    = idex.delay_slot;
     ex_result.gpr0_we       = idex.gpr0_we;
     ex_result.gpr0_dst      = idex.gpr0_dst;
@@ -4373,7 +4450,7 @@ always_comb begin
     ma_result.fschg         = exma.fschg;
     //SH-4 port: FPU arithmetic leaves MA with its result (the done clock completes MA)
     if(exma.fpu_op == FOP_ARITH) begin
-        if(fpu_is_fcmp(exma.inst)) begin
+        if(ma_fcmp) begin
             ma_result.fpu_op = FOP_NONE;
             ma_result.t_we   = 1'b1;     //(its T: fcq_t in WB, a double's dpu_t)
         end
@@ -4454,17 +4531,15 @@ logic           fpu_started;
 logic           fpu_t;
 wire            fpu_arith_ma = exma.valid && exma.arith;
 wire            ftrv_ma      = exma.fpu_dst[5:4] == 2'b11;                    //FTRV: fpu_dst 11_00nn
-wire            fpu_bg_op    = !fpu_is_fcmp(exma.inst) && (!exma.fpu_dst[5] || exma.fpu_dst[4]);  //(not FTRC: FPUL)
+wire            fpu_bg_op    = exma.cf_bg;  //(not FTRC: FPUL)
 //The divider (2026-12-05): FDIV, FSQRT and FSRRA run in a unit of their own (u_fdiv, sh4_fpu with DIVU), so that
 //the main unit's work goes on beside a division (17 clocks; a square root 30, FSRRA 47): the arithmetic behind one
 //held MA for all of it, and everything behind that. A division starts with both units free of a background result
 //(its operands may be the main unit's); an operation of the main unit, with no division running whose register it
 //reads or writes (div_cf: by register number, either bank; FIPR and FTRV wait for any).
-wire            ma_div       = exma.inst[3:0] == 4'h3 ||
-                               (exma.inst[3:0] == 4'hD && (exma.inst[7:4] == 4'h6 || exma.inst[7:4] == 4'h7));
-wire            ma_vec       = exma.inst[3:0] == 4'hD && exma.inst[7:4] >= 4'hE;
-wire            div_cf       = bgd_busy && (ma_vec || exma.inst[11:8] == bgd_dst[3:0] || exma.inst[7:4] == bgd_dst[3:0] ||
-                                            (exma.inst[3:0] == 4'hE && bgd_dst[3:0] == 4'd0));
+wire            ma_div       = exma.cf_div;
+wire            ma_vec       = exma.cf_vec;
+wire            div_cf       = bgd_busy && exma.cf_dcf;
 //An operation of the main unit may start in the clock the result before it is written (2026-12-05: a clock sooner;
 //main_wr_now, not FTRV's four): the unit takes it, where it is an operand, from its result register (byp_*, from
 //registered compares a clock ahead), the other operands from its latch (taken in every clock). Not FIPR and FTRV, which
@@ -4475,7 +4550,7 @@ wire            fpu_go       = fpu_arith_ma && !fpu_started && (!bgf_busy || (ma
 //FCMP/EQ and FCMP/GT (2026-12-05) compare in MA, from the register file's reads, without the unit (it took two clocks
 //there): once no result is in the main unit's background and no division writes one of their registers, all their
 //operands are in the file (fcmp_ok). Their T leaves MA with the packet into the running T (r_t).
-wire            ma_fcmp      = fpu_is_fcmp(exma.inst);
+wire            ma_fcmp      = exma.cf_cmp;
 logic           fc_wbhit_q;     //WB writes one of this FCMP's registers in its first MA clock (below, at fc_a)
 wire    [2:0]   id_fc_m      = idex.inst[7:5], id_fc_n = idex.inst[11:9];
 wire            ex_fc_wr     = exma.valid &&
@@ -4498,8 +4573,7 @@ wire            fcmp_sok     = (!bgf_busy || main_wr_now) && !div_cf && !fc_wbhi
 //PR by the time it is in MA.
 wire            ma_pr        = fpscr_r[19];
 wire            ma_quiet     = !bgf_busy && !bgd_busy && !wb_he && !wb_ho;
-wire            ma_dbl       = ma_pr && (exma.inst[3:0] <= 4'h2 || exma.inst[3:1] == 3'b010 ||
-                                         (exma.inst[3:0] == 4'hD && exma.inst[7:5] == 3'b001));
+wire            ma_dbl       = ma_pr && exma.cf_dbl;
 wire            ma_dtrc      = exma.inst[3:0] == 4'hD && exma.inst[4];
 logic           dpu_busy, dpu_fin, dpu_t;
 logic   [63:0]  dpu_res;
@@ -5662,10 +5736,10 @@ wire            t_rte    = ex_advance && idex.event_rte;
 wire            t_ex_we  = !i_REDIRECT_VALID && !t_rte && ex_advance && alu_t_we && !ar_late;
 wire            t_ar_we  = !i_REDIRECT_VALID && !t_rte && ex_advance && ar_late;
 wire            t_ma_we  = ma_complete && exma.valid && !exma.fault && !wb_fault_pending && ma_result.t_we;
-wire            t_fc_we  = !i_REDIRECT_VALID && !t_rte && t_ma_we && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst) &&
+wire            t_fc_we  = !i_REDIRECT_VALID && !t_rte && t_ma_we && exma.fpu_op == FOP_ARITH && ma_fcmp &&
                            !ma_pr;
 //a double FCMP's T (u_dpu's register, dpu_t) with the rest, off fcmp_t's way (upstream 2026-12-14)
-wire            t_dfc_we = t_ma_we && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst) && ma_pr;
+wire            t_dfc_we = t_ma_we && exma.fpu_op == FOP_ARITH && ma_fcmp && ma_pr;
 //the byte RMW's T (TST.B, TAS.B) as ma_result has it, but not through ma_result.t_data, which holds an FCMP's T too
 //(upstream 2026-12-17)
 wire            rmw_t    = exma.byte_op == BYTE_TST ? (ma_first_value[7:0] & exma.mac_b[7:0]) == 8'd0 :
@@ -5700,7 +5774,7 @@ generate for(g_rl = 0; g_rl < 4; g_rl = g_rl + 1) begin : g_adv_rail
     wire t_ma_we_r = MC && exma.valid && !exma.fault && !wb_fault_pending && ma_result.t_we;
     (* keep *) wire t_base_r  = i_REDIRECT_VALID ? i_SR[0] : t_rte_r ? i_SSR[0] :
                      (t_ma_we_r && exma.mem_op == MEM_RMW) ? rmw_t :
-                     (t_ma_we_r && exma.fpu_op == FOP_ARITH && fpu_is_fcmp(exma.inst) && ma_pr) ? dpu_t :
+                     (t_ma_we_r && exma.fpu_op == FOP_ARITH && ma_fcmp && ma_pr) ? dpu_t :
                      fcq_we ? fcq_t : arq_we ? arq_t :
                      (!exma.valid && !mawb.valid) ? i_SR[0] : r_t;
     assign rl_t_base[g_rl]     = t_base_r;
