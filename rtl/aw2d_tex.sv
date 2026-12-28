@@ -291,7 +291,9 @@ module aw2d_tex #(
                 clr_i <= clr_i + 10'd1;
                 if (clr_i == 10'd1023) clr <= 1'b0;
             end
-            if (rq_push) rq[rq_wp[2:0]] <= rq_new;
+            // the next free place takes the word whether it is asked for or not (rq_wp then says so): the asking, the
+            // front's tag and line compares, is not on every bit's enable (2026-12-28)
+            if (!rq_full) rq[rq_wp[2:0]] <= rq_new;
             rq_wp <= rq_wp_n;
             rq_tp <= rq_tp_n;
             if (tx_valid) begin

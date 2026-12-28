@@ -481,7 +481,8 @@ module aw2d_core #(
     reg  [17:0]  q2_zm, q2_r0, q3_r0, q4_r0;
     reg  [35:0]  q3_t;
     reg signed [44:0] q4_rd;
-    reg signed [50:0] q5_uu, q5_vvv, q6_uu, q6_vvv;
+    reg signed [50:0] q6_uu, q6_vvv;
+    reg  [16:0]  q5_r1;
     reg signed [7:0]  q5_su, q5_sv, q6_su, q6_sv;
     reg  [23:0]  q8_u, q8_vv;
     // q7 keeps the 25 bits psat needs; a value beyond them is kept as one beyond psat's clamp, which gives the same
@@ -528,9 +529,12 @@ module aw2d_core #(
             q5_v <= q4_v; q5_sb <= q4_sb; q5_p <= q4_p;
             // r1, the reciprocal, lies in 65,536..131,071 (every normalised depth, and 131,008 for 0): 17 bits unsigned
             // (2026-12-19, room: was 19 bits signed)
-            q5_uu <= q4_u * $signed({1'b0, q4_r1[16:0]}); q5_vvv <= q4_vv * $signed({1'b0, q4_r1[16:0]});
+            // (2026-12-28: r1 is made here and the products in the next stage, which only passed them on: the sum and the
+            // multiplication in one clock were among the system clock's longest paths, q4_rd -> q5_uu)
+            q5_r1 <= q4_r1[16:0]; q5_u <= q4_u; q5_vv <= q4_vv;
             q5_su <= pshs(q4_p, q4_shu); q5_sv <= pshs(q4_p, q4_shv);
-            q6_v <= q5_v; q6_sb <= q5_sb; q6_uu <= q5_uu; q6_vvv <= q5_vvv; q6_su <= q5_su; q6_sv <= q5_sv;
+            q6_v <= q5_v; q6_sb <= q5_sb; q6_su <= q5_su; q6_sv <= q5_sv;
+            q6_uu <= q5_u * $signed({1'b0, q5_r1}); q6_vvv <= q5_vv * $signed({1'b0, q5_r1});
             q7_v <= q6_v; q7_sb <= q6_sb; q7_wu <= pshw(q6_uu, q6_su); q7_wv <= pshw(q6_vvv, q6_sv);
             q8_v <= q7_v; q8_sb <= q7_sb; q8_u <= psat(q7_wu, ctl[53]); q8_vv <= psat(q7_wv, ctl[54]);
         end
