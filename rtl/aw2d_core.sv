@@ -951,14 +951,12 @@ module aw2d_core #(
     wire [ROWB-1:0] ez_wa = ezc_busy ? ezc_i : p9_a[TA-1:5];
     wire [EZB-1:0] ez_wd = ezc_busy ? zcode(bg_depth) : zcode(p9_d[63:32]);
     integer       el;
-    // (2026-12-28: written from registers, a clock later: the blend's products were on the way to 32 block memories. A read
-    // at the edge of a write takes that write's code from them: what a read gives, and when, is the same.)
+    // (2026-12-28: written from registers, a clock later: the blend's products were on the way to 32 block memories. The
+    // walker may find a code a clock older for it: codes only rise, so again it fails no pixel that would pass.)
     reg           ezw_v;
     reg [ROWB-1:0] ezw_a;
     reg  [31:0]   ezw_m;                    // the places of the row written
     reg [EZB-1:0] ezw_d;
-    reg  [31:0]   ezb_m;                    // ezq's places to take from ezb_d
-    reg [EZB-1:0] ezb_d;
     wire [ROWB-1:0] ez_rr = ez_ra[ROWB + LINE_STEP - 2 : LINE_STEP - 1];
     always_ff @(posedge clk) begin
         ezw_v <= ez_we; ezw_a <= ez_wa; ezw_d <= ez_wd;
@@ -966,63 +964,51 @@ module aw2d_core #(
             ezw_m[el] <= ezc_busy || p9_a[4:0] == el;
             if (ezw_v && ezw_m[el]) ezm[ezw_a][el] <= ezw_d;
         end
-        if (ez_re) begin
-            ezq   <= ezm[ez_rr];
-            ezb_m <= ezw_v && ezw_a == ez_rr ? ezw_m : 32'd0;
-            ezb_d <= ezw_d;
-        end
+        if (ez_re) ezq <= ezm[ez_rr];
     end
     reg  [31:0]   ez_f;
-    wire          ez_fb = ez_zm <= {1'b0, ezb_d};
-    always_comb for (el = 0; el < 32; el = el + 1) ez_f[el] = ezb_m[el] ? ez_fb : ez_zm <= {1'b0, ezq[el]};
-    // the codes from the walker's place on (none fails past the row's end), and from the next primitive's first place
-    wire [31:0]   ez_fw = ez_f >> wx[4:0], ez_fs = ez_f >> s_xs[4:0];
-    // to the line's end (the places past it, rem of them on, count as failing) from 8 places on, and the 8 before
-    wire [31:0]   ez_xm = ~(32'hFFFFFFFF >> (5'd31 - xe[4:0]));
-    logic [31:0]  ez_t;                     // the walker's place + 8 not reached, past the line's end, or failing
-    logic  [7:0]  ez_g;
-    logic [8:0]   ez_k8, ez_k4, ez_ke;      // the three answers 0 to 8 places on
-    always_comb begin
-        for (int i = 0; i < 32; i = i + 1) ez_t[i] = ez_f[i] || ez_xm[i] || i < {1'b0, wx[4:0]} + 6'd8;
-        for (int i = 0; i < 8; i = i + 1)  ez_g[i] = ez_fw[i] || i > rem;
-        for (int i = 0; i < 9; i = i + 1) begin
-            ez_k8[i] = &ez_fw[i +: 8];
-            ez_k4[i] = &ez_fw[i +: 4];
-        end
-        ez_ke[8] = &ez_t;
-        for (int i = 7; i >= 0; i = i - 1) ez_ke[i] = ez_ke[i + 1] && ez_g[i];
+    always_comb for (el = 0; el < 32; el = el + 1) ez_f[el] = ez_zm <= {1'b0, ezq[el]};
+    // For each place of the row, in registers: from it on 8 (4) pixels fail; all to the line's end do. (2026-12-28: the
+    // walker's place's are picked from these a clock ahead, below. So the check starts at a line's third clock, no longer
+    // at its second: the memory, the comparisons, the pick, the skip and cur's step do not fit in two.)
+    wire [31:0]   ez_xm = ~(32'hFFFFFFFF >> (5'd31 - xe[4:0]));      // (the places past the line's end)
+    (* dont_retime *) reg [31:0] ezr_8, ezr_4, ezr_e;
+    always_ff @(posedge clk) for (int i = 0; i < 32; i = i + 1) begin
+        ezr_8[i] <= i <= 24 && &ez_f[(i < 25 ? i : 24) +: 8];
+        ezr_4[i] <= i <= 28 && &ez_f[(i < 29 ? i : 28) +: 4];
+        ezr_e[i] <= &((ez_f | ez_xm) | ~(32'hFFFFFFFF << i));
     end
+    // the three answers 0 to 8 places on from the walker's (past the row's end nothing reads them)
+    wire [31:0]   ez_k8 = ezr_8 >> wx[4:0], ez_k4 = ezr_4 >> wx[4:0], ez_ke = ezr_e >> wx[4:0];
+    reg           ez_rv, ez_rev;            // ezr_8 and ezr_4 (ezr_e) are the walker's row's, for the current primitive
     // the next clock's, where the walker goes (as wx_n; where a line ends only the take-over on the same row counts, ez_v)
     wire          ez_ne = !fen ? ez_ke[0] : skip8 ? ez_ke[8] : skip4 ? ez_ke[4] : step2 ? ez_ke[2] : ez_ke[1];
-    wire          ez_n8 = !fen ? ez_k8[0] : line_end ? &ez_fs[7:0] : skip8 ? ez_k8[8] : skip4 ? ez_k8[4] : step2 ? ez_k8[2] : ez_k8[1];
-    wire          ez_n4 = !fen ? ez_k4[0] : line_end ? &ez_fs[3:0] : skip8 ? ez_k4[8] : skip4 ? ez_k4[4] : step2 ? ez_k4[2] : ez_k4[1];
+    wire          ez_n8 = !fen ? ez_k8[0] : line_end ? ezr_8[s_xs[4:0]] : skip8 ? ez_k8[8] : skip4 ? ez_k8[4] : step2 ? ez_k8[2] : ez_k8[1];
+    wire          ez_n4 = !fen ? ez_k4[0] : line_end ? ezr_4[s_xs[4:0]] : skip8 ? ez_k4[8] : skip4 ? ez_k4[4] : step2 ? ez_k4[2] : ez_k4[1];
     always_ff @(posedge clk) begin
         ez_he <= ez_ne; ezg_he <= {EZG{ez_ne}};
-        ez_ev <= st == S_WALK && (!fen || !line_end) && ez_md && !ezc_busy && !ezc_d;
+        ez_rev <= st == S_WALK && (!fen || !line_end) && ez_md && !ezc_busy && !ezc_d && !ezc_d2;
+        ez_ev  <= st == S_WALK && (!fen || !line_end) && ez_rev;
     end
     // synthesis translate_off
-    // the same three, made for each place and picked by wx where they are used
-    logic [31:0]  ezr_8, ezr_4, ezr_e;
-    always_ff @(posedge clk) begin
-        for (int i = 0; i < 32; i = i + 1) begin
-            ezr_8[i] <= i <= 24 && &ez_f[(i < 25 ? i : 24) +: 8];
-            ezr_4[i] <= i <= 28 && &ez_f[(i < 29 ? i : 28) +: 4];
-            ezr_e[i] <= &((ez_f | ez_xm) | ~(32'hFFFFFFFF << i));
-        end
-        if (!rst && st == S_WALK && ((ez_v && (ez_h8 != ezr_8[wx[4:0]] || ez_h4 != ezr_4[wx[4:0]])) ||
-                                     (ez_ev && ez_he != ezr_e[wx[4:0]])))
-            $fatal(1, "aw2d_core: the early depth check picked ahead is not the walker's place's");
-    end
+    // what was picked ahead against the newest codes: what failed still does
+    always_ff @(posedge clk) if (!rst && st == S_WALK && ((ez_v && !ez_rv) || (ez_ev && !ez_rev) ||
+        (ez_v && ((ez_h8 && !ezr_8[wx[4:0]]) || (ez_h4 && !ezr_4[wx[4:0]]))) || (ez_ev && ez_he && !ezr_e[wx[4:0]])))
+        $fatal(1, "aw2d_core: the early depth check picked ahead leaves out a pixel that passes");
     // synthesis translate_on
     wire [EZB:0]  ez_zn = {1'b0, zcode(n_depth)} + 2'd2;      // the next primitive's
+    reg           ezc_d2;
+    wire          ez_stay = st == S_WALK && (!fen || !line_end || (last_y && fastsw && ez_zn <= ez_zm &&
+                s_ys[ROWB + LINE_STEP - 2 : LINE_STEP - 1] == wy[ROWB + LINE_STEP - 2 : LINE_STEP - 1]));
     always_ff @(posedge clk) begin
         ez_h8 <= ez_n8; ezg_h8 <= {EZG{ez_n8}};
         ez_h4 <= ez_n4; ezg_h4 <= {EZG{ez_n4}};
         // still the walker's row in the next clock, and still failing for the primitive then: the same one, or the
         // next one taken over at once on the same row whose nearest depth is not nearer (it fails wherever this one
         // does)
-        ez_v <= st == S_WALK && (!fen || !line_end || (last_y && fastsw && ez_zn <= ez_zm &&
-                s_ys[ROWB + LINE_STEP - 2 : LINE_STEP - 1] == wy[ROWB + LINE_STEP - 2 : LINE_STEP - 1])) && !ezc_busy && !ezc_d;
+        ez_rv <= ez_stay && !ezc_busy && !ezc_d && !ezc_d2;     // (the fill's last row is written a clock after it)
+        ez_v  <= ez_stay && ez_rv;
+        ezc_d2 <= ezc_d;
         ezc_d <= ezc_busy;
         if (take) begin ezc_busy <= 1'b1; ezc_i <= '0; end
         else if (ezc_busy) begin ezc_i <= ezc_i + 1'b1; if (&ezc_i) ezc_busy <= 1'b0; end
