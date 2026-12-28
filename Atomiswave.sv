@@ -100,10 +100,10 @@ localparam CONF_STR = {
 	"O[4],HDMI deinterlace,Weave,Bob;",
 `endif
 	"P1,CPU clock (overclock);",
-	"P1O[9:8],Clock,72.2 MHz: No OC (Safe),100 MHz: Min OC,118 MHz: Avg OC,130 MHz: TEST;",
+	"P1O[9:8],Clock,76.5 MHz: No OC (Safe),108 MHz: Min OC,118 MHz: Avg OC,130 MHz: TEST;",
 	"P1R0,Reset to apply;",
 	"P1-;",
-	"P1-,Above 72.2 MHz the CPU runs;",
+	"P1-,Above 76.5 MHz the CPU runs;",
 	"P1-,faster than the FPGA design;",
 	"P1-,is verified for. Games may;",
 	"P1-,then hang or restart or show;",
@@ -140,7 +140,7 @@ localparam CONF_STR = {
 ////////////////////   CLOCKS   ///////////////////
 
 wire clk_sys;           // 81 MHz: the machine (pixels 81 / 6 = 13.5 MHz)
-wire clk_cpu;           // the SH-4: 72.2, 100, 118.2 or 130 MHz by the OSD (cpu_clk.sv), set while the machine is held
+wire clk_cpu;           // the SH-4: 76.5, 108.3, 118.2 or 130 MHz by the OSD (cpu_clk.sv), set while the machine is held
 wire pll_locked;
 
 pll pll
@@ -411,7 +411,7 @@ wire signed [15:0] audio_l, audio_r;
 `define AW_TA_LATE 1'b0
 `define AW_DDR_WOVR 3'b011
 `endif
-aw_sys #(.PCLK_NUM(18), .PCLK_DEN(26), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
+aw_sys #(.PCLK_NUM(17), .PCLK_DEN(26), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
 	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(rst_mem), .rst(hold), .rst_ld(hold_ld), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
 	.pad(pad), .pad_present(4'b0011), .coin(coin), .gun_aim(gun_aim), .gun_trig(gun_trig), .pad_axis(pad_axis), .trk_take(trk_take), .tch_pos(pdl_pos[0]), .tch_on(gun_trig[0]), .hdr_flags(hdr_flags),
