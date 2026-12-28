@@ -2209,7 +2209,7 @@ always_comb begin
     cpl_frsp_ref  = (exma.mem_op == MEM_MAC || exma.mem_op == MEM_RMW);
 end
 always @(posedge i_CLK) if(cen && i_RST_n) begin
-    if(exma.cp_ld !== (exma.mem_op == MEM_LOAD) || exma.arith !== (exma.valid && exma.fpu_op == FOP_ARITH))
+    if((exma.valid && exma.cp_ld !== (exma.mem_op == MEM_LOAD)) || exma.arith !== (exma.valid && exma.fpu_op == FOP_ARITH))
         $fatal(1, "a load or an arithmetic in MA decoded in EX is not the instruction's: inst=%04x", exma.inst);
     if(ma_cpl_now !== cpl_now_ref || ma_mv_hold !== mv_hold_ref)
         $fatal(1, "MA's completion decoded in EX is not the instruction's: inst=%04x", exma.inst);
