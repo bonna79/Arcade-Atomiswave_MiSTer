@@ -810,6 +810,22 @@ module aw2d_core #(
         p7_k  <= {1'b0, nf6} + {8'd0, nf6[7]};
         p7_fs <= mul8(8'hff, nf6);
     end
+    // Lane 1's (it has no offset colour): colour * k + fog * 256, one sum in the multipliers, so that only its saturation is
+    // left behind them (2026-12-28: the fog's adder and the choice without fog were there, on the 81 MHz clock's longest
+    // paths). Without fog k is 256 and the fog's factor 0: the colour as it is.
+    reg   [8:0]   p7_k1;
+    reg           p7_fg1;
+    always_ff @(posedge clk) begin
+        p7_k1  <= s7c[18] ? {1'b0, nf6} + {8'd0, nf6[7]} : 9'd256;
+        p7_fg1 <= s7c[18];
+    end
+    function automatic [7:0] fog1(input [7:0] c, input [8:0] k, input [7:0] fc, input g);
+        reg [16:0] p;
+        begin
+            p = c * k + fc * {g, 8'd0};
+            fog1 = p[16] ? 8'hff : p[15:8];
+        end
+    endfunction
     // the offset colour, or zeros, of the pixel's bank
     reg  [23:0]   ofs_g;
     always_ff @(posedge clk) ofs_g <= s7c[3] ? bk_ofs[k6] : 24'd0;
@@ -835,8 +851,11 @@ module aw2d_core #(
         k8   <= k7;
         pr8  <= pr7;
         // (a pair has one depth, so one fog value; most translucent sprites ask for fog and get f = 0)
-        p8_c1 <= {p7_c1[31:24], !s8c[18] ? p7_c1[23:0] : {fogc(p7_c1[23:16], 8'd0, p7_k, p7_fs, p7_fc[23:16]),
-                  fogc(p7_c1[15:8], 8'd0, p7_k, p7_fs, p7_fc[15:8]), fogc(p7_c1[7:0], 8'd0, p7_k, p7_fs, p7_fc[7:0])}};
+        p8_c1 <= {p7_c1[31:24], fog1(p7_c1[23:16], p7_k1, p7_fc[23:16], p7_fg1), fog1(p7_c1[15:8], p7_k1, p7_fc[15:8], p7_fg1),
+                  fog1(p7_c1[7:0], p7_k1, p7_fc[7:0], p7_fg1)};
+        // synthesis translate_off
+        if (p7_v && pr7 && p7_fg1 != s8c[18]) $fatal(1, "aw2d_core: lane 1's fog is not its pixel's");
+        // synthesis translate_on
         p8_c <= {p7_c[31:24], !s8c[18] ? p8_o : {fogc(p7_c[23:16], ofs_g[23:16], p7_k, p7_fs, p7_fc[23:16]),
                  fogc(p7_c[15:8], ofs_g[15:8], p7_k, p7_fs, p7_fc[15:8]), fogc(p7_c[7:0], ofs_g[7:0], p7_k, p7_fs, p7_fc[7:0])}};
     end
