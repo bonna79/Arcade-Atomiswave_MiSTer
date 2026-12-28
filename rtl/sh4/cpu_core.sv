@@ -10,7 +10,8 @@
 module cpu_core #(
     parameter [31:0] RESET_PC   = 32'hA000_0000,
     parameter        BIG_ENDIAN = 1'b1,
-    parameter        SH4        = 1'b1      //SH-4 port: 1 = the SH7091's caches (sh4_cache.sv) and register addresses, 0 = HS3's SH7709S
+    parameter        SH4        = 1'b1,     //SH-4 port: 1 = the SH7091's caches (sh4_cache.sv) and register addresses, 0 = HS3's SH7709S
+    parameter        INT_NX     = 1'b0      //1 = the interrupt compare is made a clock ahead from i_INT_*_NX (exc_handler)
 ) (
     /* CLOCK AND RESET */
     input   wire            i_POR_n,
@@ -37,6 +38,8 @@ module cpu_core #(
     input   wire            i_INT_VALID,
     input   wire    [3:0]   i_INT_LEVEL,
     input   wire    [11:0]  i_INT_CODE,
+    input   wire            i_INT_VALID_NX,         //the next clock's, with INT_NX = 1 (exc_handler)
+    input   wire    [3:0]   i_INT_LEVEL_NX,
     output  wire            o_INT_ACK,
     output  wire            o_NMI_ACK,
 
@@ -387,6 +390,8 @@ endgenerate
     exception entry, RTE restore, and retired pipeline control-register writes.
 */
 
+wire            srnx_bl, srnx_ctl, srnx_ssr;        //where the next clock's SR comes from
+
 ctrl_reg u_ctrl_reg (
     .i_RST_n                (core_rst_n                             ),
     .i_CLK                  (i_CLK                                  ),
@@ -414,7 +419,10 @@ ctrl_reg u_ctrl_reg (
     .o_SPC                  (ctrl_spc                               ),
     .o_VBR                  (ctrl_vbr                               ),
     .o_SGR                  (ctrl_sgr                               ),
-    .o_DBR                  (ctrl_dbr                               )
+    .o_DBR                  (ctrl_dbr                               ),
+    .o_SRNX_BL              (srnx_bl                                ),
+    .o_SRNX_CTL             (srnx_ctl                               ),
+    .o_SRNX_SSR             (srnx_ssr                               )
 );
 
 
@@ -430,7 +438,8 @@ ctrl_reg u_ctrl_reg (
 
 exc_handler #(
     .RESET_PC               (RESET_PC                               ),
-    .SH4                    (SH4                                    )
+    .SH4                    (SH4                                    ),
+    .INT_NX                 (INT_NX                                 )
 ) u_exc_handler (
     .i_POR_n                (i_POR_n                                ),
     .i_RST_n                (i_RST_n                                ),
@@ -461,6 +470,14 @@ exc_handler #(
     .i_INT_VALID            (i_INT_VALID                            ),
     .i_INT_LEVEL            (i_INT_LEVEL                            ),
     .i_INT_CODE             (i_INT_CODE                             ),
+    .i_INT_VALID_NX         (i_INT_VALID_NX                         ),
+    .i_INT_LEVEL_NX         (i_INT_LEVEL_NX                         ),
+    .i_SRNX_BL              (srnx_bl                                ),
+    .i_SRNX_CTL             (srnx_ctl                               ),
+    .i_SRNX_SSR             (srnx_ssr                               ),
+    .i_SRNX_CTL_BL          (pipe_ctrl_data[28]                     ),
+    .i_SRNX_CTL_IMASK       (pipe_ctrl_data[7:4]                    ),
+    .i_SSR                  (ctrl_ssr                               ),
     .o_INT_ACK              (o_INT_ACK                              ),
     .o_NMI_ACK              (o_NMI_ACK                              ),
 

@@ -214,7 +214,7 @@ function automatic logic [31:0] upd(input logic [31:0] old, input logic [31:0] m
 endfunction
 
 //register reads (as the chip shows them)
-wire    [6:0]   si = sidx(a);
+logic   [6:0]   si;                             //sidx(a), decoded with the request (2026-12-28)
 wire    [31:0]  sq = sv[si[5:0]] ? st[si[5:0]] : srst(si[5:0]);
 logic   [31:0]  rd;
 always_comb begin
@@ -268,7 +268,7 @@ endfunction
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin
         busy <= 1'b0; rsp_q <= 32'd0;
-        q_v <= 1'b0; q_write <= 1'b0; q_addr <= 32'd0; q_wdata <= 32'd0; q_wstrb <= 4'd0;
+        q_v <= 1'b0; q_write <= 1'b0; q_addr <= 32'd0; si <= 7'd0; q_wdata <= 32'd0; q_wstrb <= 4'd0;
         sv <= 64'd0;
         pctra <= 32'd0; pdtra <= 16'd0;
         dsar2 <= 32'd0; dtcr2 <= 32'd0; dchcr2 <= 32'd0; dmaor <= 32'd0;
@@ -286,6 +286,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         if(BUS.req_ready) begin
             q_write <= BUS.req_write;
             q_addr  <= BUS.req_addr;
+            si      <= sidx({BUS.req_addr[31:2], 2'b00});
             q_wdata <= BUS.req_wdata;
             q_wstrb <= BUS.req_wstrb;
         end
@@ -360,9 +361,22 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         end
     end
 end
-//a storage-only register's write: the word as it reads now, changed within its mask
-always_ff @(posedge i_CLK)
-    if(cen && wr && si[6]) st[si[5:0]] <= upd(sq, smask(si[5:0]));
+//a storage-only register's write: the word as it reads now, changed within its mask. Into the RAM a clock later, from
+//registers (2026-12-28): the next request is registered two clocks after this one at the soonest (busy between them)
+logic           st_we_q;
+logic   [5:0]   st_wa_q;
+logic   [31:0]  st_wd_q;
+always_ff @(posedge i_CLK or negedge i_RST_n)
+    if(!i_RST_n) st_we_q <= 1'b0;
+    else if(cen) st_we_q <= wr && si[6];
+always_ff @(posedge i_CLK) if(cen) begin
+    st_wa_q <= si[5:0];
+    st_wd_q <= upd(sq, smask(si[5:0]));
+    if(st_we_q) st[st_wa_q] <= st_wd_q;
+end
+//synthesis translate_off
+always @(posedge i_CLK) if(i_RST_n && cen && q_v && st_we_q) $fatal(1, "sh4_periph: a request right behind a write");
+//synthesis translate_on
 //a received character into the FIFO (its count and pointers above)
 always_ff @(posedge i_CLK)
     if(cen && i_SCIF_RX_VALID && sc_re && !sc_rfrst && rx_n != 5'd16) rxf[rx_wp] <= i_SCIF_RX_DATA;

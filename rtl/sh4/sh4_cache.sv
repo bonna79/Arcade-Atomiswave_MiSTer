@@ -490,7 +490,7 @@ sh4_ram_wt #(.AW(10), .DW(19), .BL(1), .LATE_BYP(1)) u_ic_tag  (.i_CLK(i_CLK), .
     .i_WE(ic_tag_we), .i_BWE(1'b1), .i_WADDR(ic_tag_waddr), .i_DI(ic_tag_wdata), .o_DO(ic_tag_q));
 sh4_ram_wt #(.AW(10), .DW(1),  .BL(1), .LATE_BYP(1)) u_ic_v    (.i_CLK(i_CLK), .i_EN(cen), .i_RADDR(ic_ridx),
     .i_WE(ic_v_we),   .i_BWE(1'b1), .i_WADDR(ic_v_waddr),   .i_DI(ic_v_wdata),   .o_DO(ic_v_q));
-sh4_ram_wt #(.AW(13), .DW(32), .BL(1), .LATE_BYP(1)) u_ic_data (.i_CLK(i_CLK), .i_EN(cen), .i_RADDR({ic_ridx, ic_rword}),
+sh4_ram_wt #(.AW(13), .DW(32), .BL(1), .LATE_BYP(1), .WR_LATE(1)) u_ic_data (.i_CLK(i_CLK), .i_EN(cen), .i_RADDR({ic_ridx, ic_rword}),
     .i_WE(ic_dat_we), .i_BWE(1'b1), .i_WADDR(ic_dat_waddr), .i_DI(ic_dat_wdata), .o_DO(ic_data_q));
 //The store snoop: copies of the tag and V arrays, written with them, read with the data port's live address.
 logic   [18:0]  ics_tag_q;

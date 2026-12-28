@@ -38,7 +38,12 @@ module ctrl_reg (
     output  logic   [31:0]  o_SPC,
     output  logic   [31:0]  o_VBR,
     output  logic   [31:0]  o_SGR,
-    output  logic   [31:0]  o_DBR
+    output  logic   [31:0]  o_DBR,
+    //Which SR the next clock has, for the interrupt compare made ahead of it (exc_handler): none (a reset, an exception
+    //entry: BL set), the control write's word, SSR; none of the three, as it is now (I3-I0 and BL)
+    output  wire            o_SRNX_BL,
+    output  wire            o_SRNX_CTL,
+    output  wire            o_SRNX_SSR
 );
 
 ///////////////////////////////////////////////////////////
@@ -70,6 +75,10 @@ localparam logic [2:0] CTRL_DBR           = 3'd7;
     One arbiter keeps exception entry atomic with respect to retired LDC/STC.
     Priority is reset, reset-like exception, exception entry, RTE, then WB.
 */
+
+assign  o_SRNX_BL  = !i_RST_n || (i_CEN && (i_RESET_LIKE_VALID || i_EXC_ENTRY_VALID));
+assign  o_SRNX_CTL = i_CEN && i_PIPE_CTRL_WE && i_PIPE_CTRL_DST == CTRL_SR;
+assign  o_SRNX_SSR = i_CEN && i_RTE_RESTORE_VALID;
 
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin

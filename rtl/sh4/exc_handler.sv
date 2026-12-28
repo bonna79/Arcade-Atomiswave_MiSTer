@@ -9,7 +9,8 @@
 
 module exc_handler #(
     parameter [31:0] RESET_PC = 32'hA000_0000,
-    parameter        SH4      = 1'b0            //SH-4 port: 1 = TRA, EXPEVT, INTEVT, TEA at the SH-4's addresses (CCN)
+    parameter        SH4      = 1'b0,           //SH-4 port: 1 = TRA, EXPEVT, INTEVT, TEA at the SH-4's addresses (CCN)
+    parameter        INT_NX   = 1'b0            //1 = the interrupt compare is made a clock ahead (Event Selection)
 ) (
     /* CLOCK AND RESET */
     input   wire            i_POR_n,
@@ -46,6 +47,15 @@ module exc_handler #(
     input   wire            i_NMI_BLMSK,
     input   wire            i_INT_VALID,
     input   wire    [3:0]   i_INT_LEVEL,
+    //With INT_NX = 1: the next clock's request, and what the next clock's SR is made of (ctrl_reg)
+    input   wire            i_INT_VALID_NX,
+    input   wire    [3:0]   i_INT_LEVEL_NX,
+    input   wire            i_SRNX_BL,
+    input   wire            i_SRNX_CTL,
+    input   wire            i_SRNX_SSR,
+    input   wire            i_SRNX_CTL_BL,
+    input   wire    [3:0]   i_SRNX_CTL_IMASK,
+    input   wire    [31:0]  i_SSR,
     input   wire    [11:0]  i_INT_CODE,
     output  wire            o_INT_ACK,      //interrupt accepted this cycle (INTC latches INTEVT2)
     output  wire            o_NMI_ACK,      //NMI accepted this cycle (INTC clears edge-pending)
@@ -173,6 +183,32 @@ logic   [11:0]  general_code;
 logic   [31:0]  general_spc;
 logic   [31:0]  interrupt_spc;
 
+//The request against SR.BL and I3-I0. From the registers it was the start of the paths through the redirect into every
+//register an accepted interrupt holds back (2026-12-28: beyond the limit in half the builds at 130 MHz); with INT_NX it is
+//compared a clock ahead with each of the SRs the next clock can have, and only the choice is left. Same value, same clock.
+wire            int_open;
+generate
+if(INT_NX) begin : g_int_nx
+    logic           ok_keep, ok_ctl, ok_ssr, by_ctl, by_ssr, by_none;
+    always_ff @(posedge i_CLK) begin
+        ok_keep <= i_INT_VALID_NX && !i_SR[28]      && i_INT_LEVEL_NX > i_SR[7:4];
+        ok_ctl  <= i_INT_VALID_NX && !i_SRNX_CTL_BL && i_INT_LEVEL_NX > i_SRNX_CTL_IMASK;
+        ok_ssr  <= i_INT_VALID_NX && !i_SSR[28]     && i_INT_LEVEL_NX > i_SSR[7:4];
+        by_none <= i_SRNX_BL;
+        by_ctl  <= i_SRNX_CTL;          //over an RTE's restore: its delay slot's own write of SR is the later one
+        by_ssr  <= i_SRNX_SSR;
+    end
+    assign int_open = !by_none && (by_ctl ? ok_ctl : by_ssr ? ok_ssr : ok_keep);
+    //synthesis translate_off
+    always @(posedge i_CLK) if(i_RST_n && $past(i_RST_n) && int_open !== (i_INT_VALID && !i_SR[28] && i_INT_LEVEL > i_SR[7:4]))
+        $fatal(1, "exc_handler: the interrupt compare made ahead is not the registers' one");
+    //synthesis translate_on
+end
+else begin : g_int_reg
+    assign int_open = i_INT_VALID && !sr_bl && (i_INT_LEVEL > sr_imask);
+end
+endgenerate
+
 assign  sr_bl              = i_SR[28];
 assign  sr_imask           = i_SR[7:4];
 //The acceptance-boundary invariant (retire edge, no open pair, no in-flight D
@@ -187,7 +223,7 @@ assign  rte_accept         = i_PIPE_RTE_VALID;
 //stays pending at the INTC and is accepted after the handler. NMI beats INT.
 assign  nmi_accept         = interrupt_boundary && i_NMI_VALID && (!sr_bl || i_NMI_BLMSK) &&
                              !general_accept;
-assign  int_accept         = interrupt_boundary && i_INT_VALID && !sr_bl && (i_INT_LEVEL > sr_imask) &&
+assign  int_accept         = interrupt_boundary && int_open &&
                              !general_accept && !nmi_accept;
 //Accept strobes back to the INTC: it latches INTEVT2 from the code it presented this same
 //cycle (its own registered output - coherent by construction) and clears NMI edge-pending.

@@ -17,6 +17,10 @@
     next fetch): the collision is found after the edge, from the two addresses registered, not before it from the live
     ones, which takes the 10-bit compare off the address's path. The same logic, a clock's registers moved: the
     registered compare is done long before the RAM's own data comes out, which the bypass is muxed over.
+    WR_LATE = 1 (with LATE_BYP and BL = 1): the write goes into the RAM from registers, a clock after it is given (2026-12-28:
+    the instruction cache's words, whose fill comes out of the second-level cache's RAMs and its lane muxes in the same
+    clock). A read in between takes it from those registers: the bypass covers the last two writes, the later one first.
+    What a read returns, and when, is the same.
     EXT_EQ = 1: the compare of the two addresses is made outside, on i_EQ (the operand cache's, sh4_cache.sv).
 */
 
@@ -25,6 +29,7 @@ module sh4_ram_wt #(
     parameter int DW = 32,          //data bits
     parameter int BL = 1,           //write lanes (DW/BL bits each)
     parameter bit LATE_BYP = 1'b0,  //the collision from the registered addresses (above)
+    parameter bit WR_LATE = 1'b0,   //the write into the RAM a clock later, from registers (above)
     parameter bit EXT_EQ = 1'b0     //i_EQ is i_WADDR == i_RADDR (above)
 ) (
     input   wire                i_CLK,
@@ -43,6 +48,7 @@ localparam int LW = DW / BL;
 logic   [DW-1:0]    rd_q;
 logic   [DW-1:0]    di_q;
 wire    [BL-1:0]    byp_q;          //per-lane collision: this edge wrote the cell being read
+wire    [DW-1:0]    byp_d;          //the word written
 
 always_ff @(posedge i_CLK) if(i_EN) di_q <= i_DI;
 
@@ -57,7 +63,23 @@ if(LATE_BYP) begin : g_late
         we_q  <= i_WE;
         bwe_q <= i_BWE;
     end
-    assign byp_q = {BL{we_q && (wa_q == ra_q)}} & bwe_q;
+    if(!WR_LATE) begin : g_one
+        assign byp_q = {BL{we_q && (wa_q == ra_q)}} & bwe_q;
+        assign byp_d = di_q;
+    end
+    else begin : g_two
+        logic   [AW-1:0]    wa_q2;          //the write before: the RAM took it at the edge of the read
+        logic   [DW-1:0]    di_q2;
+        logic               we_q2;
+        always_ff @(posedge i_CLK) if(i_EN) begin
+            wa_q2 <= wa_q;
+            di_q2 <= di_q;
+            we_q2 <= we_q && bwe_q[0];
+        end
+        wire                hit1 = we_q && bwe_q[0] && wa_q == ra_q;
+        assign byp_q = {BL{hit1 || (we_q2 && wa_q2 == ra_q)}};
+        assign byp_d = hit1 ? di_q : di_q2;
+    end
 end
 else begin : g_early
     logic   [BL-1:0]    byp_r;
@@ -68,15 +90,24 @@ else begin : g_early
         $fatal(1, "sh4_ram_wt: i_EQ is not the compare of the addresses");
     //synthesis translate_on
     assign byp_q = byp_r;
+    assign byp_d = di_q;
 end
 endgenerate
 
 generate
 if(BL == 1) begin : g_whole
     (* ramstyle = "M10K, no_rw_check" *) logic [DW-1:0] ram [0:(1 << AW) - 1];
-    always_ff @(posedge i_CLK) if(i_EN) begin
-        if(i_WE && i_BWE[0]) ram[i_WADDR] <= i_DI;
-        rd_q <= ram[i_RADDR];
+    if(WR_LATE) begin : g_wl
+        always_ff @(posedge i_CLK) if(i_EN) begin
+            if(g_late.we_q && g_late.bwe_q[0]) ram[g_late.wa_q] <= di_q;
+            rd_q <= ram[i_RADDR];
+        end
+    end
+    else begin : g_wn
+        always_ff @(posedge i_CLK) if(i_EN) begin
+            if(i_WE && i_BWE[0]) ram[i_WADDR] <= i_DI;
+            rd_q <= ram[i_RADDR];
+        end
     end
 end
 else begin : g_lanes
@@ -121,7 +152,7 @@ endgenerate
 genvar g;
 generate
     for(g = 0; g < BL; g = g + 1) begin : g_lane
-        assign o_DO[g*LW +: LW] = byp_q[g] ? di_q[g*LW +: LW] : rd_q[g*LW +: LW];
+        assign o_DO[g*LW +: LW] = byp_q[g] ? byp_d[g*LW +: LW] : rd_q[g*LW +: LW];
     end
 endgenerate
 

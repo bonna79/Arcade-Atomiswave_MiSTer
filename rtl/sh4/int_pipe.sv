@@ -5261,8 +5261,10 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             //Latch the operands and the command as the multiply leaves MA (mac_capture
             //implies ma_complete); it launches from dsp_a/dsp_b the next cycle, when
             //exma already holds the next instruction.
+            //(2026-12-28: taken in every clock. mac_start, a clock after mac_capture, is the only reader, and what they
+            //hold by then is that clock's; their enable was made of the operand cache's hit)
             mac_armed <= mac_capture;
-            if(mac_capture) begin
+            begin
                 dsp_a      <= mac_operand_a;
                 dsp_b      <= mac_operand_b;
                 dsp_acc    <= exma.mac_cmd == MAC_ACCUM_L || exma.mac_cmd == MAC_ACCUM_W;
