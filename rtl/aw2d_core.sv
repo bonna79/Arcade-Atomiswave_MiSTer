@@ -375,11 +375,10 @@ module aw2d_core #(
     // plane's rounding past its corners; a plane whose steps saturated is never checked). Only for the tests
     // "greater" and "greater or equal", which can only raise a depth; the pixels still on their way have the walker's
     // test (another test takes over only when they are through), so the copy is never above the depth the test will
-    // meet. The walker's row is read at each edge, its 32 codes compared in that clock and whether a run of 8 (4) from
-    // where the walker goes fails registered (ez_h8, ez_h4) for the next clock, if the walker is still on that row and its primitive fails
-    // wherever the last one did (ez_v): neither the memory nor the comparisons are in the walker's own one-clock loop
-    // (they were, in a first try: 65 MHz). The first clock of a row or of a primitive started after a wait has no
-    // check. A run the check passes ends before the line's last pixel; ez_end (below) ends a line whose rest fails. The copy is set to the background's depth while the next tile's header and list are read (the
+    // meet. The row's 32 codes are read in a clock, compared in the next, and in the third whether a run
+    // of 8 (4) from where the walker goes fails is registered (ez_h8, ez_h4), if the walker is still on that row and its
+    // primitive fails wherever the last one did (ez_v): neither the memory nor the comparisons are in the walker's own
+    // one-clock loop (they were, in a first try: 65 MHz). A primitive's first two clocks and a line's first have no check. A run the check passes ends before the line's last pixel; ez_end (below) ends a line whose rest fails. The copy is set to the background's depth while the next tile's header and list are read (the
     // walker waits for it).
     reg          ezc_busy, ezc_d;
     reg [ROWB-1:0] ezc_i;
@@ -946,10 +945,10 @@ module aw2d_core #(
                                             // depth of the last pixel before a primitive with other settings, put back)
     wire [8:0]    ez_y1 = wy + LINE_STEP[8:0], ez_y2 = wy + {LINE_STEP[7:0], 1'b0};
     wire          ez_stp = st == S_WALK && fen && line_end && !last_y;     // to the primitive's next line
-    wire          ez_fsw = line_end && last_y && nx_ok && nsame && !s_empty;    // fastsw, were the walker to step
     wire [8:0]    ez_ra = (st == S_ENT || st == S_SWAP) ? s_ys : st == S_SETTLE ? ys :
                           (st != S_WALK || (ez_old && !line_end)) ? wy : !line_end ? ez_y1 :
-                          ez_fsw ? s_ys : ez_qn ? ez_y2 : ez_y1;
+                          last_y ? s_ys : ez_qn ?   // (last_y: should the next primitive not take over, S_ENT reads again)
+                          ez_y2 : ez_y1;
     wire          ez_re = !(st == S_WALK && !fen);
     reg  [31:0][EZB-1:0] ezm [0:(1 << ROWB) - 1];
     reg  [31:0][EZB-1:0] ezq;
@@ -961,7 +960,8 @@ module aw2d_core #(
     integer       el;
     // (2026-12-28: written from registers, a clock later: the blend's products were on the way to 32 block memories. The
     // walker may find a code a clock older for it: codes only rise while a primitive that is
-    // checked is on its way, ez_old below, so again it fails no pixel that would pass.)
+    // checked is on its way, ez_old below, so again it fails no pixel that would pass. A read at the edge of a write to its
+    // place must give the old code, as the simulation's does: no no_rw_check here.)
     reg           ezw_v;
     reg [ROWB-1:0] ezw_a;
     reg  [31:0]   ezw_m;                    // the places of the row written
@@ -978,9 +978,10 @@ module aw2d_core #(
     reg  [31:0]   ez_f;
     always_comb for (el = 0; el < 32; el = el + 1) ez_f[el] = ez_zm <= {1'b0, ezq[el]};
     // For each place of the row, in registers: from it on 8 (4) pixels fail; all to the line's end do. (2026-12-28: the
-    // walker's place's are picked from these a clock ahead, below. So the check starts at a line's third clock, no longer
-    // at its second: the memory, the comparisons, the pick, the skip and cur's step do not fit in two.)
-    wire [31:0]   ez_xm = ~(32'hFFFFFFFF >> (5'd31 - xe[4:0]));      // (the places past the line's end)
+    // walker's place's are picked from these a clock ahead, below. So the check starts at a primitive's third clock,
+    // no longer at its second (at its later lines' second, their rows are read ahead): the memory, the comparisons, the pick, the skip and cur's step do not fit in two.)
+    reg  [31:0]   ez_xm;                    // the places past the line's end
+    always_ff @(posedge clk) if (cp) ez_xm <= ~(32'hFFFFFFFF >> (5'd31 - s_xe[4:0]));
     (* dont_retime *) reg [31:0] ezr_8, ezr_4, ezr_e;
     always_ff @(posedge clk) if (!ez_qn || ez_stp) for (int i = 0; i < 32; i = i + 1) begin
         ezr_8[i] <= i <= 24 && &ez_f[(i < 25 ? i : 24) +: 8];
@@ -1172,7 +1173,16 @@ module aw2d_core #(
     wire  [8:0]  c_ys   = (LINE_STEP == 2) ? c_ym + {8'd0, c_ym[0] ^ fld} : c_ym;
     wire  [8:0]  c_ye   = (c_y1 < (ty0 | 9'd31)) ? c_y1 : (ty0 | 9'd31);
     wire         last_x = rem == 5'd0;          // (line_end: the line's last step, a skip included)
-    wire         last_y = {1'b0, wy} + LINE_STEP[9:0] > {1'b0, ye};
+    // the primitive's last line: which one it is is found as the primitive takes over (2026-12-28: it was wy + LINE_STEP > ye,
+    // on the way to the early depth check's memory). Only where there is a line, and all of them are in the tile's 32.
+    reg  [ROWB-1:0] yl;
+    wire [4:0]   s_yn = s_ye[4:0] - (LINE_STEP == 2 ? {4'd0, s_ys[0]} : 5'd0);
+    always_ff @(posedge clk) if (cp) yl <= s_yn[ROWB + LINE_STEP - 2 : LINE_STEP - 1];
+    wire         last_y = wy[ROWB + LINE_STEP - 2 : LINE_STEP - 1] == yl;
+    // synthesis translate_off
+    always_ff @(posedge clk) if (!rst && st == S_WALK && last_y != ({1'b0, wy} + LINE_STEP[9:0] > {1'b0, ye}))
+        $fatal(1, "aw2d_core: the primitive's last line is not the one found as it took over");
+    // synthesis translate_on
     wire [11:0]  n_sum  = {1'b0, lm_data[10:0]} + {1'b0, lm_data[26:16]};
 
     // Registered (it heads the codebook tag compare and the texture cache's grants): up from S_SETTLE's second
