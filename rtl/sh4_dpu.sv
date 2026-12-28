@@ -86,149 +86,150 @@ module sh4_dpu (
     // the exponent's step: one less while S_NORM shifts left, else one more
     wire signed [13:0] e_step = e + ((st == S_NORM && !x[56]) ? -14'sd1 : 14'sd1);
 
+    // (cancel is the CPU's redirect, late in the clock: it goes to st, fin and t alone, 2026-12-28. The other registers mean
+    // something only while st or fin says so, or, for WB, after ack; no step follows an ack without a start.)
     always_ff @(posedge clk) begin
-        if(rst || cancel) begin
-            st <= S_IDLE; fin <= 1'b0;
+        if(ack) fin <= 1'b0;
+        case(st)
+        S_IDLE: if(start) begin
+            fin <= 1'b0;
+            rop <= op;
+            st  <= S_GO;
         end
-        else begin
-            if(ack) fin <= 1'b0;
-            case(st)
-            S_IDLE: if(start) begin
-                fin <= 1'b0;
-                rop <= op;
-                st  <= S_GO;
+        S_GO: begin
+            st <= S_IDLE;                          // a special's result now (fin), else the state set below
+            case(rop)
+            3'd0, 3'd1: begin
+                // specials first: a NaN, infinities, two zeros; one zero gives the other operand (x by b_big)
+                if(na || nb || (ia && ib && sa != b[63])) begin kind <= K_NAN; fin <= 1'b1; end
+                else if(ib)                              begin s <= b[63]; kind <= K_INF; fin <= 1'b1; end
+                else if(ia)                              begin s <= sa; kind <= K_INF; fin <= 1'b1; end
+                else if(za && zb)                        begin s <= b[63] && sa; kind <= K_ZERO; fin <= 1'b1; end
+                else begin
+                    s   <= b_big ? b[63] : sa;
+                    sub <= b[63] != sa;
+                    e   <= $signed({3'd0, b_big ? eb : ea});
+                    x   <= {1'b0, b_big ? fb : fa, 3'b000};
+                    y   <= {1'b0, b_big ? fa : fb, 3'b000};
+                    cnt <= dd > 11'd57 ? 6'd57 : dd[5:0];
+                    if(za || zb) begin kind <= K_NORM; fin <= 1'b1; end
+                    else st <= S_ALIGN;
+                end
             end
-            S_GO: begin
-                st <= S_IDLE;                          // a special's result now (fin), else the state set below
-                case(rop)
-                3'd0, 3'd1: begin
-                    // specials first: a NaN, infinities, two zeros; one zero gives the other operand (x by b_big)
-                    if(na || nb || (ia && ib && sa != b[63])) begin kind <= K_NAN; fin <= 1'b1; end
-                    else if(ib)                              begin s <= b[63]; kind <= K_INF; fin <= 1'b1; end
-                    else if(ia)                              begin s <= sa; kind <= K_INF; fin <= 1'b1; end
-                    else if(za && zb)                        begin s <= b[63] && sa; kind <= K_ZERO; fin <= 1'b1; end
-                    else begin
-                        s   <= b_big ? b[63] : sa;
-                        sub <= b[63] != sa;
-                        e   <= $signed({3'd0, b_big ? eb : ea});
-                        x   <= {1'b0, b_big ? fb : fa, 3'b000};
-                        y   <= {1'b0, b_big ? fa : fb, 3'b000};
-                        cnt <= dd > 11'd57 ? 6'd57 : dd[5:0];
-                        if(za || zb) begin kind <= K_NORM; fin <= 1'b1; end
-                        else st <= S_ALIGN;
-                    end
+            3'd2: begin
+                if(na || nb || (ia && zb) || (ib && za)) begin kind <= K_NAN; fin <= 1'b1; end
+                else if(ia || ib)                        begin s <= a[63] ^ b[63]; kind <= K_INF; fin <= 1'b1; end
+                else if(za || zb)                        begin s <= a[63] ^ b[63]; kind <= K_ZERO; fin <= 1'b1; end
+                else begin
+                    s   <= a[63] ^ b[63];
+                    e   <= $signed({3'd0, eb}) + $signed({3'd0, ea}) - 14'sd1023;
+                    x   <= 57'd0;
+                    y   <= {4'd0, fa};
+                    md  <= fb;
+                    cnt <= 6'd52;
+                    st  <= S_MUL;
                 end
-                3'd2: begin
-                    if(na || nb || (ia && zb) || (ib && za)) begin kind <= K_NAN; fin <= 1'b1; end
-                    else if(ia || ib)                        begin s <= a[63] ^ b[63]; kind <= K_INF; fin <= 1'b1; end
-                    else if(za || zb)                        begin s <= a[63] ^ b[63]; kind <= K_ZERO; fin <= 1'b1; end
-                    else begin
-                        s   <= a[63] ^ b[63];
-                        e   <= $signed({3'd0, eb}) + $signed({3'd0, ea}) - 14'sd1023;
-                        x   <= 57'd0;
-                        y   <= {4'd0, fa};
-                        md  <= fb;
-                        cnt <= 6'd52;
-                        st  <= S_MUL;
-                    end
-                end
-                3'd3: begin
-                    // the magnitude by the adder (0 - i for a negative one), i's bit 31 then at x's bit 55
-                    if(i == 32'd0) begin s <= 1'b0; kind <= K_ZERO; fin <= 1'b1; end
-                    else begin
-                        s   <= i[31];
-                        sub <= i[31];
-                        e   <= 14'sd1054;              // 1023 + 31
-                        x   <= 57'd0;
-                        y   <= {i[31], i, 24'd0};
-                        st  <= S_ADD;
-                    end
-                end
-                3'd4, 3'd5: begin                      // FCMP: as int_pipe.sv's single fcmp_res, on doubles
-                    if(na || nb)               t <= 1'b0;
-                    else if(za && zb)          t <= rop == 3'd4;
-                    else if(rop == 3'd4)       t <= a[63] == b[63] && m_eq;
-                    else if(zb)                t <= a[63];
-                    else if(za)                t <= !b[63];
-                    else if(b[63] != a[63])    t <= !b[63];
-                    else                       t <= b[63] ? !b_big : b_big && !m_eq;
-                    fin <= 1'b1;
-                end
-                default: begin                         // FTRC: the significand right, then the sign by the adder
-                    if(nb)                     begin kind <= K_IMIN; fin <= 1'b1; end
-                    else if(eb < 11'd1023)     begin s <= 1'b0; kind <= K_ZERO; fin <= 1'b1; end
-                    else if(eb >= 11'd1054)    begin kind <= b[63] ? K_IMIN : K_IMAX; fin <= 1'b1; end
-                    else begin
-                        sub <= b[63];
-                        x   <= 57'd0;
-                        y   <= {1'b0, fb, 3'b000};
-                        cnt <= dd[5:0];
-                        st  <= S_ALIGN;
-                    end
-                end
-                endcase
             end
-            S_MUL: begin
-                // {x[55:3], y[52:0]} = {accumulator, multiplier}: add, then both right a bit
-                x   <= sr;
-                y   <= {4'd0, sum[3], y[52:1]};
+            3'd3: begin
+                // the magnitude by the adder (0 - i for a negative one), i's bit 31 then at x's bit 55
+                if(i == 32'd0) begin s <= 1'b0; kind <= K_ZERO; fin <= 1'b1; end
+                else begin
+                    s   <= i[31];
+                    sub <= i[31];
+                    e   <= 14'sd1054;              // 1023 + 31
+                    x   <= 57'd0;
+                    y   <= {i[31], i, 24'd0};
+                    st  <= S_ADD;
+                end
+            end
+            3'd4, 3'd5: begin                      // FCMP: as int_pipe.sv's single fcmp_res, on doubles
+                if(cancel)                 t <= t;
+                else if(na || nb)          t <= 1'b0;
+                else if(za && zb)          t <= rop == 3'd4;
+                else if(rop == 3'd4)       t <= a[63] == b[63] && m_eq;
+                else if(zb)                t <= a[63];
+                else if(za)                t <= !b[63];
+                else if(b[63] != a[63])    t <= !b[63];
+                else                       t <= b[63] ? !b_big : b_big && !m_eq;
+                fin <= 1'b1;
+            end
+            default: begin                         // FTRC: the significand right, then the sign by the adder
+                if(nb)                     begin kind <= K_IMIN; fin <= 1'b1; end
+                else if(eb < 11'd1023)     begin s <= 1'b0; kind <= K_ZERO; fin <= 1'b1; end
+                else if(eb >= 11'd1054)    begin kind <= b[63] ? K_IMIN : K_IMAX; fin <= 1'b1; end
+                else begin
+                    sub <= b[63];
+                    x   <= 57'd0;
+                    y   <= {1'b0, fb, 3'b000};
+                    cnt <= dd[5:0];
+                    st  <= S_ALIGN;
+                end
+            end
+            endcase
+        end
+        S_MUL: begin
+            // {x[55:3], y[52:0]} = {accumulator, multiplier}: add, then both right a bit
+            x   <= sr;
+            y   <= {4'd0, sum[3], y[52:1]};
+            cnt <= cnt - 6'd1;
+            if(cnt == 6'd0) st <= S_MULN;
+        end
+        S_MULN: begin
+            // the 106-bit product {x[55:3], y[52:0]} in [2^104, 2^106): its top 53 bits, guard and sticky into x
+            if(x[55]) begin
+                x[2:0] <= {y[52], 1'b0, y[51:0] != 52'd0};
+                e      <= e_step;
+            end
+            else x <= {x[55:3], y[52], y[51], 1'b0, y[50:0] != 51'd0};
+            st <= S_RND;
+        end
+        S_ALIGN: begin
+            // y right a bit a clock, what leaves kept in the sticky bit (FTRC: its integer stays exact in y[55:3])
+            if(cnt != 6'd0) begin
+                y   <= {1'b0, y[56:2], y[1] | y[0]};
                 cnt <= cnt - 6'd1;
-                if(cnt == 6'd0) st <= S_MULN;
             end
-            S_MULN: begin
-                // the 106-bit product {x[55:3], y[52:0]} in [2^104, 2^106): its top 53 bits, guard and sticky into x
-                if(x[55]) begin
-                    x[2:0] <= {y[52], 1'b0, y[51:0] != 52'd0};
-                    e      <= e_step;
-                end
-                else x <= {x[55:3], y[52], y[51], 1'b0, y[50:0] != 51'd0};
+            else st <= S_ADD;
+        end
+        S_ADD: begin
+            x <= sum[56:0];
+            if(rop == 3'd6)                begin kind <= K_INT; fin <= 1'b1; st <= S_IDLE; end
+            else if(sum[56:0] == 57'd0)    begin s <= 1'b0; kind <= K_ZERO; fin <= 1'b1; st <= S_IDLE; end  // x - x
+            else st <= S_NORM;
+        end
+        S_NORM: begin
+            // a carry out: one right (keeping the sticky bit); else left until the significand's top is at 55
+            if(x[56]) begin
+                x  <= sr;
+                e  <= e_step;
                 st <= S_RND;
             end
-            S_ALIGN: begin
-                // y right a bit a clock, what leaves kept in the sticky bit (FTRC: its integer stays exact in y[55:3])
-                if(cnt != 6'd0) begin
-                    y   <= {1'b0, y[56:2], y[1] | y[0]};
-                    cnt <= cnt - 6'd1;
-                end
-                else st <= S_ADD;
+            else if(!x[55]) begin
+                x <= {x[55:0], 1'b0};
+                e <= e_step;
             end
-            S_ADD: begin
-                x <= sum[56:0];
-                if(rop == 3'd6)                begin kind <= K_INT; fin <= 1'b1; st <= S_IDLE; end
-                else if(sum[56:0] == 57'd0)    begin s <= 1'b0; kind <= K_ZERO; fin <= 1'b1; st <= S_IDLE; end  // x - x
-                else st <= S_NORM;
-            end
-            S_NORM: begin
-                // a carry out: one right (keeping the sticky bit); else left until the significand's top is at 55
-                if(x[56]) begin
-                    x  <= sr;
-                    e  <= e_step;
-                    st <= S_RND;
-                end
-                else if(!x[55]) begin
-                    x <= {x[55:0], 1'b0};
-                    e <= e_step;
-                end
-                else st <= S_RND;
-            end
-            S_RND: begin
-                x  <= sum[56:0];                       // rounded: a carry to bit 56 leaves the fraction 0
-                st <= S_EXP;
-            end
-            S_EXP: begin
-                if(x[56]) e <= e_step;
-                st <= S_FIN;
-            end
-            S_FIN: begin
-                // the exponent's range: too small is zero, too large infinity (or the largest number)
-                if(e <= 14'sd0)         kind <= K_ZERO;
-                else if(e >= 14'sd2047) kind <= rm ? K_MAX : K_INF;
-                else                    kind <= K_NORM;
-                fin <= 1'b1;
-                st  <= S_IDLE;
-            end
-            default: st <= S_IDLE;
-            endcase
+            else st <= S_RND;
+        end
+        S_RND: begin
+            x  <= sum[56:0];                       // rounded: a carry to bit 56 leaves the fraction 0
+            st <= S_EXP;
+        end
+        S_EXP: begin
+            if(x[56]) e <= e_step;
+            st <= S_FIN;
+        end
+        S_FIN: begin
+            // the exponent's range: too small is zero, too large infinity (or the largest number)
+            if(e <= 14'sd0)         kind <= K_ZERO;
+            else if(e >= 14'sd2047) kind <= rm ? K_MAX : K_INF;
+            else                    kind <= K_NORM;
+            fin <= 1'b1;
+            st  <= S_IDLE;
+        end
+        default: st <= S_IDLE;
+        endcase
+        if(rst || cancel) begin
+            st <= S_IDLE; fin <= 1'b0;
         end
     end
     always_comb begin

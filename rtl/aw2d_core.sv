@@ -375,8 +375,8 @@ module aw2d_core #(
     // plane's rounding past its corners; a plane whose steps saturated is never checked). Only for the tests
     // "greater" and "greater or equal", which can only raise a depth; the pixels still on their way have the walker's
     // test (another test takes over only when they are through), so the copy is never above the depth the test will
-    // meet. The walker's row is read at each edge, its 32 codes compared in that clock and the runs that fail
-    // registered (ez_a8, ez_a4) for the next clock, if the walker is still on that row and its primitive fails
+    // meet. The walker's row is read at each edge, its 32 codes compared in that clock and whether a run of 8 (4) from
+    // where the walker goes fails registered (ez_h8, ez_h4) for the next clock, if the walker is still on that row and its primitive fails
     // wherever the last one did (ez_v): neither the memory nor the comparisons are in the walker's own one-clock loop
     // (they were, in a first try: 65 MHz). The first clock of a row or of a primitive started after a wait has no
     // check. A run the check passes ends before the line's last pixel; ez_end (below) ends a line whose rest fails. The copy is set to the background's depth while the next tile's header and list are read (the
@@ -385,11 +385,13 @@ module aw2d_core #(
     reg [ROWB-1:0] ezc_i;
     reg  [EZB:0] ez_zm;                     // the primitive's nearest depth's code, plus two
     reg          ez_md;                     // its test is "greater" or "greater or equal" (and its plane is good)
-    reg  [31:0]  ez_a8, ez_a4;              // from pixel x of the row, 8 (4) pixels fail against ez_zm
+    // From the walker's place 8 (4) pixels fail against ez_zm. (2026-12-28: these were kept for each place of the row and
+    // the walker's picked by wx in the clock they are used, the system clock's longest path, wx -> the skip -> cur's step in
+    // a third of the builds; now the place the walker goes to is picked as it goes.)
+    reg          ez_h8, ez_h4;
     reg          ez_v;                      // they are the walker's row's, for the current primitive
-    wire  [31:0] ez_s8 = ez_a8 >> wx[4:0], ez_s4 = ez_a4 >> wx[4:0];
-    wire         ez8 = ez_v && ez_md && !ge7 && ez_s8[0];     // (wx + 8 <= xe)
-    wire         ez4 = ez_v && ez_md && !ge3 && ez_s4[0];     // (wx + 4 <= xe)
+    wire         ez8 = ez_v && ez_md && !ge7 && ez_h8;        // (wx + 8 <= xe)
+    wire         ez4 = ez_v && ez_md && !ge3 && ez_h4;        // (wx + 4 <= xe)
     // an edge below zero here and K pixels on is below zero all the way between (it is linear): the walker skips the
     // K + 1 pixels (8 or 4) when they are within the line, and the line ends when they (K = 3, 7, 15 or 31) reach past
     // its end (2026-12-20: about 40% of the lines Dolphin Blue's heaviest fields walked had no pixel inside the tile;
@@ -415,13 +417,12 @@ module aw2d_core #(
     wire         x_out1 = c_tri && covered && ((e1_6[31:30] == 2'b11 && ddx[6][25]) || (e1_7[31:30] == 2'b11 && ddx[7][25]) || (e1_8[31:30] == 2'b11 && ddx[8][25]));
     // The line also ends where every pixel from the walker's place to its end fails the early depth check
     // (2026-12-22: runs of 8 and 4 end before the line's last pixel, so the hidden end of a line took the walker a clock
-    // a pixel; Dolphin Blue's heaviest fields -7%). ez_ae: all from pixel x to the line's end fail; ez_ev: they are the
+    // a pixel; Dolphin Blue's heaviest fields -7%). ez_he: all from the walker's place to the line's end fail; ez_ev: it is the
     // walker's row's and the current primitive's, and its test has a check (not in the clock after a take-over: made
     // with the last one's end).
-    reg  [31:0]  ez_ae;
+    reg          ez_he;
     reg          ez_ev;
-    wire [31:0]  ez_se = ez_ae >> wx[4:0];
-    wire         ez_end = ez_ev && ez_se[0];
+    wire         ez_end = ez_ev && ez_he;
     // Two pixels in one step (2026-12-26: Dolphin Blue's submarine boss covers the screen seven times over with splashes
     // and explosions, 2.2 million translucent pixels a field, a clock each): for a translucent primitive whose pixels
     // differ in their texel only and lie at most one texel apart (c_pm), a pixel at an even x takes the next one with
@@ -944,26 +945,46 @@ module aw2d_core #(
     end
     reg  [31:0]   ez_f;
     always_comb for (el = 0; el < 32; el = el + 1) ez_f[el] = ez_zm <= {1'b0, ezq[el]};
-    // from each place of the row to the line's end (ez_xm: the places past it) all fail: 32 ANDs in two levels
+    // the codes from the walker's place on (none fails past the row's end), and from the next primitive's first place
+    wire [31:0]   ez_fw = ez_f >> wx[4:0], ez_fs = ez_f >> s_xs[4:0];
+    // to the line's end (the places past it, rem of them on, count as failing) from 8 places on, and the 8 before
     wire [31:0]   ez_xm = ~(32'hFFFFFFFF >> (5'd31 - xe[4:0]));
-    wire [66:0]   ez_t  = {35'h7FFFFFFFF, ez_f | ez_xm};
-    reg  [61:0]   ez_s6;
-    reg  [31:0]   ez_sf;
+    logic [31:0]  ez_t;                     // the walker's place + 8 not reached, past the line's end, or failing
+    logic  [7:0]  ez_g;
+    logic [8:0]   ez_k8, ez_k4, ez_ke;      // the three answers 0 to 8 places on
     always_comb begin
-        for (el = 0; el < 62; el = el + 1) ez_s6[el] = &ez_t[el +: 6];
-        for (el = 0; el < 32; el = el + 1)
-            ez_sf[el] = ez_s6[el] && ez_s6[el + 6] && ez_s6[el + 12] && ez_s6[el + 18] && ez_s6[el + 24] && ez_s6[el + 30];
+        for (int i = 0; i < 32; i = i + 1) ez_t[i] = ez_f[i] || ez_xm[i] || i < {1'b0, wx[4:0]} + 6'd8;
+        for (int i = 0; i < 8; i = i + 1)  ez_g[i] = ez_fw[i] || i > rem;
+        for (int i = 0; i < 9; i = i + 1) begin
+            ez_k8[i] = &ez_fw[i +: 8];
+            ez_k4[i] = &ez_fw[i +: 4];
+        end
+        ez_ke[8] = &ez_t;
+        for (int i = 7; i >= 0; i = i - 1) ez_ke[i] = ez_ke[i + 1] && ez_g[i];
     end
     always_ff @(posedge clk) begin
-        ez_ae <= ez_sf;
+        ez_he <= !fen ? ez_ke[0] : skip8 ? ez_ke[8] : skip4 ? ez_ke[4] : step2 ? ez_ke[2] : ez_ke[1];   // (as wx_n)
         ez_ev <= st == S_WALK && (!fen || !line_end) && ez_md && !ezc_busy && !ezc_d;
     end
+    // synthesis translate_off
+    // the same three, made for each place and picked by wx where they are used
+    logic [31:0]  ezr_8, ezr_4, ezr_e;
+    always_ff @(posedge clk) begin
+        for (int i = 0; i < 32; i = i + 1) begin
+            ezr_8[i] <= i <= 24 && &ez_f[(i < 25 ? i : 24) +: 8];
+            ezr_4[i] <= i <= 28 && &ez_f[(i < 29 ? i : 28) +: 4];
+            ezr_e[i] <= &((ez_f | ez_xm) | ~(32'hFFFFFFFF << i));
+        end
+        if (!rst && st == S_WALK && ((ez_v && (ez_h8 != ezr_8[wx[4:0]] || ez_h4 != ezr_4[wx[4:0]])) ||
+                                     (ez_ev && ez_he != ezr_e[wx[4:0]])))
+            $fatal(1, "aw2d_core: the early depth check picked ahead is not the walker's place's");
+    end
+    // synthesis translate_on
     wire [EZB:0]  ez_zn = {1'b0, zcode(n_depth)} + 2'd2;      // the next primitive's
     always_ff @(posedge clk) begin
-        for (el = 0; el < 32; el = el + 1) begin
-            ez_a8[el] <= el <= 24 ? &ez_f[(el < 25 ? el : 24) +: 8] : 1'b0;
-            ez_a4[el] <= el <= 28 ? &ez_f[(el < 29 ? el : 28) +: 4] : 1'b0;
-        end
+        // (as wx_n; where a line ends only the take-over on the same row counts, ez_v)
+        ez_h8 <= !fen ? ez_k8[0] : line_end ? &ez_fs[7:0] : skip8 ? ez_k8[8] : skip4 ? ez_k8[4] : step2 ? ez_k8[2] : ez_k8[1];
+        ez_h4 <= !fen ? ez_k4[0] : line_end ? &ez_fs[3:0] : skip8 ? ez_k4[8] : skip4 ? ez_k4[4] : step2 ? ez_k4[2] : ez_k4[1];
         // still the walker's row in the next clock, and still failing for the primitive then: the same one, or the
         // next one taken over at once on the same row whose nearest depth is not nearer (it fails wherever this one
         // does)
