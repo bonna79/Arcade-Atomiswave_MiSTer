@@ -1,0 +1,102 @@
+== 7_slow_1100mv_100c: 9313 failing endpoints, worst -3.261 ns, TNS -10194.9 ns
+  1589 u_core|u_int_pipe
+  1578 u_core|u_int_pipe|u_fpr
+  949 u_core|u_int_pipe|u_fpu
+  785 u_core|g_cache.u_cache|u_ic_data
+  664 u_core|g_cache.u_cache
+  361 u_d0e|g_w32.g_lane[0].u_ram|auto_generated
+  350 u_core|u_int_pipe|u_mac_dsp
+  340 
+  335 u_d0o|g_w32.g_lane[0].u_ram|auto_generated
+  310 u_d1e|g_w32.g_lane[0].u_ram|auto_generated
+  270 u_core|u_int_pipe|u_dpu
+  263 u_d1o|g_w32.g_lane[0].u_ram|auto_generated
+  253 u_core|g_cache.u_cache|u_oc_de
+  250 u_core|g_cache.u_cache|u_oc_do
+  209 u_core|u_int_pipe|u_fdiv
+  160 tags_rtl_0|auto_generated
+  137 u_core|u_ctrl_reg
+  108 u_periph
+  64 u_periph|st_rtl_0|auto_generated
+  54 u_core|u_int_pipe|u_gpr_bram
+  37 u_core|u_int_pipe|u_ma_seq
+  33 u_core|g_cache.u_cache|u_ic_v
+  29 u_d0o
+  27 u_core|u_exc_handler
+  21 u_fsca
+  21 u_core|g_cache.u_cache|u_ic_tag
+  17 u_core|g_cache.u_cache|u_oc_vu
+  16 u_core|g_cache.u_cache|u_ics_v
+  14 u_d0e
+  13 u_core|g_cache.u_cache|u_oc_tag
+  11 u_d1o
+  11 u_ans
+  9 u_d1e
+  6 u_core|g_cache.u_cache|utlb_a_mem_rtl_0
+  6 u_core|g_cache.u_cache|utlb_d_mem_rtl_0
+  6 u_core|g_cache.u_cache|sq_remap_rtl_0
+  5 u_ans|m_rtl_0|auto_generated
+  2 u_core|g_cache.u_cache|u_ics_tag
+  worst paths (slack, data delay, from -> to):
+  -3.261 11.293 int_pipe:u_int_pipe|fpscr_r[21] -> int_pipe:u_int_pipe|fcq_t
+  -3.210 10.293 sh4_cache:g_cache.u_cache|sh4_ram_wt:u_oc_tag|altsyncram:g_whole.ram_rtl_0|altsyncram_4kk1:auto_generated|ram_block1a0~PORT_B_WRITE_ENABLE_REG -> int_pipe:u_int_pipe|bq_second
+  -3.208 11.242 int_pipe:u_int_pipe|idex.fpu_opc[3]_OTERM6162 -> exc_handler:u_exc_handler|o_INTEVT[5]_OTERM6704
+  -3.179 11.235 sh4_cache:g_cache.u_cache|bram_region_c~DUPLICATE -> int_pipe:u_int_pipe|idex.valid~DUPLICATE
+  -3.173 11.233 sh4_cache:g_cache.u_cache|bram_region_c~DUPLICATE -> int_pipe:u_int_pipe|idex.valid
+  -3.140 11.216 sh4_cache:g_cache.u_cache|disp_st.S_DFILL_REQ~DUPLICATE -> emu:emu|aw_sys:u_sys|sh4_l2:u_l2|bram_be:u_d0e|g_dly.bp_be[0]
+  -3.130 11.575 int_pipe:u_int_pipe|fwd_lane_a[0]_OTERM1312 -> int_pipe:u_int_pipe|exma.gpr0_data[4]
+  -3.125 11.573 int_pipe:u_int_pipe|fwd_lane_a[0]_OTERM1312 -> int_pipe:u_int_pipe|exma.gpr0_data[4]~DUPLICATE
+== 7_slow_1100mv_-40c: 8529 failing endpoints, worst -3.381 ns, TNS -8345.1 ns
+  1533 u_core|u_int_pipe
+  1409 u_core|u_int_pipe|u_fpr
+  976 u_core|u_int_pipe|u_fpu
+  731 u_core|g_cache.u_cache|u_ic_data
+  553 u_core|g_cache.u_cache
+  353 u_core|u_int_pipe|u_mac_dsp
+  331 
+  269 u_d0o|g_w32.g_lane[0].u_ram|auto_generated
+  268 u_core|u_int_pipe|u_dpu
+  260 u_d0e|g_w32.g_lane[0].u_ram|auto_generated
+  250 u_core|g_cache.u_cache|u_oc_do
+  241 u_core|g_cache.u_cache|u_oc_de
+  237 u_d1e|g_w32.g_lane[0].u_ram|auto_generated
+  224 u_core|u_int_pipe|u_fdiv
+  165 tags_rtl_0|auto_generated
+  164 u_d1o|g_w32.g_lane[0].u_ram|auto_generated
+  127 u_core|u_ctrl_reg
+  64 u_periph|st_rtl_0|auto_generated
+  56 u_periph
+  54 u_core|u_int_pipe|u_gpr_bram
+  36 u_core|u_int_pipe|u_ma_seq
+  31 u_core|g_cache.u_cache|u_ic_v
+  26 u_core|u_exc_handler
+  26 u_d0o
+  20 u_fsca
+  17 u_core|g_cache.u_cache|u_oc_vu
+  17 u_core|g_cache.u_cache|u_ic_tag
+  15 u_core|g_cache.u_cache|u_ics_v
+  11 u_d0e
+  11 u_core|g_cache.u_cache|u_oc_tag
+  11 u_ans
+  10 u_d1o
+  9 u_d1e
+  6 u_core|g_cache.u_cache|utlb_a_mem_rtl_0
+  6 u_core|g_cache.u_cache|utlb_d_mem_rtl_0
+  6 u_core|g_cache.u_cache|sq_remap_rtl_0
+  5 u_ans|m_rtl_0|auto_generated
+  1 u_core|g_cache.u_cache|u_ics_tag
+  worst paths (slack, data delay, from -> to):
+  -3.381 10.968 int_pipe:u_int_pipe|sh4_fpu:u_fdiv|dn2[8] -> int_pipe:u_int_pipe|sh4_fpu:u_fdiv|q[24]~_Duplicate_1
+  -3.286 11.327 int_pipe:u_int_pipe|idex.store_value[20]_OTERM5158 -> exc_handler:u_exc_handler|o_INTEVT[5]_OTERM6704
+  -3.266 10.233 sh4_cache:g_cache.u_cache|sh4_ram_wt:u_oc_tag|altsyncram:g_whole.ram_rtl_0|altsyncram_4kk1:auto_generated|ram_block1a0~PORT_B_WRITE_ENABLE_REG -> int_pipe:u_int_pipe|fetch_pending~DUPLICATE
+  -3.259 10.231 sh4_cache:g_cache.u_cache|sh4_ram_wt:u_oc_tag|altsyncram:g_whole.ram_rtl_0|altsyncram_4kk1:auto_generated|ram_block1a0~PORT_B_WRITE_ENABLE_REG -> int_pipe:u_int_pipe|fetch_pending
+  -3.237 10.204 sh4_cache:g_cache.u_cache|sh4_ram_wt:u_oc_tag|altsyncram:g_whole.ram_rtl_0|altsyncram_4kk1:auto_generated|ram_block1a0~PORT_B_WRITE_ENABLE_REG -> sh4_cache:g_cache.u_cache|rsp_valid_i_OTERM1342
+  -3.217 10.185 sh4_cache:g_cache.u_cache|sh4_ram_wt:u_oc_tag|altsyncram:g_whole.ram_rtl_0|altsyncram_4kk1:auto_generated|ram_block1a0~PORT_B_WRITE_ENABLE_REG -> int_pipe:u_int_pipe|pair_ready_OTERM1063
+  -3.197 10.214 sh4_cache:g_cache.u_cache|sh4_ram_wt:u_oc_tag|altsyncram:g_whole.ram_rtl_0|altsyncram_4kk1:auto_generated|ram_block1a0~PORT_B_WRITE_ENABLE_REG -> int_pipe:u_int_pipe|bq_second
+  -3.189 11.228 int_pipe:u_int_pipe|fpscr_r[21] -> int_pipe:u_int_pipe|fcq_t
+== MIN_fast_1100mv_100c: 0 failing endpoints, worst 999.000 ns, TNS 0.0 ns
+== MIN_fast_1100mv_-40c: 0 failing endpoints, worst 999.000 ns, TNS 0.0 ns
+== 101 MHz 7_slow_1100mv_100c: 3849 failing endpoints, worst -2.026 ns, TNS -1947.0 ns
+== 101 MHz 7_slow_1100mv_-40c: 2666 failing endpoints, worst -2.146 ns, TNS -1299.0 ns
+== 101 MHz MIN_fast_1100mv_100c: 0 failing endpoints, worst 999.000 ns, TNS 0.0 ns
+== 101 MHz MIN_fast_1100mv_-40c: 0 failing endpoints, worst 999.000 ns, TNS 0.0 ns
