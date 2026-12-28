@@ -250,6 +250,7 @@ module aw2d_tex #(
     wire        d_req;              // the back asks for a line
     wire [17:0] d_line;
     wire        f_miss;             // the front asks for a line
+    wire  [3:0] f_m;                // which of its four
     wire [17:0] f_line;
     wire        cb_start;           // a codebook is to be loaded
     wire [20:0] w_addr;
@@ -262,7 +263,9 @@ module aw2d_tex #(
     wire        cb_grant = cb_start && !rq_full && !alloc;
     wire [17:0] al       = d_req ? d_line : f_line;
     wire        rq_push  = alloc || cb_grant;
-    wire [20:0] rq_new   = alloc ? {1'b0, al, 2'b00} : {1'b1, w_addr[19:0]};
+    // (alloc once more, from the front's four lines straight: one level of logic, where f_miss and alloc are three)
+    (* keep *) wire rq_line = can_alloc && (d_req || f_m[0] || f_m[1] || f_m[2] || f_m[3]);
+    wire [20:0] rq_new   = rq_line ? {1'b0, al, 2'b00} : {1'b1, w_addr[19:0]};
     wire  [3:0] rq_wp_n  = rq_push ? rq_wp + 4'd1 : rq_wp;
     wire        rq_pop   = tx_req_q && tx_ack;
     wire  [3:0] rq_tp_n  = rq_pop ? rq_tp1 : rq_tp;
@@ -406,10 +409,11 @@ module aw2d_tex #(
     assign f_dup[1] = f_a[1][22:5] == f_a[0][22:5];
     assign f_dup[2] = f_a[2][22:5] == f_a[0][22:5] || f_a[2][22:5] == f_a[1][22:5];
     assign f_dup[3] = f_a[3][22:5] == f_a[0][22:5] || f_a[3][22:5] == f_a[1][22:5] || f_a[3][22:5] == f_a[2][22:5];
-    wire    [3:0] f_m     = {4{f_v}} & ~f_have & ~f_dup & ~f_done;      // lines still to ask for
+    assign        f_m     = {4{f_v}} & ~f_have & ~f_dup & ~f_done;      // lines still to ask for
     wire    [3:0] f_first = f_m & (~f_m + 4'd1);
-    assign        f_line  = f_first[0] ? f_a[0][22:5] : f_first[1] ? f_a[1][22:5] :
-                            f_first[2] ? f_a[2][22:5] : f_a[3][22:5];
+    // (the first of them as a number: a level of logic for it and one for the choice)
+    (* keep *) wire [1:0] f_fs = {!f_m[0] && !f_m[1], !f_m[0] && (f_m[1] || !f_m[2])};
+    assign        f_line  = f_a[f_fs][22:5];
     assign        f_miss  = f_m != 4'd0;
     assign        i_ready = !q_full && !clr && (!f_miss || (f_grant && (f_m & ~f_first) == 4'd0));
 
