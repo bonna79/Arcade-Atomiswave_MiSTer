@@ -358,13 +358,15 @@ module aw2d_core #(
     wire signed [31:0] e3_6 = cur[6] + {{3{ddx3[6][28]}}, ddx3[6]}, e7_6 = cur[6] + {{3{ddx7[6][28]}}, ddx7[6]};
     wire signed [31:0] e3_7 = cur[7] + {{3{ddx3[7][28]}}, ddx3[7]}, e7_7 = cur[7] + {{3{ddx7[7][28]}}, ddx7[7]};
     wire signed [31:0] e3_8 = cur[8] + {{3{ddx3[8][28]}}, ddx3[8]}, e7_8 = cur[8] + {{3{ddx7[8][28]}}, ddx7[8]};
-    // wx + K against xe as wx against xe - K, the four differences kept in registers (2026-12-20: the adders were on
-    // the system clock's longest paths, wx -> cur)
-    reg signed [10:0] xk3, xk7, xk15, xk31;
-    wire         ge3  = $signed({1'b0, wx}) >= xk3;
-    wire         ge7  = $signed({1'b0, wx}) >= xk7;
-    wire         ge15 = $signed({1'b0, wx}) >= xk15;
-    wire         ge31 = $signed({1'b0, wx}) >= xk31;
+    // How far the line's last pixel is, xe - wx, in a register of its own that steps with wx (2026-12-28: wx was compared
+    // with xe and xe - K here, on the system clock's longest paths, wx -> cur). Both are in the tile, so it is 0 to 31,
+    // wx + K >= xe is a test of its high bits, and wx + 31 >= xe is always so
+    reg   [4:0]  rem, span;                 // span: a whole line's, xe - xs
+    logic [4:0]  rem_n;
+    wire  [4:0]  s_span = s_xe[4:0] - s_xs[4:0];
+    wire         ge3  = rem[4:2] == 3'd0;
+    wire         ge7  = rem[4:3] == 2'd0;
+    wire         ge15 = !rem[4];
     // Early depth check (2026-12-09: Dolphin Blue's first stage walked about 600,000 hidden pixels a field in its
     // heaviest frames, a clock each). A copy of the tile's depths as 16-bit codes (a float's bits 30-15: rounded
     // down), a row of 32 in one word. A run of 8 or 4 pixels from the walker's place is passed in one step when every
@@ -396,7 +398,7 @@ module aw2d_core #(
     wire         gq7  = c_tri && ((cur[6][31] && e7_6[31]) || (cur[7][31] && e7_7[31]) || (cur[8][31] && e7_8[31]));
     wire         gq15 = c_tri && ((cur[6][31] && e15_6[32]) || (cur[7][31] && e15_7[32]) || (cur[8][31] && e15_8[32]));
     wire         gq31 = c_tri && ((cur[6][31] && e31_6[32]) || (cur[7][31] && e31_7[32]) || (cur[8][31] && e31_8[32]));
-    wire         g_end = (gq3 && ge3) || (gq7 && ge7) || (gq15 && ge15) || (gq31 && ge31);
+    wire         g_end = (gq3 && ge3) || (gq7 && ge7) || (gq15 && ge15) || gq31;
     wire         eg8   = gq7 && !ge7;
     wire         eg4   = gq3 && !ge3;
     wire         skip8 = eg8 || ez8;
@@ -428,7 +430,7 @@ module aw2d_core #(
     reg          c_pm;
     wire         w_two  = c_pm && !wx[0];
     wire         w_pair = w_two && !last_x && !x_out1;
-    wire         pr_end = w_two && covered && xe[0] && wx[4:1] == xe[4:1];      // the pair holds the line's last pixel
+    wire         pr_end = w_two && covered && rem == 5'd1;      // the pair holds the line's last pixel
     wire         line_end = last_x || x_out || x_out1 || g_end || ez_end || pr_end;
     wire         step2  = w_two && covered;             // (where the line does not end, and after skip8 and skip4)
     // how many texels on the second pixel's is: the difference's low two bits
@@ -1110,7 +1112,7 @@ module aw2d_core #(
     wire  [8:0]  c_ym   = (c_y0 > ty0) ? c_y0 : ty0;
     wire  [8:0]  c_ys   = (LINE_STEP == 2) ? c_ym + {8'd0, c_ym[0] ^ fld} : c_ym;
     wire  [8:0]  c_ye   = (c_y1 < (ty0 | 9'd31)) ? c_y1 : (ty0 | 9'd31);
-    wire         last_x = wx == xe;          // (line_end: the line's last step, a skip included)
+    wire         last_x = rem == 5'd0;          // (line_end: the line's last step, a skip included)
     wire         last_y = {1'b0, wy} + LINE_STEP[9:0] > {1'b0, ye};
     wire [11:0]  n_sum  = {1'b0, lm_data[10:0]} + {1'b0, lm_data[26:16]};
 
@@ -1183,20 +1185,27 @@ module aw2d_core #(
 
     // where the walker goes at this edge (the early depth check's memories are read there)
     always_comb begin
-        wx_n = wx; wy_n = wy;
+        wx_n = wx; wy_n = wy; rem_n = rem;
         case (st)
-            S_ENT:    if (entsw || ovsw) begin wx_n = s_xs; wy_n = s_ys; end
-            S_SWAP:   if (ovsw) begin wx_n = s_xs; wy_n = s_ys; end
-            S_SETTLE: if (dcnt == 4'd2 && (!cb_need || cb_ready) && !ezc_busy) begin wx_n = xs; wy_n = ys; end
+            S_ENT:    if (entsw || ovsw) begin wx_n = s_xs; wy_n = s_ys; rem_n = s_span; end
+            S_SWAP:   if (ovsw) begin wx_n = s_xs; wy_n = s_ys; rem_n = s_span; end
+            S_SETTLE: if (dcnt == 4'd2 && (!cb_need || cb_ready) && !ezc_busy) begin wx_n = xs; wy_n = ys; rem_n = span; end
             S_WALK:   if (fen) begin
-                if (!line_end) wx_n = wx + (skip8 ? 10'd8 : skip4 ? 10'd4 : step2 ? 10'd2 : 10'd1);
-                else if (last_y && fastsw) begin wx_n = s_xs; wy_n = s_ys; end
-                else begin wx_n = xs; wy_n = wy + LINE_STEP[8:0]; end
+                if (!line_end) begin
+                    wx_n  = wx + (skip8 ? 10'd8 : skip4 ? 10'd4 : step2 ? 10'd2 : 10'd1);
+                    rem_n = rem - (skip8 ? 5'd8 : skip4 ? 5'd4 : step2 ? 5'd2 : 5'd1);
+                end
+                else if (last_y && fastsw) begin wx_n = s_xs; wy_n = s_ys; rem_n = s_span; end
+                else begin wx_n = xs; wy_n = wy + LINE_STEP[8:0]; rem_n = span; end
             end
             default: ;
         endcase
     end
-    always_ff @(posedge clk) begin wx <= wx_n; wy <= wy_n; end
+    always_ff @(posedge clk) begin wx <= wx_n; wy <= wy_n; rem <= rem_n; end
+    // synthesis translate_off
+    always_ff @(posedge clk)
+        if (!rst && st == S_WALK && {5'd0, rem} != xe - wx) $fatal(1, "aw2d_core: rem is not xe - wx");
+    // synthesis translate_on
 
     always_ff @(posedge clk) begin
         ent_we <= 1'b0;
@@ -1465,8 +1474,7 @@ module aw2d_core #(
             ulo_c <= {{4{n_ulo[11]}}, n_ulo, 8'd0};
             uhi_c <= {16'($signed({{4{n_ulo[11]}}, n_ulo}) + $signed({5'd0, n_uspan})), 8'd0};
             xs <= s_xs; xe <= s_xe; ys <= s_ys; ye <= s_ye; empty <= s_empty; flat_argb <= s_flat;
-            xk3 <= $signed({1'b0, s_xe}) - 11'sd3; xk7 <= $signed({1'b0, s_xe}) - 11'sd7;
-            xk15 <= $signed({1'b0, s_xe}) - 11'sd15; xk31 <= $signed({1'b0, s_xe}) - 11'sd31;
+            span <= s_span;
             // two pixels a step: textured from a translucent list, no gradients, offset colour, depth plane, perspective,
             // filter or 240p rules, one of lane 1's blends, u and v at most a texel a pixel
             c_pm <= n_pm;

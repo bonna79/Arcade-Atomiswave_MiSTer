@@ -445,8 +445,19 @@ module aw2d_lb (
     reg   [1:0]  rot_t;
     wire         rot_go = (st == E_ROT && rot_c != rot_t) || (st == E_DONE && rot_c != 2'd0);
     // E_FD0..3: dx1, dy1, dx2, dy2
-    wire         fd_i2 = st == E_FD2 || st == E_FD3;
-    wire         fd_y  = st == E_FD1 || st == E_FD3;
+    // (which one, in flip-flops: E_FD0 to E_FD3 follow each other clock by clock after E_START. 2026-12-28: decoded from st they
+    // headed the system clock's longest paths, through the shifter to dx1..dy2)
+    reg          fd_i2, fd_y;
+    always_ff @(posedge clk) begin
+        fd_i2 <= st == E_FD1 || st == E_FD2;
+        fd_y  <= st == E_FD0 || st == E_FD2;
+    end
+    // synthesis translate_off
+    always_ff @(posedge clk)
+        if ((st == E_FD0 && {fd_i2, fd_y} != 2'd0) || (st == E_FD1 && {fd_i2, fd_y} != 2'd1) ||
+            (st == E_FD2 && {fd_i2, fd_y} != 2'd2) || (st == E_FD3 && {fd_i2, fd_y} != 2'd3))
+            $fatal(1, "aw2d_lb: fd_i2, fd_y do not follow the state");
+    // synthesis translate_on
     wire signed [23:0] fd_c = fd_y ? (fd_i2 ? vy[2] : vy[1]) : (fd_i2 ? vx[2] : vx[1]);
     wire signed [23:0] fd_f = fd_y ? (fd_i2 ? vfy[2] : vfy[1]) : (fd_i2 ? vfx[2] : vfx[1]);
     wire  [4:0]  fd_s = fd_y ? (fd_i2 ? vsy[2] : vsy[1]) : (fd_i2 ? vsx[2] : vsx[1]);
@@ -563,7 +574,9 @@ module aw2d_lb (
     endfunction
     // one shifter for the three corners' depths (2026-12-19, room: there were three): zf[0] at E_MM, zf[1] at E_BOX, zf[2]
     // at E_DET1. Their inputs are set at E_START; nothing reads zf[1] or zf[2] before P_SH
-    wire  [1:0]  zf_k = (st == E_MM) ? 2'd0 : (st == E_BOX) ? 2'd1 : 2'd2;
+    // (zf_k in flip-flops, a clock ahead of the state, 2026-12-28: as fd_y)
+    reg   [1:0]  zf_k;
+    always_ff @(posedge clk) zf_k <= (st == E_MM) ? 2'd1 : (st == E_BOX) ? 2'd2 : 2'd0;
     wire [23:0]  zf_n = zfx(vz[zf_k], ze_r[zf_k], zE_r);
     wire [31:0]  zc0 = vz[0][31] ? 32'd0 : vz[0], zc1 = vz[1][31] ? 32'd0 : vz[1], zc2 = vz[2][31] ? 32'd0 : vz[2];
     // the largest of three: the three compares side by side, then one choice (two compares in a row were the system
