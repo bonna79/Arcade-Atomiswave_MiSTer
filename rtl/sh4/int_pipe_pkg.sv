@@ -203,6 +203,7 @@ typedef struct packed {
     logic   [1:0]   size;  //byte/word/long transfer size
     logic   [31:0]  addr;  //byte address sent to the cache
     logic   [31:0]  wdata; //store data aligned to lanes
+    logic   [31:0]  wraw;  //the same not yet repeated over the lanes
     logic   [3:0]   wstrb; //byte write strobes
     logic           lock;  //atomic read-modify-write qualifier
     logic           pref;  //PREF line-allocate qualifier

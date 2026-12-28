@@ -3304,6 +3304,7 @@ always_comb begin
     ex_req.size  = idex.mem_size;
     ex_req.addr  = effective_addr;
     ex_req.wdata = aligned_store_data;
+    ex_req.wraw  = ex_store;
     ex_req.wstrb = idex.mem_op == MEM_STORE ? store_strobe : 4'b0000;
     ex_req.lock  = idex.mem_op == MEM_RMW && idex.byte_op != BYTE_TST;
     ex_req.pref  = idex.mem_op == MEM_PREF;
@@ -4164,6 +4165,7 @@ always_comb begin
     L_BUS.req_write = early_bus_d_req.write;
     L_BUS.req_size  = early_bus_d_req.size;
     L_BUS.req_wdata = early_bus_d_req.wdata;
+    L_BUS.req_wraw  = early_bus_d_req.wraw;
     L_BUS.req_wstrb = early_bus_d_req.wstrb;
     L_BUS.req_lock  = early_bus_d_req.lock;
 
@@ -4179,6 +4181,7 @@ always_comb begin
     L_IBUS.req_write    = 1'b0;
     L_IBUS.req_size     = 2'd1;
     L_IBUS.req_wdata    = 32'd0;
+    L_IBUS.req_wraw     = 32'd0;
     L_IBUS.req_wstrb    = 4'd0;
     L_IBUS.req_lock     = 1'b0;
     L_IBUS.rsp_ready    = i_rsp_ready;
@@ -5917,6 +5920,7 @@ always_comb begin
         //remain for fault_addr reporting and the RMW write-strobe lane below.
         d_req.addr  = i_EX_REQ.addr;
         d_req.wdata = rmw_wdata;
+        d_req.wraw  = {i_EX_REQ.wraw[31:8], rmw_byte};       //(a byte: the rest is not read)
         d_req.wstrb = i_MA_OP == MEM_RMW ? rmw_wstrb : 4'b0000;
         d_req.lock  = i_MA_OP == MEM_RMW && i_MA_BYTE_OP != BYTE_TST;
         d_req.pref  = 1'b0;
@@ -5928,6 +5932,7 @@ always_comb begin
         d_req.size  = i_EX_REQ.size;
         d_req.addr  = i_EX_REQ.addr;
         d_req.wdata = i_EX_REQ.wdata;
+        d_req.wraw  = i_EX_REQ.wraw;
         d_req.wstrb = i_EX_REQ.wstrb;
         d_req.lock  = i_EX_REQ.lock;
         d_req.pref  = i_EX_REQ.pref;

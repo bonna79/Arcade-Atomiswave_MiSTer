@@ -20,6 +20,7 @@ assign  M.req_write     = D.req_write;
 assign  M.req_size      = D.req_size;
 assign  M.req_lock      = D.req_lock;
 assign  M.req_wdata     = D.req_wdata;
+assign  M.req_wraw      = D.req_wraw;
 assign  M.req_wstrb     = D.req_wstrb;
 assign  M.rsp_ready     = M.rsp_fetch ? I.rsp_ready : D.rsp_ready;
 

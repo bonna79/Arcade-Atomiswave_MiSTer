@@ -312,7 +312,13 @@ logic           bram_pref;
 logic   [1:0]   bram_cbop;
 logic           bram_movca;
 logic           bram_lock;
-logic   [31:0]  bram_wdata_q;
+//The store's word is taken as it leaves the forward (2026-12-28), and repeated over the lanes by its size here
+logic   [31:0]  bram_wraw_q;
+function automatic logic [31:0] lanes(input logic [31:0] w, input logic [1:0] sz);
+    lanes = sz == 2'd0 ? {4{w[7:0]}} : sz == 2'd1 ? {2{w[15:0]}} : w;
+endfunction
+wire    [31:0]  bram_wdata_q = lanes(bram_wraw_q, bram_size);
+logic           cur_wd_ld;      //the access taken into cur_* a clock ago: its word follows from bram_wraw_q
 logic           bram_wb_mode_p1;    //P1: copy-back by CCR.CB
 logic           bram_region_c;      //cacheable region (not P2/P4)
 logic           bram_is_ccr, bram_is_sq, bram_is_qacr0, bram_is_qacr1;
@@ -865,7 +871,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         bram_cbop     <= 2'd0;
         bram_movca    <= 1'b0;
         bram_lock     <= 1'b0;
-        bram_wdata_q  <= 32'd0;
+        bram_wraw_q   <= 32'd0;
+        cur_wd_ld     <= 1'b0;
         bram_wb_mode_p1 <= 1'b0;
         bram_region_c <= 1'b0;
         bram_is_ccr   <= 1'b0;
@@ -1381,6 +1388,9 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             fill_word   <= bram_addr[4:2];
             mem_pending <= 1'b0;
         end
+        //cur_wdata follows a clock later, from bram_wraw_q: nothing reads it in the clock between (checked below)
+        cur_wd_ld <= runa && z_ok && !disp_q && !i_pend && !redo;
+        if(cur_wd_ld) cur_wdata <= bram_wdata_q;
         if(runa && z_ok && !disp_q && !i_pend && !redo) begin
             cur_is_data <= grant_d;
             cur_addr    <= live_addr;
@@ -1391,7 +1401,6 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             cur_movca   <= grant_d && i_PIPE_D_MOVCA;
             cur_lock    <= grant_d && PIPE_L_BUS.req_lock;
             cur_size    <= PIPE_L_BUS.req_size;
-            cur_wdata   <= PIPE_L_BUS.req_wdata;
             cur_wstrb   <= live_wstrb;
         end
 
@@ -1405,7 +1414,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             bram_cbop     <= cur_cbop;
             bram_movca    <= cur_movca;
             bram_lock     <= cur_lock;
-            bram_wdata_q  <= cur_wdata;
+            bram_wraw_q   <= cur_wdata;             //(repeated already: once more changes nothing)
             bram_wb_mode_p1 <= cur_addr[31:29] == 3'b100;
             bram_region_c <= cacheable(cur_addr);
             bram_is_ccr   <= cur_addr == ADDR_CCR;
@@ -1438,7 +1447,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             bram_cbop     <= i_PIPE_D_CBOP;
             bram_movca    <= grant_d && i_PIPE_D_MOVCA;
             bram_lock     <= grant_d && PIPE_L_BUS.req_lock;
-            bram_wdata_q  <= PIPE_L_BUS.req_wdata;
+            bram_wraw_q   <= PIPE_L_BUS.req_wraw;
             bram_wb_mode_p1 <= live_addr[31:29] == 3'b100;
             bram_region_c <= live_region_c;
             bram_is_ccr   <= live_is_ccr;
@@ -1457,6 +1466,16 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
         end
     end end
 end
+
+// synthesis translate_off
+always @(posedge i_CLK) if(cen && i_RST_n) begin
+    if(cur_wd_ld && ((!resr && state != S_FLUSH) || (I_BUS.req_valid && I_BUS.req_write && !dr_req)))
+        $fatal(1, "sh4_cache: cur_wdata read before it is loaded, state=%0d", state);
+    if(PIPE_L_BUS.req_valid && !PIPE_L_BUS.req_fetch && PIPE_L_BUS.req_write &&
+       PIPE_L_BUS.req_wdata !== lanes(PIPE_L_BUS.req_wraw, PIPE_L_BUS.req_size))
+        $fatal(1, "sh4_cache: the store's word over its lanes is not the one asked for");
+end
+// synthesis translate_on
 
 //Store-queue and UTLB-array writes, at the accept edge like CCR's; sq_remap at S_UTLB_SYNC.
 //No reset: they hold whatever was last written, as on the chip.

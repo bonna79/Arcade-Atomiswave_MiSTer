@@ -41,6 +41,7 @@ logic           req_lock;       //atomic RMW lock, holds the line (MA only)
 
 /* WRITE DATA - master -> slave (M2S) */
 logic   [31:0]  req_wdata;      //store data (don't-care on a read/fetch)
+logic   [31:0]  req_wraw;       //the same before it is repeated over the lanes (sh4_cache does that after its register)
 logic   [3:0]   req_wstrb;      //store byte strobes (zero on a read/fetch)
 
 /* RESPONSE - slave -> master */
@@ -74,14 +75,14 @@ logic           rsp_hit_d;      //post-alignment select (1 = live hit word)
 
 modport master (
     output req_valid, req_addr, req_addr_idx, req_fetch, req_write, req_size, req_lock,
-           req_wdata, req_wstrb, rsp_ready,
+           req_wdata, req_wraw, req_wstrb, rsp_ready,
     input  req_ready, rsp_valid, rsp_fetch, rsp_dfault, rsp_ifault, rsp_rdata, rsp_inst,
            rsp_inst_sib, rsp_pair, rsp_rdata_hit, rsp_rdata_miss, rsp_hit_d
 );
 
 modport slave (
     input  req_valid, req_addr, req_addr_idx, req_fetch, req_write, req_size, req_lock,
-           req_wdata, req_wstrb, rsp_ready,
+           req_wdata, req_wraw, req_wstrb, rsp_ready,
     output req_ready, rsp_valid, rsp_fetch, rsp_dfault, rsp_ifault, rsp_rdata, rsp_inst,
            rsp_inst_sib, rsp_pair, rsp_rdata_hit, rsp_rdata_miss, rsp_hit_d
 );
