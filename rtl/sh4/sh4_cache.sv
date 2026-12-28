@@ -639,8 +639,12 @@ wire            fsm_req = !mem_pending && !dr_act && (!dr_pend || (state == S_DF
 wire            fsm_take = fsm_req && I_BUS.req_ready;
 //A fill's request goes out in the dispatch clock already (nothing resolves in it, as in the fill's own request
 //state, which it then skips): its address is in the captures
-wire            disp_fi  = run && disp_q && (disp_st == S_IFILL_REQ);
-wire            disp_fd  = run && disp_q && (disp_st == S_DFILL_REQ);
+//(disp_q is up in S_IDLE only: taken there the clock after it is set. The state is left out, 2026-12-28)
+wire            disp_fi  = disp_q && (disp_st == S_IFILL_REQ);
+wire            disp_fd  = disp_q && (disp_st == S_DFILL_REQ);
+// synthesis translate_off
+always @(posedge i_CLK) if(cen && i_RST_n && disp_q && !run) $fatal(1, "sh4_cache: a dispatch outside S_IDLE, state=%0d", state);
+// synthesis translate_on
 wire            disp_req = (disp_fi || disp_fd) && !dr_act && !dr_pend;
 wire            disp_take = disp_req && I_BUS.req_ready;
 assign  I_BUS.req_valid = fsm_req || dr_req || disp_req;

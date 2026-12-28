@@ -25,13 +25,15 @@ module sh4_fsca (
 
 	localparam int N = 8;               // the steps from the angle folded to the float
 	logic [N:0]  sv, cv;                // where the sine and the cosine of the pair in hand are
-	logic [15:0] ia;                    // the sine's angle
+	logic [15:0] iq;                    // the angle asked for a clock ago, whatever it was for (2026-12-28: the compare
+	                                    // below was on ia's enable, behind the cache's request)
+	logic [15:0] ia;                    // the sine's angle, from iq as its first step takes that
 	logic        cok;                   // there has been one: c_r is its cosine once it is answered
 	logic [31:0] c_r;                   // the cosine
 
 	wire         is_c = cok && i == {ia[15:14] + 2'd1, ia[13:0]};
 	// 0: the angle folded into 0..0x4000
-	wire  [15:0] i0 = {ia[15:14] + {1'b0, cv[0]}, ia[13:0]};
+	wire  [15:0] i0 = cv[0] ? {ia[15:14] + 2'd1, ia[13:0]} : iq;
 	logic [14:0] x1;
 	logic        n1;
 	// 1: the entry and the next
@@ -110,9 +112,13 @@ module sh4_fsca (
 		end
 	always_ff @(posedge clk)
 	begin
-		if (req && !is_c) ia <= i;
+		iq <= i;
+		if (sv[0]) ia <= iq;
 		if (cv[N]) c_r <= r8;
 		if (!valid) rdata <= sv[N] ? r8 : c_r;
 	end
+	// synthesis translate_off
+	always_ff @(posedge clk) if (rst_n && req && sv[0]) $fatal(1, "sh4_fsca: a load right behind another");
+	// synthesis translate_on
 endmodule
 `default_nettype wire

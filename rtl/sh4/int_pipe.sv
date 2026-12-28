@@ -4782,6 +4782,8 @@ sh4_fpu u_fpu (
     .go     (fpu_go && fpu_pre),                    //(no kill in it: a kill cancels in the same clock)
     .cancel ((fpu_kill && (fpu_started || fpu_go)) || bgf_kill),
     .op     (fpu_opc),
+    .op_vec (exma.cf_vec),                          //(they start from MA only)
+    .op_tr  (exma.inst[4]),
     .a      (fpu_a),
     .b      (fpu_b),
     .c      (fpu_c),
@@ -4806,6 +4808,8 @@ sh4_fpu #(.DIVU(1'b1)) u_fdiv (
     .go     (div_go && div_pre),
     .cancel ((fpu_kill && div_go) || bgd_kill),
     .op     (fpu_opc),
+    .op_vec (1'b0),
+    .op_tr  (1'b0),
     .a      (fpu_a),
     .b      (fpu_b),
     .c      (32'd0),

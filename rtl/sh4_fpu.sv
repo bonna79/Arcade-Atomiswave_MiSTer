@@ -44,6 +44,7 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 	input  logic        go,             // start at once, from the operands latched in the clock before
 	input  logic        cancel,
 	input  logic [3:0]  op,
+	input  logic        op_vec, op_tr,  // with start: op is FIPR or FTRV; FTRV. Early (2026-12-28): op itself is chosen late
 	input  logic [31:0] a, b, c, i,
 	input  logic        byp_a, byp_b, byp_c,  // take that operand from res (the last result) instead of the latch
 	input  logic [127:0] fvn, fvm,      // FIPR / FTRV: FVn (FR n+0 in bits 31:0) and FVm
@@ -123,13 +124,18 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 	logic [31:0] vec_res;
 	generate if (!DIVU) begin : g_vec
 	sh4_fvec u_vec (
-		.clk(clk), .rst(rst), .start(start && st == S_IDLE && (op == FIPR || op == FTRV)), .cancel(cancel),
-		.ftrv(op == FTRV), .rz(1'b0), .fvn(fvn), .fvm(fvm), .xmtrx(xmtrx),
+		.clk(clk), .rst(rst), .start(start && st == S_IDLE && op_vec), .cancel(cancel),
+		.ftrv(op_tr), .rz(1'b0), .fvn(fvn), .fvm(fvm), .xmtrx(xmtrx),
 		.busy(), .done(vec_done), .res(vec_res), .res4(res4)
 	);
 	end else begin : g_novec
 	assign vec_done = 1'b0; assign vec_res = 32'd0; assign res4 = 128'd0;
 	end endgenerate
+
+	// synthesis translate_off
+	always_ff @(posedge clk) if (!DIVU && !rst && start && !cancel && (op_vec != (op == FIPR || op == FTRV) || (op_vec && op_tr != (op == FTRV))))
+		$fatal(1, "sh4_fpu: op_vec or op_tr is not the operation's");
+	// synthesis translate_on
 
 	assign busy = st != S_IDLE;
 	assign soon = (st == S_ROUND && !(DIVU && o == FSRRA && !ph)) || st == S_DONE;
