@@ -547,7 +547,15 @@ wire            st_hit_wb = res_d && !ures && bram_write && !bram_pref && bram_c
 //the SQ PREF's transfer; local-register writes that change what the next access sees (CCR, MMUCR, the UTLB arrays)
 //hold it off a clock. Local reads, SQ and QACR writes are clean.
 wire            lm_hold = bram_write && (bram_is_ccr || bram_is_mmucr || bram_is_utlba || bram_is_utlbd);
-wire            d_clean = bram_pref        ? (!bram_in_sq && (!bram_cacheable_d || (cb_clean && !ures))) :
+`ifdef XQ
+wire            sq_free = runx && !dr_pend && !cap_act;     //(registers)
+wire    [31:0]  sq_base_r = mmucr[0] ? ({3'b000, remap_q, 10'd0} | {12'd0, bram_addr[19:5], 5'd0})
+                                     : {3'b000, bram_addr[5] ? qacr1 : qacr0, bram_addr[25:5], 5'd0};
+`else
+wire            sq_free = 1'b0;
+`endif
+wire            sq_now  = acc_d_q && bram_pref && bram_in_sq && sq_free;
+wire            d_clean = bram_pref        ? ((bram_in_sq && sq_free) || !bram_in_sq && (!bram_cacheable_d || (cb_clean && !ures))) :
                           bram_p4          ? (bram_is_lmmio && !bram_is_arr && !lm_hold) :
                           bram_lock_c      ? 1'b0 :
                           bram_cacheable_d ? (oc_hit && !blk_d && !(bram_write && (!bram_wb_mode || ures))) :
@@ -634,23 +642,47 @@ assign  o_LMMIO_EXC_WE = acc_d_nx && PIPE_L_BUS.req_write && i_LMMIO_EXC_HIT_LIV
 wire            st_fill = (state == S_IFILL_REQ) || (state == S_DFILL_REQ);
 wire            dr_busy = dr_pend;                  //the line buffer holds a line not yet sent
 wire            dr_req  = dr_act && !dr_wait;
-wire            fsm_req = !mem_pending && !dr_act && (!dr_pend || (state == S_DFILL_REQ && wb_then_fill)) &&
+`ifdef XF
+logic           ovt_ne;                     //the fill about to be asked for is not the buffer's line (a clock ago, registers)
+wire    [23:5]  ovt_a   = (run && (disp_fi || i_pend)) ? cur_iaddr[23:5] : fill_base[23:5];
+always_ff @(posedge i_CLK) ovt_ne <= ovt_a != wb_pa[23:5];
+`ifdef XFA
+wire            ovt     = st_fill && ovt_ne;                //always
+`else
+wire            ovt     = st_fill && ovt_ne && I_BUS.wr_hold;    //only while the second-level cache takes no write
+`endif
+wire            dr_hold = I_BUS.wr_hold || ovt || disp_fi || disp_fd;
+`else
+wire            ovt     = 1'b0;
+wire            dr_hold = 1'b0;
+`endif
+wire            fsm_req = !mem_pending && !dr_act && (!dr_pend || ovt || (state == S_DFILL_REQ && wb_then_fill)) &&
                           (st_fill || (state == S_IBYP_REQ) || (state == S_STORE_REQ) || (state == S_DBYP_REQ));
 wire            fsm_take = fsm_req && I_BUS.req_ready;
 //A fill's request goes out in the dispatch clock already (nothing resolves in it, as in the fill's own request
 //state, which it then skips): its address is in the captures
 //(disp_q is up in S_IDLE only: taken there the clock after it is set. The state is left out, 2026-12-28)
 wire            disp_fi  = disp_q && (disp_st == S_IFILL_REQ);
-wire            disp_fd  = disp_q && (disp_st == S_DFILL_REQ);
+`ifdef XD
+wire            disp_dv  = disp_q && (disp_st == S_WBUF_RD) && (after_wb == AW_DFILL);
+`else
+wire            disp_dv  = 1'b0;
+`endif
+wire            disp_fd  = (disp_q && (disp_st == S_DFILL_REQ)) || disp_dv;
+`ifdef XU
+wire            disp_fu  = disp_q && (disp_st == S_DBYP_REQ) && !cur_write && !cur_lock;
+`else
+wire            disp_fu  = 1'b0;
+`endif
 // synthesis translate_off
 always @(posedge i_CLK) if(cen && i_RST_n && disp_q && !run) $fatal(1, "sh4_cache: a dispatch outside S_IDLE, state=%0d", state);
 // synthesis translate_on
-wire            disp_req = (disp_fi || disp_fd) && !dr_act && !dr_pend;
+wire            disp_req = (disp_fi || disp_fd || disp_fu) && !dr_act && !dr_pend;
 wire            disp_take = disp_req && I_BUS.req_ready;
 assign  I_BUS.req_valid = fsm_req || dr_req || disp_req;
 assign  I_BUS.req_write = dr_req || (state == S_STORE_REQ) || (state == S_DBYP_REQ && cur_write);
-assign  I_BUS.req_size  = (!dr_req && (state == S_DBYP_REQ || state == S_STORE_REQ)) ? cur_size : 2'd2;
-assign  I_BUS.req_burst = dr_req || st_fill || disp_req;    //a line: 1 read / 8 write beats
+assign  I_BUS.req_size  = (!dr_req && (state == S_DBYP_REQ || state == S_STORE_REQ || disp_fu)) ? cur_size : 2'd2;
+assign  I_BUS.req_burst = dr_req || st_fill || (disp_req && !disp_fu);    //a line: 1 read / 8 write beats
 assign  I_BUS.req_addr  = dr_req                ? {wb_pa, wb_drain_word, 2'b00} :
                           disp_fi               ? {cur_iaddr[31:2], 2'b00} :
                           (st_fill || disp_fd)   ? (fill_base + {27'd0, fill_word, 2'b00}) :
@@ -658,7 +690,7 @@ assign  I_BUS.req_addr  = dr_req                ? {wb_pa, wb_drain_word, 2'b00} 
 wire    [31:0]  wb_word = (dr_sq && !sq_saved[wb_drain_word]) ? sqb[{dr_qn, wb_drain_word}] :
                           wb_drain_word[0] ? wb_o[wb_drain_word[2:1]] : wb_e[wb_drain_word[2:1]];
 assign  I_BUS.req_wdata = dr_req ? wb_word : cur_wdata;
-assign  I_BUS.req_wstrb = dr_req ? 4'b1111 : (st_fill || disp_req) ? 4'b0000 : cur_wstrb;
+assign  I_BUS.req_wstrb = dr_req ? 4'b1111 : (st_fill || (disp_req && !disp_fu)) ? 4'b0000 : cur_wstrb;
 assign  I_BUS.req_lock  = !dr_req && (state == S_DBYP_REQ) && cur_lock;
 assign  I_BUS.req_dack    = 1'b0;
 assign  I_BUS.req_dack_ch = 1'b0;
@@ -931,7 +963,10 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                         mem_pending <= 1'b1;
                         fill_cnt    <= 3'd0;
                         arr         <= 8'd0;
-                        state       <= disp_fi ? S_IFILL_WAIT : S_DFILL_WAIT;
+                        state       <= disp_fi ? S_IFILL_WAIT : disp_fu ? S_DBYP_WAIT : S_DFILL_WAIT;
+                        if(disp_dv) begin                   //(the victim's copy beside it, from the next clock)
+                            cap_act <= 1'b1; cap_v <= 1'b0; cap_n <= 4'd0;
+                        end
                     end
                 end
                 else if(i_pend) begin                       //the fetch held behind a data access's excursion
@@ -960,7 +995,8 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 else begin
                 if(acc_d_q) begin
                     if(bram_pref) begin
-                        if(bram_in_sq) begin                //PREF in the SQ area (acked at its accept): the transfer
+                        if(bram_in_sq && sq_free) ;         //(taken below)
+                        else if(bram_in_sq) begin                //PREF in the SQ area (acked at its accept): the transfer
                             sq_word <= 3'd0;
                             begin disp_st   <= S_SQ_ADDR; disp_q <= 1'b1; d_go = 1'b1; end
                         end
@@ -1349,6 +1385,14 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
             fl_wstrb <= cur_wstrb;
         end
 
+`ifdef XQ
+        if(sq_now) begin
+            wb_pa   <= sq_base_r[31:5];
+            dr_pend <= 1'b1;
+            dr_sq   <= 1'b1;
+            dr_qn   <= bram_addr[5];
+        end
+`endif
         ////////  A write-back's copy beside its fill
         if(cap_act) begin
             cap_v  <= !cap_n[2];
@@ -1378,7 +1422,7 @@ always_ff @(posedge i_CLK or negedge i_RST_n) begin
                 dr_wait <= 1'b0;
             end
         end
-        else if(dr_pend && !fsm_wait && !(state == S_DFILL_REQ && wb_then_fill)) begin
+        else if(dr_pend && !dr_hold && !fsm_wait && !(state == S_DFILL_REQ && wb_then_fill)) begin
             dr_act        <= 1'b1;
             wb_drain_word <= 3'd0;
         end
@@ -1491,7 +1535,7 @@ wire            res_wr_lm   = res_d && bram_write;          //a local-register w
 //and never overlap, the last is only while it is not sent (dr_pend)
 wire            sq_we    = res_wr_lm && bram_is_sq;
 wire            sq_save  = sq_we && dr_sq && dr_pend && bram_addr[5] == dr_qn && !sq_saved[bram_addr[4:2]];
-wire            sq_take  = state == S_SQ_REQ && !dr_busy;
+wire            sq_take  = (state == S_SQ_REQ && !dr_busy) || sq_now;
 wire            wbc_we   = state == S_WBUF_CAP;
 wire            cap_we   = cap_act && cap_v;
 always_ff @(posedge i_CLK) begin if(cen) begin

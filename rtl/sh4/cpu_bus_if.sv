@@ -127,20 +127,21 @@ logic           rsp_fault;
    alike; a slave that does not know pairs leaves rsp_two low. */
 logic           req_pairs;
 logic           rsp_two;
+logic           wr_hold;        //the slave takes no write for now (lines read ahead arriving, sh4_l2.sv)
 logic   [31:0]  rsp_rdata2;
 
 modport master (
     output req_valid, req_write, req_size, req_burst, req_addr, req_wdata,
             req_wstrb, req_lock, req_dack, req_dack_ch, req_saddr, req_pairs,
             rsp_ready,
-    input  req_ready, rsp_valid, rsp_rdata, rsp_fault, rsp_two, rsp_rdata2
+    input  req_ready, rsp_valid, rsp_rdata, rsp_fault, rsp_two, rsp_rdata2, wr_hold
 );
 
 modport slave (
     input  req_valid, req_write, req_size, req_burst, req_addr, req_wdata,
             req_wstrb, req_lock, req_dack, req_dack_ch, req_saddr, req_pairs,
             rsp_ready,
-    output req_ready, rsp_valid, rsp_rdata, rsp_fault, rsp_two, rsp_rdata2
+    output req_ready, rsp_valid, rsp_rdata, rsp_fault, rsp_two, rsp_rdata2, wr_hold
 );
 endinterface
 
