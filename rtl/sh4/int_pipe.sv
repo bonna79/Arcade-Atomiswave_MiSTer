@@ -945,8 +945,8 @@ endfunction
 //MA changes them, and an FPU register move does not wait for it in ID (FMOV FR1,FR0 right after an FSCHG). A commit
 //the redirect drops takes the packet with it, so its own late terms stay out.
 wire            wb_fpscr_ld = wb_valid && !mawb.fault && mawb.fpu_op == FOP_DATA && mawb.fpu_dst[5] && mawb.fpu_dst[0];
-wire            wb_fschg    = wb_valid && !mawb.fault && wb_int && !wb_fmov && wb_fm == 4'hF && wb_fn == 4'h3;
-wire            wb_frchg    = wb_valid && !mawb.fault && wb_int && !wb_fmov && wb_fm == 4'hF && wb_fn != 4'h3;
+wire            wb_fschg    = wb_valid && !mawb.fault && wb_int && !mawb.fw_dbl && !wb_fmov && wb_fm == 4'hF && wb_fn == 4'h3;
+wire            wb_frchg    = wb_valid && !mawb.fault && wb_int && !mawb.fw_dbl && !wb_fmov && wb_fm == 4'hF && wb_fn != 4'h3;
 wire            fw_sz   = wb_fpscr_ld ? mawb.gpr0_data[20] : wb_fschg ? !wb_sz : wb_sz;
 wire            fw_pr   = wb_fpscr_ld ? mawb.gpr0_data[19] : wb_pr;
 //ID's PR (2026-12-14): an FPU arithmetic reader waits in ID while an FPSCR writer is in EX or MA, and leaves in the clock
