@@ -782,7 +782,7 @@ logic   [31:0]  fpscr_r;        //RM [1:0], flags, enables, cause, DN 18, PR 19,
 //In a register (2026-12-28; it was fpscr_r[20] and the three stages' XOR, on the longest path left at 130 MHz: which half
 //of a pair, its hazards, the issue). An FSCHG on its way from EX to FPSCR leaves it alone: it turns as one issues.
 logic           id_sz;
-wire            id_fop   = ifid.inst[15:12] == 4'hF;            //(not STS FPSCR, which reads SZ itself)
+wire            id_fop   = ifid.pd.fop;            //(not STS FPSCR, which reads SZ itself)
 
 //FPU arithmetic in the background (see "FPU arithmetic" below): one operation whose packet has left MA
 //and whose result is not yet in its register. bgf_dst is its register: FRn, or FR(n+3) for FIPR, with
@@ -808,14 +808,23 @@ logic           div_done;
 //IF/ID and sets split_q; the second consumes it. Every IF/ID-free test uses id_consume. The first
 //half carries fpu_first: no interrupt is accepted after it (the delayed-branch defer).
 logic           split_q;
-wire            id_fsca        = ifid.inst[15:12] == 4'hF && !ifid.inst[8] && ifid.inst[7:0] == 8'hFD;
-wire            id_split_first = ifid.valid && ifid.inst[15:12] == 4'hF && !split_q &&
-                                 ((id_sz && (ifid.inst[3:2] == 2'b10 || ifid.inst[3:1] == 3'b011)) ||
-                                  id_fsca);
+//(from the predecode, 2026-12-29: fpu_mode is F.6 to F.B; of what reads the FPU in ID, only FSCA has a constant's address, apc)
+wire            id_fsca        = ifid.pd.apc && ifid.pd.fpu_rd;
+wire            id_split_first = ifid.valid && !split_q && ((id_sz && ifid.pd.fpu_mode) || id_fsca);
 //The second half of an @(R0,Rm) / @(R0,Rn) pair: R0 + Rm + 4. A pair's address is 8-aligned (an
 //address error otherwise), so the sum's bit 2 is set after the AGU's adder rather than adding 4
 //(idex_pair4_agu / _idx below, on bit 2 of the address only: low in the carry chain).
-wire            id_pair4       = id_sz && split_q && ifid.inst[15:12] == 4'hF && ifid.inst[3:1] == 3'b011;
+wire            id_pair4       = id_sz && split_q && ifid.pd.fpu_mode && ifid.pd.b_used;
+// synthesis translate_off
+always @(posedge i_CLK) if(cen && i_RST_n && ifid.valid && !ifid.fetch_fault) begin
+    if(id_fop !== (ifid.inst[15:12] == 4'hF) || ifid.pd.wbmv !== fpu_wbmv(ifid.inst) ||
+       id_fsca !== (ifid.inst[15:12] == 4'hF && !ifid.inst[8] && ifid.inst[7:0] == 8'hFD) ||
+       id_split_first !== (ifid.inst[15:12] == 4'hF && !split_q &&
+                           ((id_sz && (ifid.inst[3:2] == 2'b10 || ifid.inst[3:1] == 3'b011)) || id_fsca)) ||
+       id_pair4 !== (id_sz && split_q && ifid.inst[15:12] == 4'hF && ifid.inst[3:1] == 3'b011))
+        $fatal(1, "the FPU predecode is not the instruction's: %04x", ifid.inst);
+end
+// synthesis translate_on
 
 //FSCA's table (tools/sh4_fsca/mkfsca.py: 0x10000 little-endian floats, sin(i * 2pi / 65536)), read
 //uncached through the data bus at physical 0x18000000 (area 6, unused on the Atomiswave), where
@@ -869,8 +878,7 @@ wire            stx_ma     = st_store && exma.fpu_op == FOP_DATA && !exma.fpu_ds
 wire            stx_wb     = st_store && mawb.fpu_op == FOP_DATA && !mawb.fpu_dst[5];
 wire            sts_ma     = exma.valid && stx_ma && exma.fpu_dst[4:0] == st_rel;
 wire            sts_wb     = mawb.valid && stx_wb && mawb.fpu_dst[4:0] == st_rel;
-wire    [31:0]  id_fpu_sdata = ifid.inst[15:12] != 4'hF ? (ifid.inst[4] ? fpul_r : fpscr_r) :
-                               sts_wb ? mawb.gpr0_data : st_fwd_f ? fpu_res : st_fwd_d ? div_res : fr_st;   //(the st port: {st_fbank, st_fidx})
+wire    [31:0]  id_fpu_sdata = sts_wb ? mawb.gpr0_data : st_fwd_f ? fpu_res : st_fwd_d ? div_res : fr_st;   //(the st port: {st_fbank, st_fidx})
 
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin
@@ -2156,7 +2164,7 @@ function automatic logic fpu_wbmv(input logic [15:0] inst);
                                        (inst[3:0] == 4'hD && (inst[7:5] == 3'b000 || inst[7:5] == 3'b010 || inst[7:5] == 3'b100 ||
                                                               inst[7:4] == 4'hA)));   //(FCNVSD)
 endfunction
-wire            id_wbmv   = fpu_wbmv(ifid.inst);
+wire            id_wbmv   = ifid.pd.wbmv;
 //a WB move in MA against a result in the background, by register (either bank): FMOV FRm,FRn names two, the F.D moves
 //FRn; a pair where SZ (FMOV) or PR (FNEG, FABS) makes it one, either as now or as WB's commit leaves it (fw_sz,
 //fw_pr: an FSCHG in WB); a group of four (FTRV's) by its pairs
@@ -2627,8 +2635,8 @@ wire            addr_a_pc   = ifid.pd.apc || ifid.pd.bpc;   //PC-rel load EA and
 wire            addr_a_ctl  = ifid.pd.bctl;                  //RTS/RTE: PR / SPC is the AGU base (target)
 wire            addr_a_ovr  = addr_a_gbr || addr_a_pc || addr_a_ctl;
 wire            st_use_imm  = ifid.pd.gbrx || !ifid.pd.st_used;
-//The store slot's registered words, and its immediate in the same gate
-wire    [1:0]   est_s       = st_use_imm ? 2'd3 : |wb_h_st[4:2] ? 2'd0 : |wb_h_st[1:0] ? 2'd1 : 2'd2;
+//The store slot's registered words
+wire    [1:0]   est_s       = |wb_h_st[4:2] ? 2'd0 : |wb_h_st[1:0] ? 2'd1 : 2'd2;
 
 //Final selects, two bits of register compares: 0 the registered words above, 1 and 2 the GPR BRAM's ports, 3 what is
 //not a GPR (GBR, PR, SPC, an immediate, a step, an FPU store's word), which has an input of its own in the last mux
@@ -2640,7 +2648,7 @@ wire    [31:0]  ctl_a = addr_a_gbr ? i_GBR :
                                      32'd0;                            //PC-rel addr/target rides the immediate
 
 wire    [1:0]   sel_b = !(ifid.pd.b_used || ifid.pd.gbrx) ? 2'd3 : (|wb_h_b || r0_b) ? 2'd0 : port_b ? 2'd2 : 2'd1;
-wire    [1:0]   sel_st = ifid.pd.fpu_rd ? 2'd3 : (st_use_imm || |wb_h_st || r0_st) ? 2'd0 : port_st ? 2'd2 : 2'd1;
+wire    [1:0]   sel_st = (ifid.pd.fpu_rd || st_use_imm) ? 2'd3 : (|wb_h_st || r0_st) ? 2'd0 : port_st ? 2'd2 : 2'd1;
 //The step of an address update, from the opcode's own fields (au_addend_q; src_b of a pre-decrement): 2nmX and 6nmX
 //have their size in the last two bits; 4nmF is MAC.W; the others with an update are longwords.
 wire            au_mac     = ifid.inst[3:0] == 4'hF;                           //0nmF, 4nmF: both pointers; the same one, twice
@@ -2652,29 +2660,52 @@ wire    [31:0]  id_au      = ifid.pd.pdec ? id_step_n :
 //The immediate, one for each thing that reads it (2026-12-25), instead of id_decode.immediate's one mux of all of them
 //behind the whole decode: what an opcode never reads is left out (a branch's target in src_b, a displacement in the store
 //slot), so few bits choose. id_decode.immediate stays as the reference the checks below compare with.
-//The system register an STC, STS, STC.L or STS.L reads:
-wire            imm_stc    = ifid.inst[14] ? ifid.inst[0] : !ifid.inst[3];     //STC 0n?2, STC.L 4n?3; STS 0n?A, STS.L 4n?2
-logic   [31:0]  imm_ctl;
+//The system register an STC, STS, STC.L or STS.L reads, by the predecode (2026-12-29; it was the opcode's bits, three
+//gates in front of 13 registers): MACH and MACL, as a multiply leaves them, have the last gate.
+logic   [31:0]  imm_ctl, ctl_lo, ctl_hi;
 always_comb begin
-    if(imm_stc) imm_ctl = control_read_value(ifid.inst[6:4], sr_id_view, i_GBR, i_VBR, i_SSR, i_SPC);
-    else case(ifid.inst[6:4])
-        3'd0:    imm_ctl = mach_id;
-        3'd1:    imm_ctl = macl_id;
-        3'd2:    imm_ctl = pr_id;
-        3'd3:    imm_ctl = i_SGR;
-        3'd5:    imm_ctl = fpul_r;
-        3'd6:    imm_ctl = fpscr_r;
-        default: imm_ctl = i_DBR;                                              //(F)
+    case(ifid.pd.ctl_s[1:0])
+        2'd0:    ctl_lo = sr_id_view;
+        2'd1:    ctl_lo = i_GBR;
+        2'd2:    ctl_lo = i_VBR;
+        default: ctl_lo = i_SSR;
+    endcase
+    case(ifid.pd.ctl_s[1:0])
+        2'd0:    ctl_hi = i_SPC;
+        2'd1:    ctl_hi = pr_id;
+        2'd2:    ctl_hi = i_SGR;
+        default: ctl_hi = i_DBR;
+    endcase
+    case(ifid.pd.ctl_s[3:2])
+        2'd0:    imm_ctl = ctl_lo;
+        2'd1:    imm_ctl = ctl_hi;
+        2'd2:    imm_ctl = ifid.pd.ctl_s[0] ? fpscr_r : fpul_r;
+        default: imm_ctl = ifid.pd.ctl_s[0] ? macl_id : mach_id;
     endcase
 end
+// synthesis translate_off
+logic   [31:0]  imm_ctl_ref;
+always_comb begin
+    if(ifid.inst[14] ? ifid.inst[0] : !ifid.inst[3])
+        imm_ctl_ref = control_read_value(ifid.inst[6:4], sr_id_view, i_GBR, i_VBR, i_SSR, i_SPC);
+    else case(ifid.inst[6:4])
+        3'd0:    imm_ctl_ref = mach_id;
+        3'd1:    imm_ctl_ref = macl_id;
+        3'd2:    imm_ctl_ref = pr_id;
+        3'd3:    imm_ctl_ref = i_SGR;
+        3'd5:    imm_ctl_ref = fpul_r;
+        3'd6:    imm_ctl_ref = fpscr_r;
+        default: imm_ctl_ref = i_DBR;                                          //(F)
+    endcase
+end
+always @(posedge i_CLK) if(cen && i_RST_n && ifid.valid && !ifid.fetch_fault && imm_ctl !== imm_ctl_ref)
+    $fatal(1, "imm_ctl %08x for %08x, inst %04x", imm_ctl, imm_ctl_ref, ifid.inst);
+// synthesis translate_on
 //PC-relative loads and MOVA: a word's displacement x2 from PC + 4, a longword's x4 from that aligned down
-wire            imm_w      = ifid.inst[15:12] == 4'h9;
+wire            imm_w      = !ifid.inst[14];                 //(9; the others are D and C)
 wire    [31:0]  imm_pc     = {ifid.pc[31:2], ifid.pc[1:0] & {2{imm_w}}} + 32'd4 +
                              (imm_w ? {23'd0, ifid.inst[7:0], 1'b0} : {22'd0, ifid.inst[7:0], 2'b00});
 logic   [31:0]  imm_e, imm_b;                                                  //for src_b
-wire            imm_is_pc  = imm_w || ifid.inst[15:12] == 4'hD ||                                        //loads, MOVA
-                             (ifid.inst[15:12] == 4'hC && !ifid.inst[11] && ifid.inst[9:8] == 2'd3);
-wire            imm_is_ctl = ifid.inst[15:12] == 4'h0 && ifid.inst[2:0] == 3'd2;                         //STC, STS
 always_comb begin
     case(ifid.inst[15:12])
         4'h1, 4'h5: imm_e = {26'd0, ifid.inst[3:0], 2'b00};                    //MOV.L @(disp,Rn)
@@ -2690,9 +2721,10 @@ always_comb begin
         default:    imm_e = 32'd0;
     endcase
     //the late ones last: the PC-relative adder, the system registers (MACH and MACL as a multiply leaves them)
-    imm_b = imm_is_pc ? imm_pc : imm_is_ctl ? imm_ctl : imm_e;
+    imm_b = ifid.pd.imm_s[0] ? imm_pc : ifid.pd.imm_s[1] ? imm_ctl : imm_e;
 end
-wire    [31:0]  imm_st     = ifid.inst[15] ? {24'd0, ifid.inst[7:0]} : imm_ctl; //the store slot: a GBR RMW's mask; STC.L, STS.L
+//the store slot, what is not a GPR: a GBR RMW's mask; STC.L, STS.L (FPUL's and FPSCR's too); an FPU store's word
+wire    [31:0]  imm_st     = ifid.pd.gbrx ? {24'd0, ifid.inst[7:0]} : ifid.pd.fop ? id_fpu_sdata : imm_ctl;
 //a branch's target (BRAF, BSRF: PC + 4)
 wire    [31:0]  imm_br     = ifid.pc + 32'd4 + (!ifid.inst[15] ? 32'd0 :
                              ifid.inst[13] ? {{19{ifid.inst[11]}}, ifid.inst[11:0], 1'b0} : {{23{ifid.inst[7]}}, ifid.inst[7:0], 1'b0});
@@ -2720,8 +2752,7 @@ always_comb begin
     case(est_s)
         2'd0:    early_src_st = wb_h_st[4] ? exma.gpr1_data : wb_h_st[3] ? gpr_wb1_data : gpr_wb0_data;
         2'd1:    early_src_st = wb_h_st[1]  ? wb1z_data    : wb0z_data;
-        2'd2:    early_src_st = hz_st_id[3] ? gpr_r0_bank1 : gpr_r0_bank0;
-        default: early_src_st = imm_st;
+        default: early_src_st = hz_st_id[3] ? gpr_r0_bank1 : gpr_r0_bank0;
     endcase
 end
 
@@ -2748,7 +2779,7 @@ always_comb begin
         2'd0:    id_store_value = early_src_st;
         2'd1:    id_store_value = gpr_read_data_a;
         2'd2:    id_store_value = gpr_read_data_b;
-        default: id_store_value = id_fpu_sdata;     //SH-4 port: FPU stores
+        default: id_store_value = imm_st;
     endcase
 end
 // synthesis translate_off

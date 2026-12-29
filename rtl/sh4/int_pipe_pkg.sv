@@ -270,6 +270,11 @@ typedef struct packed {
     logic   [7:0]   frd_pairs;
     logic           frd_ul;
     logic           frd_vec;     //FIPR, FTRV: they read the FPU registers in MA themselves (not through the units' latch)
+    //2026-12-29: what ID still decoded from the instruction in front of its longest paths
+    logic           fop;         //F.x
+    logic           wbmv;        //a WB move (int_pipe.sv, id_wbmv)
+    logic   [1:0]   imm_s;       //src_b's immediate: 1 PC-relative (loads, MOVA), 2 a system register (STC, STS), 0 the others
+    logic   [3:0]   ctl_s;       //which system register an STC, STS, STC.L or STS.L reads (int_pipe.sv, imm_ctl)
 } pd_route_t;
 
 //IF/ID means the register between instruction-fetch and instruction-decode stages.
@@ -830,6 +835,30 @@ function automatic pd_route_t pd_route(input logic [15:0] inst);
         pd_route.bpc  = (hi == 4'h8 && (nn == 4'h9 || nn == 4'hB || nn == 4'hD || nn == 4'hF)) ||
                         hi == 4'hA || hi == 4'hB;
         pd_route.bctl = (inst == 16'h00_0B) || (inst == 16'h00_2B);
+        pd_route.fop  = hi == 4'hF;
+        pd_route.wbmv = hi == 4'hF && (lo == 4'hC || (lo == 4'hD && (inst[7:5] == 3'b000 || inst[7:5] == 3'b010 ||
+                                                                     inst[7:5] == 3'b100 || inst[7:4] == 4'hA)));   //(FCNVSD)
+        pd_route.imm_s = {hi == 4'h0 && inst[2:0] == 3'd2,
+                          hi == 4'h9 || hi == 4'hD || (hi == 4'hC && !inst[11] && inst[9:8] == 2'd3)};
+        //STC 0n?2, STC.L 4n?3; STS 0n?A, STS.L 4n?2; [6:4] names the register
+        if(inst[14] ? inst[0] : !inst[3])
+            case(inst[6:4])
+                3'd0:    pd_route.ctl_s = 4'd0;    //SR
+                3'd1:    pd_route.ctl_s = 4'd1;    //GBR
+                3'd2:    pd_route.ctl_s = 4'd2;    //VBR
+                3'd3:    pd_route.ctl_s = 4'd3;    //SSR
+                default: pd_route.ctl_s = 4'd4;    //SPC
+            endcase
+        else
+            case(inst[6:4])
+                3'd0:    pd_route.ctl_s = 4'd12;   //MACH
+                3'd1:    pd_route.ctl_s = 4'd13;   //MACL
+                3'd2:    pd_route.ctl_s = 4'd5;    //PR
+                3'd3:    pd_route.ctl_s = 4'd6;    //SGR
+                3'd5:    pd_route.ctl_s = 4'd8;    //FPUL
+                3'd6:    pd_route.ctl_s = 4'd9;    //FPSCR
+                default: pd_route.ctl_s = 4'd7;    //DBR (F)
+            endcase
     end
 endfunction
 
