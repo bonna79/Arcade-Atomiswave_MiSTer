@@ -790,14 +790,17 @@ module aw2d_core #(
             p7_c[7:0]   <= mod ? mul8(t_argb[7:0],   p6_c[7:0])   : t_argb[7:0];
         end
     end
-    // lane 1: a pair's second pixel (always textured, without offset colour)
+    // lane 1: a pair's second pixel (without offset colour)
     reg [31:0]    p7_c1, p8_c1;
     wire [7:0]    tex_a1 = s7c[5] ? 8'hff : t_argb1[31:24];
     always_ff @(posedge clk) begin
+        if (!s7c[1]) p7_c1 <= {col_a, p6_c[23:0]};
+        else begin
         p7_c1[31:24] <= moda ? mul8(tex_a1, col_a) : tex_a1;
         p7_c1[23:16] <= mod ? mul8(t_argb1[23:16], p6_c[23:16]) : t_argb1[23:16];
         p7_c1[15:8]  <= mod ? mul8(t_argb1[15:8],  p6_c[15:8])  : t_argb1[15:8];
         p7_c1[7:0]   <= mod ? mul8(t_argb1[7:0],   p6_c[7:0])   : t_argb1[7:0];
+        end
     end
     // and the fog colour's part (FOG_COL_RAM times f / 255); the colour's factor 255 - f as mul8 takes it (k), and
     // what it makes of a colour of 255
@@ -1580,8 +1583,9 @@ module aw2d_core #(
         if (ld && ld_slot == 4'd0) n_du1 <= a_dx1;
         if (ld && ld_slot == 4'd1) n_dv1 <= a_dx1;
     end
-    wire          n_pm = n_ctl[60] && n_ctl[1] && n_ctl[3:2] == 2'd0 && n_ctl[8:6] != 3'd0 && n_ctl[7:6] == {1'b0, !n_ctl[8]} &&
-                         n_ctl[10:9] == 2'b01 && n_ctl[55:53] == 3'd0 && n_ctl[59:57] == 3'd0 && !n_ctl[61] && n_du1 && n_dv1 &&
+    // (2026-12-29: or untextured, of one colour: Demolish Fist's heaviest pictures lie under two layers of the whole screen)
+    wire          n_pm = n_ctl[60] && n_ctl[3:2] == 2'd0 && n_ctl[8:6] != 3'd0 && n_ctl[7:6] == {1'b0, !n_ctl[8]} &&
+                         n_ctl[10:9] == 2'b01 && n_ctl[55:53] == 3'd0 && n_ctl[59:57] == 3'd0 && !n_ctl[61] && (!n_ctl[1] || (n_du1 && n_dv1)) &&
                          !(presort && n_ctl[13]);
 
     // pixels of each bank on their way: in at the buffer before the texture unit, out as they leave stage 8

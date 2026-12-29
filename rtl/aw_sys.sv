@@ -727,7 +727,7 @@ module aw_sys
 
 	// ---------------------------------------------------------------- DDR3
 	logic [N-1:0] arb_wovr;
-	always_ff @(posedge clk) arb_wovr <= ({N{ddr_wovr[0]}} & (N'(1) << 3 | N'(1) << 13)) | ({N{ddr_wovr[1]}} & N'(2));
+	always_ff @(posedge clk) arb_wovr <= ({N{ddr_wovr[0]}} & (N'(1) << 3 | N'(1) << 6 | N'(1) << 13)) | ({N{ddr_wovr[1]}} & N'(2));
 	logic [N-1:0] arb_rdhi;             // ddr_wovr bit 2: the CH2 DMA's reads (master 8) ahead of the renderer's
 	always_ff @(posedge clk) arb_rdhi <= {N{ddr_wovr[2]}} & (N'(1) << 8);
 	aw2d_ddrarb #(.N(N), .AW(26), .BASE(29'h400_0000), .URGW(N'(2))) u_arb (   // URGW: the CPU bus's writes (master 1)
