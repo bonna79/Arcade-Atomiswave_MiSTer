@@ -270,11 +270,6 @@ typedef struct packed {
     logic   [7:0]   frd_pairs;
     logic           frd_ul;
     logic           frd_vec;     //FIPR, FTRV: they read the FPU registers in MA themselves (not through the units' latch)
-    //2026-12-29: what ID still decoded from the instruction in front of its longest paths
-    logic           fop;         //F.x
-    logic           wbmv;        //a WB move (int_pipe.sv, id_wbmv)
-    logic   [1:0]   imm_s;       //src_b's immediate: 1 PC-relative (loads, MOVA), 2 a system register (STC, STS), 0 the others
-    logic   [3:0]   ctl_s;       //which system register an STC, STS, STC.L or STS.L reads (int_pipe.sv, imm_ctl)
 } pd_route_t;
 
 //IF/ID means the register between instruction-fetch and instruction-decode stages.
@@ -354,7 +349,6 @@ typedef struct packed {
     logic   [3:0]   fpu_fra;        //FPU arithmetic, from inst: its first operand's register (FRm; FTRC's is in the n field)
     logic   [3:0]   fpu_opc;        //and sh4_fpu's operation
     logic           fschg;          //FSCHG: SZ as ID sees it (id_sz)
-    logic           hz_fsr;         //writes FPSCR, not an FSCHG
 
     //Serialized events handled by the future CPU-state controller
     logic           event_trapa;
@@ -425,19 +419,6 @@ typedef struct packed {
     logic   [9:0]   fpu_wm;             //what it writes, against pd.frd_pairs / frd_ul (int_pipe.sv, fpu_wmask)
     logic           fpu_first;
     logic           fschg;          //FSCHG: SZ as ID sees it (id_sz)
-    //What it makes ID wait for, by class, decoded in EX (2026-12-29; int_pipe.sv, hz_ma). Without a fault only, but for
-    //hz_rte and hz_tsm.
-    logic           hz_sr;          //writes SR
-    logic           hz_rte;
-    logic           hz_ctl;         //writes GBR, VBR, SSR, SPC, SGR or DBR
-    logic           hz_pr;          //loads PR
-    logic           hz_mac;         //MACH, MACL
-    logic           hz_cmp;         //an FCMP
-    logic           hz_rmw;
-    logic           hz_tsm;         //writes T, S, M or Q
-    logic           hz_fsr;         //FPSCR, not an FSCHG
-    logic           hz_fld;         //an FR from a load's (or a transfer's) word
-    logic           hz_fwb;         //what an arithmetic takes from WB (exma_wbfwd)
     logic           arith;          //FPU arithmetic without a fault: fpu_op == FOP_ARITH, one bit
     logic   [3:0]   fpu_fra;        //(as in the EX packet)
     logic   [3:0]   fpu_opc;
@@ -517,20 +498,10 @@ typedef struct packed {
     logic   [5:0]   fpu_dst;
     logic           fpu_first;
     logic           fschg;          //FSCHG: SZ as ID sees it (id_sz)
-    logic   [9:0]   fpu_wm;         //(as in the MA packet, 2026-12-29)
-    logic           hz_sr;          //what it makes ID wait for (as in the MA packet)
-    logic           hz_rte;
-    logic           hz_ctl;
-    logic           hz_mac;
-    logic           hz_tsm;
-    logic           hz_fsr;
-    logic           hz_fld;
     //SH-4 port: WB's writes into the FPU register halves, decoded as the packet leaves MA (int_pipe.sv, timing)
     logic           fw_pair;        //FMOV FRm,FRn with SZ = 1
     logic           fw_ie, fw_io;   //a FOP_INT move's even / odd half
     logic           fw_he, fw_ho;   //the halves WB writes: FOP_DATA's register or a FOP_INT move's (not faulted)
-    logic   [3:0]   fw_wa;          //the entry WB writes, of either half (read with fw_he, fw_ho)
-    logic           fw_dat;         //its word is gpr0_data (FOP_DATA)
     logic   [3:0]   fw_mva;         //the move port's entry WB reads (FPSCR.FR as WB will have it)
     logic           fw_dbl;         //a double's result (sh4_dpu.sv) WB writes, a pair from dpu_res (2026-12-14)
     logic           fw_mvw;         //WB's word is the move port's (FMOV FRm,FRn, FNEG, FABS), not a register's
@@ -859,30 +830,6 @@ function automatic pd_route_t pd_route(input logic [15:0] inst);
         pd_route.bpc  = (hi == 4'h8 && (nn == 4'h9 || nn == 4'hB || nn == 4'hD || nn == 4'hF)) ||
                         hi == 4'hA || hi == 4'hB;
         pd_route.bctl = (inst == 16'h00_0B) || (inst == 16'h00_2B);
-        pd_route.fop  = hi == 4'hF;
-        pd_route.wbmv = hi == 4'hF && (lo == 4'hC || (lo == 4'hD && (inst[7:5] == 3'b000 || inst[7:5] == 3'b010 ||
-                                                                     inst[7:5] == 3'b100 || inst[7:4] == 4'hA)));   //(FCNVSD)
-        pd_route.imm_s = {hi == 4'h0 && inst[2:0] == 3'd2,
-                          hi == 4'h9 || hi == 4'hD || (hi == 4'hC && !inst[11] && inst[9:8] == 2'd3)};
-        //STC 0n?2, STC.L 4n?3; STS 0n?A, STS.L 4n?2; [6:4] names the register
-        if(inst[14] ? inst[0] : !inst[3])
-            case(inst[6:4])
-                3'd0:    pd_route.ctl_s = 4'd0;    //SR
-                3'd1:    pd_route.ctl_s = 4'd1;    //GBR
-                3'd2:    pd_route.ctl_s = 4'd2;    //VBR
-                3'd3:    pd_route.ctl_s = 4'd3;    //SSR
-                default: pd_route.ctl_s = 4'd4;    //SPC
-            endcase
-        else
-            case(inst[6:4])
-                3'd0:    pd_route.ctl_s = 4'd12;   //MACH
-                3'd1:    pd_route.ctl_s = 4'd13;   //MACL
-                3'd2:    pd_route.ctl_s = 4'd5;    //PR
-                3'd3:    pd_route.ctl_s = 4'd6;    //SGR
-                3'd5:    pd_route.ctl_s = 4'd8;    //FPUL
-                3'd6:    pd_route.ctl_s = 4'd9;    //FPSCR
-                default: pd_route.ctl_s = 4'd7;    //DBR (F)
-            endcase
     end
 endfunction
 
