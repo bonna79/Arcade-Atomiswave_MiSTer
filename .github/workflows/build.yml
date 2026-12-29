@@ -144,6 +144,7 @@ jobs:
           mkdir -p /tmp/rep && cd /tmp/rep && git init -q && git checkout -q -b "$b"
           cp "$GITHUB_WORKSPACE/output_files/cpu_ep.txt" . && gzip -9 cpu_ep.txt
           cp "$GITHUB_WORKSPACE/output_files/cpu_115.txt" . 2>/dev/null || true
+          cp "$GITHUB_WORKSPACE/output_files/cpu_nodes.txt" . 2>/dev/null && gzip -9 cpu_nodes.txt || true
           cp "$GITHUB_WORKSPACE/output_files/sys_paths.txt" . 2>/dev/null || true
           cp "$GITHUB_WORKSPACE/output_files/worst_paths.txt" . 2>/dev/null || true
           # the space used per entity (fitter and synthesis tables, whole)

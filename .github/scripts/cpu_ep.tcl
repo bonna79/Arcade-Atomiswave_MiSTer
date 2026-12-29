@@ -17,5 +17,20 @@ foreach_in_collection p [get_timing_paths -setup -from_clock $cpu -to_clock $cpu
 }
 foreach r [lsort $rows] { puts $out $r }
 close $out
+# the 400 worst, one per endpoint, node by node: arrival, increment, node
+set out [open "output_files/cpu_nodes.txt" w]
+foreach_in_collection p [get_timing_paths -setup -from_clock $cpu -to_clock $cpu -npaths 400 -nworst 1 -less_than_slack 0.0] {
+	puts $out [format "== %.3f skew %.3f" [get_path_info $p -slack] [get_path_info $p -clock_skew]]
+	foreach_in_collection pt [get_path_info $p -arrival_points] {
+		set node [get_point_info $pt -node]
+		if {$node eq ""} continue
+		set n [get_node_info -name $node]
+		if {[regexp {(cin|cout|sumin|sharein|shareout)$} $n]} continue
+		regsub {^.*u_core\|} $n "" n
+		regsub {^emu\|u_sys\|} $n "" n
+		puts $out [format "%.3f %+.3f %s" [get_point_info $pt -total] [get_point_info $pt -incremental_delay] $n]
+	}
+}
+close $out
 delete_timing_netlist
 project_close
