@@ -111,7 +111,13 @@ module sh4_l2 #(
 	wire         c_main = C.req_addr[28:26] == 3'd3;
 	wire         o_free = !o_valid || C.rsp_ready;
 	assign C.req_ready = (st == S_IDLE) && !o_valid && (!f_valid || B.req_ready) && !(u_pend && !r_burst) &&
-	                     !(bk_act && (C.req_write || !c_main)) && !drain;
+	                     !(bk_act && (C.req_write || !c_main)) && !drain && !(wack && C.req_write);
+`ifdef XA
+	// a write is answered as its last beat is taken; the bridge's answer to it, a clock or two later, is taken for nobody
+	logic        wack;
+`else
+	wire         wack = 1'b0;
+`endif
 	wire         c_take = C.req_valid && C.req_ready;
 	// a line found is given straight from the data RAM's output: its first longword in the lookup's clock, the next
 	// each clock the CPU takes one (the read address moves on only then)
@@ -127,6 +133,10 @@ module sh4_l2 #(
 	assign C.rsp_rdata2 = h_do;
 	assign C.rsp_two = !o_valid && h_give && r_pairs;
 	assign C.rsp_fault = 1'b0;
+	assign C.wr_hold = bk_act;
+`ifdef XW
+	logic        ln_ev;                 // a line read ahead is in since the last look
+`endif
 
 	assign B.req_valid = f_valid;
 	assign B.req_write = r_write;
@@ -152,8 +162,8 @@ module sh4_l2 #(
 	// a line's last answer waits for the next line's tags; the arriving lines keep out of a set being given out
 	wire         last_wait = rxf && ahead && line_last && !fill_last && !nt_ok;
 	wire         bk_hold = (st == S_LOOK || st == S_HIT) && (r_addr[15:5] == f_line[10:0]);
-	assign B.rsp_ready = drain ? 1'b1 : (st == S_RSP) ? ((o_free || !to_cpu) && !last_wait) : (bk_act && !bk_hold && !last_wait);
-	wire         b_rsp = B.rsp_valid && B.rsp_ready;
+	assign B.rsp_ready = (drain || wack) ? 1'b1 : (st == S_RSP) ? ((o_free || !to_cpu) && !last_wait) : (bk_act && !bk_hold && !last_wait);
+	wire         b_rsp = B.rsp_valid && B.rsp_ready && !wack;
 
 	// ---------------------------------------------------------------- the tags' words
 	function automatic logic [18:0] t_put(input logic [18:0] w, input logic wy, input logic v, input logic [7:0] tg);
@@ -200,7 +210,18 @@ module sh4_l2 #(
 	logic        fsm_tw;                // the transaction writes a tag this clock
 	wire  [18:0] tqe = kill ? 19'd0 : t_q;
 	wire  [1:0]  th = t_hit(tqe, r_tag);
-	wire         hit = th[1] && !off;
+`ifdef XP
+	// a read not found while lines read ahead still arrive, and not one of them: its request goes to the bridge at once
+	// (aw_bus.sv asks DDR3 for it while the lines before it come back); it is looked up again for its way when they are in
+	logic        sent;                  // its request is out
+	logic        pm;                    // the look says it may go
+	logic        in_ah;                 // it is one of the arriving lines (a clock ago)
+	logic        taint2;                // a line of it was written by another since
+	logic        drain2;                // the CPU was reset with two fills owed
+`else
+	wire         sent = 1'b0;
+`endif
+	wire         hit = th[1] && !off && !sent;
 	wire         hway = th[0];
 	wire         vway = t_vic(tqe);
 	wire         lway = th[1] ? hway : vway;                    // a line write's way (its first beat)
@@ -297,6 +318,9 @@ module sh4_l2 #(
 	bram_be #(.W(32), .D(8192), .LANE(32), .WDLY(1)) u_d1o (.clk, .we(d_we[1] && we_o), .wa(d_wa[13:1]), .be(d_be), .wd(d_wdo), .ra(d_ra[13:1]), .rq(d1o_q));
 	always_ff @(posedge clk) d_sel <= d_ra[0];
 	// synthesis translate_off
+`ifdef XP
+	always_ff @(posedge clk) if (!rst && cpu_rst_n && st == S_LOOK && sent && !look_wait && (th[1] || bk_act)) $fatal(1, "sh4_l2: a line asked for ahead is here already");
+`endif
 	always_ff @(posedge clk) if (!rst && !sw_on && tok_take && fsm_tw) $fatal(1, "sh4_l2: a token took the tags' write port from the transaction");
 	// the data RAMs with the write a clock late (WDLY) against copies written at once: every read the same
 	logic [31:0] r0e_q, r0o_q, r1e_q, r1o_q;
@@ -336,11 +360,18 @@ module sh4_l2 #(
 		end
 		// a token for the line (one of the eight lines) a fill or a line write has under way
 		if (tok_one && (tok_set == r_set || (ahead && (tok_set - b_base[10:0]) < 11'(AL)))) taint <= 1'b1;
+`ifdef XP
+		in_ah <= (r_addr[23:5] - b_base) < 19'(AL);
+		if (sent && ((tok_one && (tok_set - r_set) < 11'(AL)) || (tok_take && tok_all) || (dis_q && !dis_s[1]))) taint2 <= 1'b1;
+`endif
 		if (tok_one && tok_set == cur_set) tw <= 19'd0;
 		if (tok_next) nkill <= 1'b1;
 
 		if (o_valid && C.rsp_ready) o_valid <= 1'b0;
 		if (f_valid && B.req_ready) f_valid <= 1'b0;
+`ifdef XA
+		if (wack && B.rsp_valid) wack <= 1'b0;
+`endif
 		u_pend <= 1'b0;
 		kill <= 1'b0;
 		tconf <= 1'b0;
@@ -374,9 +405,15 @@ module sh4_l2 #(
 						begin
 							wb <= wb + 3'd1;
 							if (wb == 3'd0 && c_main) taint <= 1'b0;
+`ifdef XA
+							if (wb == 3'd7) begin o_valid <= 1'b1; wack <= 1'b1; end
+						end
+						else begin o_valid <= 1'b1; wack <= 1'b1; end
+`else
 							if (wb == 3'd7) begin st <= S_RSP; n <= 7'd1; end
 						end
 						else begin st <= S_RSP; n <= 7'd1; end
+`endif
 					end
 					else if (c_main) st <= S_LOOK;
 					else
@@ -387,7 +424,15 @@ module sh4_l2 #(
 					if (!bk_act) begin ahead <= 1'b0; fk <= 6'd0; filling <= 1'b0; sfill <= 1'b0; end
 				end
 			S_LOOK:
+`ifdef XW
+				if (look_wait) begin st <= tconf ? S_RELOOK : S_WAITB;
+`ifdef XP
+					pm <= bk_act && !hit && !tconf && go_ahead && !go_down && !sent;
+`endif
+				end
+`else
 				if (look_wait) st <= S_WAITB;
+`endif
 				else if (hit)
 				begin
 					hw <= hway;
@@ -405,15 +450,21 @@ module sh4_l2 #(
 				else
 				begin
 					// to the bridge: a line (a single read's line too, unless the cache is off), eight with reading ahead
-					if (go_ahead) begin lb0 <= r_line; lb1 <= lb0; end
-					f_valid <= 1'b1; f_addr <= r_addr;     // (a look again after reading down: its own line)
+					if (go_ahead || sent) begin lb0 <= r_line; lb1 <= lb0; end
+					if (!sent) f_valid <= 1'b1;
+					f_addr <= r_addr;     // (a look again after reading down: its own line)
 					f_burst <= r_burst || !off;
-					st <= S_RSP; n <= go_ahead ? 7'(8 * AL) : (r_burst || !off) ? 7'd8 : 7'd1;
-					filling <= !off; sfill <= !r_burst; fk <= 6'd0; taint <= 1'b0; nkill <= 1'b0;
-					ahead <= go_ahead;
+					st <= S_RSP; n <= (go_ahead || sent) ? 7'(8 * AL) : (r_burst || !off) ? 7'd8 : 7'd1;
+					filling <= !off || sent; sfill <= !r_burst; fk <= 6'd0; nkill <= 1'b0;
+`ifdef XP
+					taint <= sent && taint2; sent <= 1'b0;
+`else
+					taint <= 1'b0;
+`endif
+					ahead <= go_ahead || sent;
 					b_base <= r_addr[23:5]; b_word <= r_addr[4:2]; nt_ok <= 1'b0;
 					way <= vway; tw <= t_drop(tqe, vway);
-					r_size <= go_ahead ? 2'd3 : 2'd2;      // (reading down left 3 here: with the cache off since, one line)
+					r_size <= (go_ahead || sent) ? 2'd3 : 2'd2;      // (reading down left 3 here: with the cache off since, one line)
 				end
 			S_HIT:
 			begin
@@ -437,7 +488,24 @@ module sh4_l2 #(
 				end
 			end
 			S_RSP: ;                            // (the answers: below)
+`ifdef XW
+`ifdef XP
+			S_WAITB:
+			begin
+				pm <= 1'b0;
+				if (pm && !in_ah && bk_act && !f_valid)
+				begin
+					f_valid <= 1'b1; f_burst <= 1'b1; f_addr <= r_addr; r_size <= 2'd3;
+					sent <= 1'b1; taint2 <= 1'b0;
+				end
+				else if (!bk_act || (ln_ev && !sent)) begin st <= S_RELOOK; ln_ev <= 1'b0; end
+			end
+`else
+			S_WAITB: if (!bk_act || ln_ev) begin st <= S_RELOOK; ln_ev <= 1'b0; end      // (looked up again at each line that is in)
+`endif
+`else
 			S_WAITB: if (!bk_act) st <= S_RELOOK;
+`endif
 			S_DTAG:
 			begin
 				st <= S_DGO;
@@ -458,6 +526,9 @@ module sh4_l2 #(
 			S_RELOOK:
 			begin
 				kill <= sw_on || (tok_one && (tok_set == r_set));
+`ifdef XW
+				tconf <= fsm_tw && (t_wa == r_set);
+`endif
 				st <= S_LOOK;
 			end
 			default: st <= S_IDLE;
@@ -487,27 +558,55 @@ module sh4_l2 #(
 				tw <= nh[1] ? nx : t_drop(nx, t_vic(nx));
 				nkill <= 1'b0;
 				nt_ok <= 1'b0;
+`ifdef XW
+				ln_ev <= 1'b1;
+`endif
 			end
 		end
 
-		if (drain && B.rsp_valid)
+		if (drain && B.rsp_valid && !wack)
 		begin
 			n <= n - 7'(bstep);
+`ifdef XP
+			if (fill_last) begin drain <= drain2; drain2 <= 1'b0; if (drain2) n <= 7'(8 * AL); end
+`else
 			if (fill_last) drain <= 1'b0;
+`endif
 		end
 		if (!cpu_rst_n)
 		begin
 			// (a request the bridge has not taken is dropped here; a read it has is answered all the same)
 			if ((bk_act || (st == S_RSP && !r_write)) && !(f_valid && !B.req_ready) && !(b_rsp && fill_last)) drain <= 1'b1;
+`ifdef XP
+			// (two fills owed: one after the other; the first over, or its last answer now, the second alone)
+			if (sent && !(f_valid && !B.req_ready))
+			begin
+				drain <= 1'b1;
+				if (bk_act && !(b_rsp && fill_last)) drain2 <= 1'b1; else n <= 7'(8 * AL);
+			end
+			sent <= 1'b0; pm <= 1'b0;
+`endif
 			if (rxf) begin sw_on <= 1'b1; sw_i <= 11'd0; end                        // lines half written: all out
 			st <= S_IDLE; pst <= 2'd0; f_valid <= 1'b0; o_valid <= 1'b0; wb <= 3'd0; u_pend <= 1'b0; filling <= 1'b0; ahead <= 1'b0;
 			bk_act <= 1'b0;
+`ifdef XA
+			wack <= 1'b0;
+`endif
 		end
 		if (rst)
 		begin
 			st <= S_IDLE; pst <= 2'd0; f_valid <= 1'b0; o_valid <= 1'b0; wb <= 3'd0; u_pend <= 1'b0; filling <= 1'b0; ahead <= 1'b0;
 			sw_on <= 1'b1; sw_i <= 11'd0; taint <= 1'b0; kill <= 1'b0; dis_q <= 1'b0; sfill <= 1'b0;
 			bk_act <= 1'b0; drain <= 1'b0; nt_ok <= 1'b0; tconf <= 1'b0; lb0 <= 19'd0; lb1 <= 19'd0;
+`ifdef XW
+			ln_ev <= 1'b0;
+`endif
+`ifdef XA
+			wack <= 1'b0;
+`endif
+`ifdef XP
+			sent <= 1'b0; pm <= 1'b0; drain2 <= 1'b0;
+`endif
 		end
 	end
 

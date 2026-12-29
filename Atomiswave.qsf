@@ -89,6 +89,13 @@ set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_AUDIO_FILTER=1"
 # the AICA's 2 MB of sound RAM in the SDRAM module (rtl/aica_sdram.sv) for room: about 1,000 ALMs. The releases since
 # 20261213 are built so and need an SDRAM module; without the macro the sound RAM is in DDR3 and no module is needed
 set_global_assignment -name VERILOG_MACRO "AW_SND_SDRAM=1"
+set_global_assignment -name VERILOG_MACRO "XQ=1"
+set_global_assignment -name VERILOG_MACRO "XU=1"
+set_global_assignment -name VERILOG_MACRO "XD=1"
+set_global_assignment -name VERILOG_MACRO "XW=1"
+set_global_assignment -name VERILOG_MACRO "XP=1"
+set_global_assignment -name VERILOG_MACRO "XB=1"
+set_global_assignment -name VERILOG_MACRO "XA=1"
 
 # the AICA's effect DSP (reverb, echo: rtl/aica_dsp.sv), in the releases since 20261224; about 320 ALMs (build 20261220h against 20261220g)
 set_global_assignment -name VERILOG_MACRO "AW_DSP=1"

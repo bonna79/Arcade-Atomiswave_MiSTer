@@ -194,9 +194,29 @@ module aw_bus #(
 	logic        pf;                    // this read brings four lines
 	logic        ah;                    // the CPU's side asked for AL lines (size 3): one burst of 4 * AL beats
 	logic        wm;                    // (SDW) a line read of main RAM: it starts at the beat asked for and wraps
+`ifdef XP
+	// the next line read ahead asked of DDR3 while this one's lines are still handed on: its latency passes behind them
+	logic        pq;                    // the request waiting is one (a clock ago), ...
+	logic [25:0] pq_base;               // ... its first DDR3 word
+	logic        pre;                   // it is asked for
+	logic [5:0]  pn;                    // its beats in
+	logic        bsel;                  // the half of pfb that is this one's
+	wire         ptake = (st == S_LRDW) && pq && !pre && m_rd && !m_busy;
+	wire         b2 = pre && (nb == 6'(4 * AL));                    // a beat that comes now is the next one's
+	wire         pfin = (st == S_LRDW) && ah && adone && !a_slow && ({1'b0, nb} > 7'd4 + {1'b0, pj}) && (pj == 6'(4 * AL - 5));
+	wire         chain = pfin && (pre || ptake);
+`else
+	wire         b2 = 1'b0;
+`endif
 	logic [5:0]  pj;                    // their longwords answered, after the first line's
-	(* ramstyle = "MLAB, no_rw_check" *) logic [63:0] pfb [0:31];   // the seven lines' beats
-	wire  [63:0] pfb_q = pfb[5'd4 + pj[4:0]];               // (read in one place: one read port)
+	(* ramstyle = "MLAB, no_rw_check" *) `ifdef XP
+	logic [63:0] pfb [0:63];   // the seven lines' beats, of two reads
+	wire  [63:0] pfb_q = pfb[{bsel, 5'd4 + pj[4:0]}];
+`else
+	logic [63:0] pfb [0:31];   // the seven lines' beats
+	wire  [63:0] pfb_q = pfb[5'd4 + pj[4:0]];
+`endif
+	//               // (read in one place: one read port)
 	// The line's eight longwords, even and odd in two small memories (2026-12-20, room: 256 registers, each with its
 	// own write choice, and four read multiplexers before). Each is written in one place (lw_we*, below) and read at
 	// k: a longword is answered, sent to the TA or written to DDR3 as k walks the line (S_LWDDR steps k with nb).
@@ -322,6 +342,15 @@ module aw_bus #(
 				m_burst = (tgt == T_DDR32) ? 8'd8 : ah ? 8'(4 * AL) : pf ? 8'd16 : 8'd4;
 			end
 			S_LWG: q_take = q_valid;
+`ifdef XP
+			S_LRDW:
+			begin
+				m_rd = pq && !pre;
+				m_addr = pq_base;
+				m_burst = 8'(4 * AL);
+				q_take = chain;
+			end
+`endif
 			S_LWDDR:
 			begin
 				m_we = 1'b1;
@@ -380,6 +409,13 @@ module aw_bus #(
 						lw_we0 = !nb[0]; lw_we1 = nb[0]; lw_wa = nb[2:1];
 						lw_wd0 = lane ? m_rdata[63:32] : m_rdata[31:0]; lw_wd1 = lw_wd0;
 					end
+`ifdef XP
+					else if (b2)
+					begin
+						lw_we0 = (pn[5:2] == 4'd0); lw_we1 = lw_we0; lw_wa = pn[1:0];
+						lw_wd0 = m_rdata[31:0]; lw_wd1 = m_rdata[63:32];
+					end
+`endif
 					else if (nb[5:2] == 4'd0)
 					begin
 						lw_we0 = 1'b1; lw_we1 = 1'b1; lw_wa = wm ? nb[1:0] + first[2:1] : nb[1:0];
@@ -419,6 +455,9 @@ module aw_bus #(
 					ah <= !L2_EN && q_burst && !q_write && (q_size == 2'd3) && (d_tgt == T_DDR) && (q_addr[28:26] == 3'd3);
 					wm <= SDW && q_burst && !q_write && (d_tgt == T_DDR) && (q_addr[28:26] == 3'd3);
 					pj <= 6'd0;
+`ifdef XP
+					pq <= 1'b0; pre <= 1'b0; pn <= 6'd0;
+`endif
 					if (q_burst && q_write)
 					begin
 						ls[q_addr[4:2]] <= q_wstrb;
@@ -511,6 +550,7 @@ module aw_bus #(
 					begin
 						got[nb[2:0]] <= 1'b1;
 					end
+					else if (b2) ;
 					else if (nb[5:2] == 4'd0)
 					begin
 						// the line's beats: in order, or (wm) from the one asked for, wrapping
@@ -519,14 +559,27 @@ module aw_bus #(
 						got[{bj, 1'b0}] <= 1'b1;
 						got[{bj, 1'b1}] <= 1'b1;
 					end
+`ifdef XP
+					if (b2 ? pn[5:2] != 4'd0 : (ah && nb[5:2] != 4'd0)) pfb[{bsel ^ b2, b2 ? pn[4:0] : nb[4:0]}] <= m_rdata;
+					if (b2) pn <= pn + 6'd1; else nb <= nb + 6'd1;
+`else
 					if (ah && nb[5:2] != 4'd0) pfb[nb[4:0]] <= m_rdata;
 					nb <= nb + 6'd1;
+`endif
 				end
 				// answer the next longword once it is in (a single read that fills its line: the one, then the rest come)
+`ifdef XB
+				// (or the beat that brings it, straight on)
+				if ((got[k] || (m_rvalid && !b2 && !wm && tgt != T_DDR32 && nb == {4'd0, k[2:1]})) && !adone)
+				begin
+					a_push <= 1'b1;
+					a_data <= got[k] ? lw_k : k[0] ? m_rdata[63:32] : m_rdata[31:0];
+`else
 				if (got[k] && !adone)
 				begin
 					a_push <= 1'b1;
 					a_data <= lw_k;
+`endif
 					k <= k + 3'd1;
 					if (sfill) adone <= 1'b1;
 					else if (k + 3'd1 == first) begin if (pf || ah) adone <= 1'b1; else st <= S_IDLE; end
@@ -542,6 +595,21 @@ module aw_bus #(
 					if (pj == 6'(4 * AL - 5)) st <= S_IDLE;
 				end
 				if ((sfill || pf) && adone && nb == (pf ? 6'd16 : 6'd4)) st <= S_IDLE;
+`ifdef XP
+				pq <= ah && adone && !pre && !ptake && !pfin && q_valid && q_burst && !q_write && (q_size == 2'd3) && (q_addr[28:26] == 3'd3);
+				pq_base <= {d_word[25:2], 2'd0};
+				if (ptake) pre <= 1'b1;
+				if (chain)
+				begin
+					// the next one, already asked for, takes this one's place
+					st <= S_LRDW;
+					addr <= q_addr; lane <= q_addr[2]; word <= d_word; lbase <= {d_word[25:2], 2'd0};
+					first <= q_addr[4:2]; k <= q_addr[4:2];
+					nb <= pn + 6'(m_rvalid && b2);
+					for (int i = 0; i < 4; i++) got[2*i +: 2] <= {2{(6'(i) < pn) || (m_rvalid && b2 && pn == 6'(i))}};
+					adone <= 1'b0; pj <= 6'd0; bsel <= !bsel; pre <= 1'b0; pn <= 6'd0; pq <= 1'b0;
+				end
+`endif
 			end
 			S_LWG:
 				if (q_valid)
@@ -624,6 +692,9 @@ module aw_bus #(
 		if (rst)
 		begin
 			st <= S_IDLE;
+`ifdef XP
+			pq <= 1'b0; pre <= 1'b0; pn <= 6'd0; bsel <= 1'b0;
+`endif
 			dbg_unmapped <= '0;
 			main <= 1'b0;
 			sw_on <= 1'b1; sw_i <= 12'd0; tainted <= 1'b1;
