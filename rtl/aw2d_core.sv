@@ -1586,7 +1586,7 @@ module aw2d_core #(
     // (2026-12-29: or untextured, of one colour: Demolish Fist's heaviest pictures lie under two layers of the whole screen)
     wire          n_pm = n_ctl[60] && n_ctl[3:2] == 2'd0 && n_ctl[8:6] != 3'd0 && n_ctl[7:6] == {1'b0, !n_ctl[8]} &&
                          n_ctl[10:9] == 2'b01 && n_ctl[55:53] == 3'd0 && n_ctl[59:57] == 3'd0 && !n_ctl[61] && (!n_ctl[1] || (n_du1 && n_dv1)) &&
-                         !(presort && n_ctl[13]);
+                         !(presort && (n_ctl[13] || !n_ctl[1]));  // (an untextured pair leaves out no hidden pixel behind it)
 
     // pixels of each bank on their way: in at the buffer before the texture unit, out as they leave stage 8
     wire          bi = fb_sb[SB-1];
