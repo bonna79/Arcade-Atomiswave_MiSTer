@@ -41,6 +41,7 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 	input  logic        clk,
 	input  logic        rst,
 	input  logic        start,
+	input  logic        ego,            // start at once in the clock the operation before is rounded (st S_ROUND): it is independent
 	input  logic        go,             // start at once, from the operands latched in the clock before
 	input  logic        cancel,
 	input  logic [3:0]  op,
@@ -302,10 +303,9 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 		done <= 1'b0;
 		// (in every clock: they are read only as an operation starts, so the next one's can be taken while one works)
 		a_l <= a; b_l <= b; c_l <= c; i_l <= i; op_l <= op;
-		case (st)
 			// S_START's work runs in the idle clocks too, on the latched operands (its registers are free then);
 			// it takes effect when the state moves on: from S_START, or from S_IDLE with go
-			S_IDLE, S_START:
+			if (st == S_IDLE || st == S_START || (!DIVU && st == S_ROUND))
 				begin
 					fp_t A, B, C;
 					A = unpack(a_x); B = unpack(b_x); C = unpack(c_x);
@@ -419,8 +419,10 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 						default: begin sp <= 1'b1; spec <= QNAN; nx = S_DONE; end
 					endcase
 					if (st == S_START || go_now) st <= nx;
-					else if (start) st <= (op == FIPR || op == FTRV) ? S_VEC : S_START;
+					else if (start && st == S_IDLE) st <= (op == FIPR || op == FTRV) ? S_VEC : S_START;
 				end
+		case (st)
+			S_IDLE, S_START: ;
 			// FMAC: put the larger term first
 			S_SUM: if (!DIVU) begin
 				st <= S_ALIGN;                      // (the swap: below)
@@ -545,7 +547,7 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 				else begin
 					res <= r32;
 					done <= 1'b1;
-					st <= S_IDLE;
+					st <= (!DIVU && ego) ? nx : S_IDLE;
 				end
 			end
 			S_DONE: begin
@@ -565,7 +567,7 @@ module sh4_fpu #(parameter bit DIVU = 1'b0) (
 	wire use_a = !(op == FSQRT || op == FSRRA || op == FLOAT);
 	wire use_b = !(op == FTRC || op == FLOAT);
 	always_ff @(posedge clk)
-		if (!rst && !cancel && go_now && ((use_a && a_x != a) || (use_b && b_x != b) || (op == FMAC && c_x != c) ||
+		if (!rst && !cancel && (go_now || ego) && ((use_a && a_x != a) || (use_b && b_x != b) || (op == FMAC && c_x != c) ||
 		                                  (op == FLOAT && i_l != i) || op_l != op))
 			$fatal(1, "sh4_fpu: go with operands that changed (op %0d: a %08x/%08x b %08x/%08x c %08x/%08x i %08x/%08x)",
 			       op, a_x, a, b_x, b, c_x, c, i_l, i);
