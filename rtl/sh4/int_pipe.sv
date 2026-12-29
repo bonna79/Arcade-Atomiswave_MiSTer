@@ -2006,6 +2006,8 @@ always_comb begin
     //Illegal-slot detection lives at the ISSUE-TIME slot marking (the idex
     //override below) - ifid carries no slot flag at decode time.
 
+    id_decode.hz_fsr = !id_decode.fschg && fpu_writes_fpscr(1'b1, id_decode.fpu_op, id_decode.fpu_dst, ifid.inst);
+
     case(id_decode.mem_size)
         SIZE_BYTE: id_mem_step = 32'd1;
         SIZE_WORD: id_mem_step = 32'd2;
@@ -2044,6 +2046,7 @@ logic           wb_valid;         //registered WB packet commits on this i_CLK_p
 
 logic           id_hazard;        //decoded instruction must remain in IF/ID
 logic           id_hazard_early;  //hazard terms free of ma_complete (rail-invariant)
+logic           hz_ex, hz_ma, hz_wb, hz_bg;   //the same by where the older instruction is; hz_bg: background units
 logic           hz_ld_exma_hit;   //exma-load source match, completion NOT yet applied
 logic           btbf_cancel_base; //taken BT/BF wrong-path issue cancel, exma_allow applied per rail
 logic           state_hazard;     //special-register dependency requires serialization
@@ -2247,15 +2250,15 @@ end
 // synthesis translate_on
 //A single result written in this clock holds nothing (12-06's speed set): the reader reads the file a clock on at the
 //soonest, or writes its register later.
-wire            fpu_bg_hz = !id_wbmv && ((bgf_busy && fbg_names(ifid.pd, ifid.inst, id_sz, bgf_dst[3:0], bgf_dst[5]) && !st_fwd_f && !st_soon_f &&
+wire            fpu_bg_hz_b = !id_wbmv && ((bgf_busy && fbg_names(ifid.pd, ifid.inst, id_sz, bgf_dst[3:0], bgf_dst[5]) && !st_fwd_f && !st_soon_f &&
                                           !(bgf_wr && !bgf_dst[5])) ||
                             (bgd_busy && fbg_names(ifid.pd, ifid.inst, id_sz, bgd_dst[3:0], 1'b0) && !st_fwd_d && !st_soon_d && !bgd_wr) ||
-                            (idex.valid && idex.fpu_op == FOP_ARITH &&
-                             ((fbg_any && idex.fpu_dst[5:4] == 2'b11) ||
-                              fbg_names(ifid.pd, ifid.inst, id_sz, idex.fpu_dst[3:0], 1'b0))) ||
-                            (exma.valid && exma.fpu_op == FOP_ARITH &&
+                            (exma.arith &&
                              ((fbg_any && exma.fpu_dst[5:4] == 2'b11) ||
                               fbg_names(ifid.pd, ifid.inst, id_sz, exma.fpu_dst[3:0], 1'b0))));
+wire            fpu_bg_hz_ex = !id_wbmv && idex.valid && idex.fpu_op == FOP_ARITH &&
+                             ((fbg_any && idex.fpu_dst[5:4] == 2'b11) ||
+                              fbg_names(ifid.pd, ifid.inst, id_sz, idex.fpu_dst[3:0], 1'b0));
 
 //SH-4 port: the FPU value interlock (2026-12-05: register-exact; it was any FPU packet). A packet in EX, MA or WB
 //that writes what the ID reader reads (pd.frd_pairs, pd.frd_ul): an FR pair (fpu_dst [3:1], either bank), FTRV's
@@ -2283,17 +2286,25 @@ function automatic logic fpu_mask_hit(input logic [9:0] m, input logic [7:0] rp,
 endfunction
 wire            ma_fpu_wr = exma.valid && !exma.fault && !(id_fop && exma.fschg) &&
                             fpu_mask_hit(exma.fpu_wm, ifid.pd.frd_pairs, ifid.pd.frd_ul);
-wire            fpu_val_hz =
-    (ifid.pd.fpu_rd && ((fpu_writes_read(idex.valid && !(id_fop && idex.fschg), idex.fpu_op, idex.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) && !stx_ex) ||
-                        (ma_fpu_wr && !stx_ma) ||
-                        (fpu_writes_read(mawb.valid && !(id_fop && mawb.fschg), mawb.fpu_op, mawb.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) && !stx_wb))) ||
-    (ifid.pd.fpu_rd_ma && (fpu_writes_read(idex.valid && !(id_fop && idex.fschg), idex.fpu_op, idex.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) ||
-                           (ma_fpu_wr &&
-                            !(exma_wbfwd && !ifid.pd.frd_vec))));
+wire            wb_fpu_wr = mawb.valid && !mawb.fault && !(id_fop && mawb.fschg) &&
+                            fpu_mask_hit(mawb.fpu_wm, ifid.pd.frd_pairs, ifid.pd.frd_ul);     //(2026-12-29, as MA's)
+wire            ex_fpu_wr = fpu_writes_read(idex.valid && !(id_fop && idex.fschg), idex.fpu_op, idex.fpu_dst,
+                                            ifid.pd.frd_pairs, ifid.pd.frd_ul);
+//by stage: EX's, MA's and WB's
+wire            fpu_hz_ex = (ifid.pd.fpu_rd && ex_fpu_wr && !stx_ex) || (ifid.pd.fpu_rd_ma && ex_fpu_wr);
+wire            fpu_hz_ma = (ifid.pd.fpu_rd && ma_fpu_wr && !(st_store && exma.hz_fld)) ||
+                            (ifid.pd.fpu_rd_ma && ma_fpu_wr && !(exma.hz_fwb && !ifid.pd.frd_vec));
+wire            fpu_hz_wb = ifid.pd.fpu_rd && wb_fpu_wr && !(st_store && mawb.hz_fld);
 //synthesis translate_off
 always @(posedge i_CLK) if(i_RST_n && cen && ifid.valid && ma_fpu_wr !==
     fpu_writes_read(exma.valid && !(id_fop && exma.fschg), exma.fpu_op, exma.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul))
     $fatal(1, "exma.fpu_wm differs from fpu_dst");
+wire            fpu_val_hz =          //as it was made until 2026-12-29
+    (ifid.pd.fpu_rd && ((ex_fpu_wr && !stx_ex) || (ma_fpu_wr && !stx_ma) ||
+                        (fpu_writes_read(mawb.valid && !(id_fop && mawb.fschg), mawb.fpu_op, mawb.fpu_dst, ifid.pd.frd_pairs, ifid.pd.frd_ul) && !stx_wb))) ||
+    (ifid.pd.fpu_rd_ma && (ex_fpu_wr || (ma_fpu_wr && !(exma_wbfwd && !ifid.pd.frd_vec))));
+always @(posedge i_CLK) if(i_RST_n && cen && ifid.valid && fpu_val_hz !== (fpu_hz_ex || fpu_hz_ma || fpu_hz_wb))
+    $fatal(1, "the FPU value interlock by stages is not the packets': inst %04x", ifid.inst);
 always @(posedge i_CLK) if(i_RST_n && cen && ifid.valid && (ifid.pd.fpu_rd || ifid.pd.fpu_rd_ma) &&
                            (ifid.inst[15:12] != 4'hF || ifid.inst[7:0] == 8'hFD && !ifid.inst[8]) && ifid.pd.frd_pairs != 8'd0)
     $fatal(1, "frd_pairs of an instruction that reads no FR: %04x", ifid.inst);
@@ -2352,7 +2363,64 @@ always_comb begin
     //cen_p/cen_n alternation every cen_p consumer edge sees them equal (the cen_n reload
     //between any two cen_p edges reads the already-updated ifid.valid). Its live content
     //(ports_ready) died when the two-line read-port count guard proved constant.
-    id_hazard_early = |{
+    //By stage (2026-12-29), MA's and WB's from classes made as the packet enters them (exma.hz_*, mawb.hz_*): none of
+    //EX's counts while a delayed branch is there, so its own wait for the slot (ex_dbr_wait, which holds all of ID/EX)
+    //takes the others alone.
+    hz_ma = (exma.valid && !exma.fault &&
+             |{ exma.hz_sr,
+                id_reads_ctrl_misc && (ifid.pd.reads_pr ? exma.hz_pr : exma.hz_ctl),
+                ifid.pd.reads_t && exma.hz_cmp,
+                id_reads_sr && exma.hz_rmw,
+                id_uses_mac_state && exma.hz_mac,
+                ifid.pd.fpu_mode && exma.hz_fsr }) ||
+            (exma.valid && (exma.hz_rte || (id_reads_sr && exma.hz_tsm))) || fpu_hz_ma;
+    hz_wb = (mawb.valid &&
+             |{ mawb.hz_sr, mawb.hz_rte,
+                id_reads_ctrl_misc && !ifid.pd.reads_pr && mawb.hz_ctl,
+                id_reads_sr && mawb.hz_tsm,
+                id_uses_mac_state && mawb.hz_mac,
+                ifid.pd.fpu_mode && mawb.hz_fsr && !mawb.fault }) || fpu_hz_wb;
+    hz_bg = (id_uses_mac_state && (mac_armed || (mac_dsp_busy && !mac_dsp_fwd))) || fpu_bg_hz_b;
+    hz_ex = idex.valid && |{
+        !idex.branch_delayed && (idex.ctrl_dst == CTRL_SR || idex.event_rte),
+        !idex.branch_delayed && id_reads_ctrl_misc && (ifid.pd.reads_pr ? idex.pr_we :
+                                                       idex.ctrl_dst != CTRL_NONE && idex.ctrl_dst != CTRL_SR),
+        idex.mem_op == MEM_RMW || idex.mem_op == MEM_MAC,
+        ifid.pd.reads_t && ((idex.fpu_op == FOP_ARITH && fpu_is_fcmp(idex.inst)) || ar_late),
+        id_reads_sr && !idex.branch_delayed,
+        id_uses_mac_state && idex.mac_cmd != MAC_NONE,
+        ifid.pd.fpu_mode && idex.hz_fsr,
+        fpu_hz_ex, fpu_bg_hz_ex,
+        source_matches_load(ifid.pd.a_used, hz_a_id, idex.mem_op == MEM_LOAD, idex.gpr0_we, idex.gpr0_dst),
+        source_matches_load(ifid.pd.b_used, hz_b_id, idex.mem_op == MEM_LOAD, idex.gpr0_we, idex.gpr0_dst),
+        source_matches_load(ifid.pd.st_used, hz_st_id, idex.mem_op == MEM_LOAD, idex.gpr0_we, idex.gpr0_dst)
+    };
+    id_hazard_early = hz_ex || hz_ma || hz_wb || hz_bg;
+    hz_ld_exma_hit = |{
+        sts_ma,                                                                //an FPU store of the word loaded in MA
+        exma.valid && (exma.mem_op == MEM_RMW || exma.mem_op == MEM_MAC),      //second_hold
+        source_matches_load(ifid.pd.a_used, hz_a_id,
+                            exma.valid && exma.mem_op == MEM_LOAD,
+                            exma.gpr0_we, exma.gpr0_dst),
+        source_matches_load(ifid.pd.b_used, hz_b_id,
+                            exma.valid && exma.mem_op == MEM_LOAD,
+                            exma.gpr0_we, exma.gpr0_dst),
+        source_matches_load(ifid.pd.st_used, hz_st_id,
+                            exma.valid && exma.mem_op == MEM_LOAD,
+                            exma.gpr0_we, exma.gpr0_dst)
+    };
+    //Taken BT/BF cancels the wrong-path issue; the exma_allow qualifier is applied per rail.
+    //Prediction: a taken BT/BF whose target was predicted has its target behind it, not the wrong path; any other
+    //instruction with pred has the wrong path behind it.
+    btbf_cancel_base = idex.valid &&
+                       (((idex.branch_op == BR_BT || idex.branch_op == BR_BF) && !idex.branch_delayed && branch_taken)
+                            ? !(idex_pred && idex_pred_m) : idex_pred);
+end
+
+// synthesis translate_off
+logic           hz_early_ref;         //as it was made until 2026-12-29
+always_comb begin
+    hz_early_ref = |{
         state_hazard,
         //2026-12-23: nothing follows a byte RMW (AND.B, OR.B, XOR.B, TST.B, TAS.B) or a MAC into EX before it leaves MA
         //(second_hold; its MA half is in hz_ld_exma_hit). Its second access takes agu_base_q, and nothing gave the
@@ -2385,7 +2453,7 @@ always_comb begin
         //SH-4 port: an FPU result in the background (bgf_busy, bgf_dst), or arithmetic in EX or MA that
         //will be: a move naming its register waits (fields compared by register pair and either bank: an
         //SZ = 1 move names a pair, XD the other bank).
-        fpu_bg_hz,
+        fpu_bg_hz_ex, fpu_bg_hz_b,
         //Load-use interlock reads the PREDECODED source identities (ifid.pd/hz_*_id), so the
         //~3-level ID decode leaves this cone - the decode->issue->cache victim_tag limiter.
         source_matches_load(ifid.pd.a_used, hz_a_id,
@@ -2398,26 +2466,12 @@ always_comb begin
                             idex.valid && idex.mem_op == MEM_LOAD,
                             idex.gpr0_we, idex.gpr0_dst)
     };
-    hz_ld_exma_hit = |{
-        sts_ma,                                                                //an FPU store of the word loaded in MA
-        exma.valid && (exma.mem_op == MEM_RMW || exma.mem_op == MEM_MAC),      //second_hold
-        source_matches_load(ifid.pd.a_used, hz_a_id,
-                            exma.valid && exma.mem_op == MEM_LOAD,
-                            exma.gpr0_we, exma.gpr0_dst),
-        source_matches_load(ifid.pd.b_used, hz_b_id,
-                            exma.valid && exma.mem_op == MEM_LOAD,
-                            exma.gpr0_we, exma.gpr0_dst),
-        source_matches_load(ifid.pd.st_used, hz_st_id,
-                            exma.valid && exma.mem_op == MEM_LOAD,
-                            exma.gpr0_we, exma.gpr0_dst)
-    };
-    //Taken BT/BF cancels the wrong-path issue; the exma_allow qualifier is applied per rail.
-    //Prediction: a taken BT/BF whose target was predicted has its target behind it, not the wrong path; any other
-    //instruction with pred has the wrong path behind it.
-    btbf_cancel_base = idex.valid &&
-                       (((idex.branch_op == BR_BT || idex.branch_op == BR_BF) && !idex.branch_delayed && branch_taken)
-                            ? !(idex_pred && idex_pred_m) : idex_pred);
 end
+always @(posedge i_CLK) if(cen && i_RST_n && ifid.valid) begin
+    if(id_hazard_early !== hz_early_ref) $fatal(1, "the interlock by stages is not the packets': inst %04x", ifid.inst);
+    if(idex.valid && idex.branch_delayed && hz_ex) $fatal(1, "a delayed branch in EX holds its slot: inst %04x", idex.inst);
+end
+// synthesis translate_on
 
 //Debug only (tb_trace -stall): the writers an FPU value reader waits for, by stage: the kind (fpu_op) of the packet in
 //EX [1:0], MA [3:2], WB [5:4] that writes what it reads (0: none there), [6] the reader reads in ID (else in MA)
@@ -2428,7 +2482,7 @@ wire    [6:0]   dbg_fpu_val = {ifid.pd.fpu_rd,
 //Debug only (tb_trace -stall): what holds an FPU value reader in ID. [0] what the coarse interlock before 2026-12-05
 //held (any FPU packet in EX, MA or WB for the ID readers, in EX or MA for arithmetic), [1] the exact one (fpu_val_hz),
 //[2] a result in the background (fpu_bg_hz)
-wire    [2:0]   dbg_fpu_split = {fpu_bg_hz, fpu_val_hz,
+wire    [2:0]   dbg_fpu_split = {fpu_bg_hz_ex || fpu_bg_hz_b, fpu_hz_ex || fpu_hz_ma || fpu_hz_wb,
     (ifid.pd.fpu_rd && ((idex.valid && idex.fpu_op != FOP_NONE) || (exma.valid && exma.fpu_op != FOP_NONE) ||
                         (mawb.valid && mawb.fpu_op != FOP_NONE))) ||
     (ifid.pd.fpu_rd_ma && ((idex.valid && idex.fpu_op != FOP_NONE) || (exma.valid && exma.fpu_op != FOP_NONE)))};
@@ -2444,7 +2498,7 @@ wire    [6:0]   dbg_hz_terms = {
     ifid.pd.fpu_mode && (fpu_writes_fpscr(idex.valid && !idex.fschg, idex.fpu_op, idex.fpu_dst, idex.inst) ||
                          fpu_writes_fpscr(exma.valid && !exma.fschg, exma.fpu_op, exma.fpu_dst, exma.inst) ||
                          fpu_writes_fpscr(mawb.valid && !mawb.fschg, mawb.fpu_op, mawb.fpu_dst, mawb.inst)),
-    fpu_val_hz || fpu_bg_hz,
+    fpu_hz_ex || fpu_hz_ma || fpu_hz_wb || fpu_bg_hz_ex || fpu_bg_hz_b,
     id_uses_mac_state && ((idex.valid && idex.mac_cmd != MAC_NONE) || (exma.valid && exma.mac_cmd != MAC_NONE) ||
                           (mawb.valid && mawb.mac_cmd != MAC_NONE) || mac_armed || (mac_dsp_busy && !mac_dsp_fwd)),
     (id_reads_sr && ((idex.valid && !idex.branch_delayed) ||
@@ -2461,7 +2515,8 @@ assign  id_hazard  = id_hazard_early || (hz_ld_exma_hit && !ma_complete);
 //EX's packet moves on (ex_go) only with exma_allow: a load in MA has then completed, so the delayed branch's test needs
 //id_hazard_early alone, and the request's needs no exma_allow of its own. The operand cache's hit (ma_complete) comes
 //in once, at the end, instead of three times (2026-12-23).
-wire    ex_dbr_wait = idex.branch_delayed && !(ifid.valid && !id_hazard_early);
+(* keep *) wire dbr_slot_ok = ifid.valid && !(hz_ma || hz_wb || hz_bg);
+wire    ex_dbr_wait = idex.branch_delayed && !dbr_slot_ok;
 //The request's test leaves out the address error, which comes off the forwarded operand and the AGU: a misaligned access
 //never goes out (early_d_req_base), it only waits for the cache's ready before it takes its fault along.
 logic   early_d_req_wait;     //early_d_req_base without the address error
@@ -3619,6 +3674,17 @@ always_comb begin
     ex_result.fpu_op        = idex.fpu_op;     //SH-4 port; data rides gpr0_data (EX's result / load)
     ex_result.fpu_dst       = idex.fpu_dst;
     ex_result.fpu_wm        = fpu_wmask(idex.fpu_op, idex.fpu_dst);
+    //What it will make ID wait for (hz_ma): read without a fault only
+    ex_result.hz_sr         = idex.ctrl_dst == CTRL_SR;
+    ex_result.hz_ctl        = idex.ctrl_dst != CTRL_NONE && idex.ctrl_dst != CTRL_SR;
+    ex_result.hz_pr         = idex.pr_we && idex.mem_op == MEM_LOAD;   //(a pr_link makes no access)
+    ex_result.hz_mac        = idex.mac_cmd != MAC_NONE;
+    ex_result.hz_cmp        = idex.fpu_op == FOP_ARITH && fpu_is_fcmp(idex.inst);
+    ex_result.hz_rmw        = idex.mem_op == MEM_RMW;
+    ex_result.hz_fsr        = idex.hz_fsr;
+    ex_result.hz_fld        = idex.fpu_op == FOP_DATA && !idex.fpu_dst[5];
+    ex_result.hz_fwb        = ((idex.fpu_op == FOP_DATA || idex.fpu_op == FOP_INT) && !idex.fpu_dst[5]) ||
+                              (idex.fpu_op == FOP_DATA && idex.fpu_dst == FPU_DST_FPUL);
     ex_result.event_trapa   = idex.event_trapa;
     ex_result.event_rte     = idex.event_rte;
     ex_result.event_sleep   = idex.event_sleep;
@@ -3661,6 +3727,9 @@ always_comb begin
         ex_result.arith      = 1'b0;
         ex_result.fschg      = 1'b0;
     end
+    //(these two whatever the fault)
+    ex_result.hz_rte = idex.event_rte;
+    ex_result.hz_tsm = ex_result.t_we || ex_result.s_we || |ex_result.mq_we;
     if(ex_result.fault) begin
         ex_result.cp_ld      = 1'b0;
         ex_result.gpr0_we    = 1'b0;
@@ -4531,6 +4600,16 @@ always_comb begin
         ma_result.t_data = ma_first_value[7:0] == 8'd0;
     end
 
+    //What it makes ID wait for in WB (hz_wb); the FPU's by fpu_op as it is here, read without a fault only
+    ma_result.fpu_wm  = ma_result.fpu_op == FOP_NONE ? 10'd0 : exma.fpu_wm;
+    ma_result.hz_fsr  = exma.hz_fsr;
+    ma_result.hz_fld  = ma_result.fpu_op == FOP_DATA && !exma.fpu_dst[5];
+    ma_result.hz_sr   = exma.hz_sr  && !exma.fault;
+    ma_result.hz_ctl  = exma.hz_ctl && !exma.fault;
+    ma_result.hz_mac  = exma.hz_mac && !exma.fault;
+    ma_result.hz_rte  = exma.hz_rte;
+    ma_result.hz_tsm  = ma_result.t_we || ma_result.s_we || |ma_result.mq_we;
+
     //A memory fault suppresses both possible GPR writes from this instruction.
     //PREF never faults (the cache suppresses it), so it is excluded here too.
     if(exma.mem_op != MEM_NONE && exma.mem_op != MEM_PREF && data_response && d_rsp_fault) begin
@@ -4657,7 +4736,7 @@ wire    [3:0]   dbg_ma_fpu   = {ftrv_ma, fpu_is_fcmp(exma.inst), exma.fpu_dst ==
                                 fpu_arith_ma && !fpu_started && !fpu_go && !div_go && !(ma_fcmp && fcmp_ok)};
 //Debug only (tb_trace -stall): a clock that waits for a background result in the very clock it is written. [0] an
 //FPU op in MA waiting for a unit, [1] a value reader in ID waiting for a background result
-wire    [1:0]   dbg_gap      = {fpu_bg_hz && (op_bgwr || bgd_wr), dbg_ma_fpu[0] && (op_bgwr || bgd_wr)};
+wire    [1:0]   dbg_gap      = {(fpu_bg_hz_ex || fpu_bg_hz_b) && (op_bgwr || bgd_wr), dbg_ma_fpu[0] && (op_bgwr || bgd_wr)};
 wire    [3:0]   ma_fn = exma.inst[11:8];
 wire    [3:0]   ma_fm = exma.inst[7:4];
 wire            ma_fb = fpscr_r[21];
@@ -5827,8 +5906,7 @@ genvar g_rl;   //(Quartus 17: a generate region, the genvar outside it)
 generate for(g_rl = 0; g_rl < 4; g_rl = g_rl + 1) begin : g_adv_rail
     localparam MC = (g_rl >= 2), ACC = (g_rl % 2 == 1);    //rail g_rl = {mc, acc} (1-bit compares)
     wire exma_allow_r  = !exma.valid || MC;
-    wire id_hazard_r   = id_hazard_early || (hz_ld_exma_hit && !MC);
-    wire ex_complete_r = (!idex.valid || !idex.branch_delayed || (ifid.valid && !id_hazard_r)) &&
+    wire ex_complete_r = (!idex.valid || !ex_dbr_wait) &&     //(read with exma_allow_r: no load left in MA)
                          (!(early_d_req_wait && exma_allow_r) || ACC);
     wire idex_allow_r  = !idex.valid || (ex_complete_r && exma_allow_r);
     wire ex_advance_r  = idex.valid && ex_complete_r && exma_allow_r && !wb_kill_issue;
