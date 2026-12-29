@@ -145,7 +145,7 @@ end
 //The register read is taken at the request's edge too (2026-12-28: the four of them and their select were in front of the
 //load's aligner in the resolve clock, up to 0.5 ns past the other paths into WB's data). Address bits [3:2] pick it; on a
 //non-hit cycle it is garbage and not consumed (the cache gates the rdata leg on o_LMMIO_HIT). A register written at that
-//very edge is an event's: it flushes the access.
+//very edge is an event's (no load is accepted then: its redirect holds the request) or a store's (it reads nothing).
 logic   [31:0]  lmmio_rdata_q;
 always_ff @(posedge i_CLK) if(i_CEN) begin
     unique case(L_BUS.req_addr[3:2])
@@ -157,12 +157,12 @@ always_ff @(posedge i_CLK) if(i_CEN) begin
 end
 assign  o_LMMIO_RDATA = lmmio_rdata_q;
 // synthesis translate_off
-//against the register as it is in the resolve clock, but for an event at the request's edge
+//against the register as it is in the resolve clock, but for an event or a store at the request's edge
 logic   [1:0]   lmmio_a_q;
 logic           lmmio_ev_q;
 always @(posedge i_CLK) if(i_CEN) begin
     lmmio_a_q  <= L_BUS.req_addr[3:2];
-    lmmio_ev_q <= !i_RST_n || general_reset_like || i_PIPE_EXC_VALID || i_PIPE_TRAPA_VALID || nmi_accept || int_accept;
+    lmmio_ev_q <= !i_RST_n || general_reset_like || i_PIPE_EXC_VALID || i_PIPE_TRAPA_VALID || nmi_accept || int_accept || i_LMMIO_WE;
     if(i_POR_n && i_RST_n && o_LMMIO_HIT && !lmmio_ev_q && lmmio_rdata_q !=
        (lmmio_a_q == 2'd0 ? o_TRA : lmmio_a_q == 2'd1 ? o_EXPEVT : lmmio_a_q == 2'd2 ? o_INTEVT : o_TEA))
         $fatal(1, "exc_handler: the register read at the request's edge is not the resolve clock's");
