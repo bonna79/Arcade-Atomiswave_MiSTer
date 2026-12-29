@@ -100,10 +100,10 @@ localparam CONF_STR = {
 	"O[4],HDMI deinterlace,Weave,Bob;",
 `endif
 	"P1,CPU clock (overclock);",
-	"P1O[9:8],Clock,76.5 MHz: No OC (Safe),108 MHz: Min OC,118 MHz: Avg OC,130 MHz: TEST;",
+	"P1O[9:8],Clock,79.4 MHz: No OC (Safe),112 MHz: Min OC,122 MHz: Avg OC,135 MHz: TEST;",
 	"P1R0,Reset to apply;",
 	"P1-;",
-	"P1-,Above 76.5 MHz the CPU runs;",
+	"P1-,Above 79.4 MHz the CPU runs;",
 	"P1-,faster than the FPGA design;",
 	"P1-,is verified for. Games may;",
 	"P1-,then hang or restart or show;",
@@ -140,7 +140,7 @@ localparam CONF_STR = {
 ////////////////////   CLOCKS   ///////////////////
 
 wire clk_sys;           // 81 MHz: the machine (pixels 81 / 6 = 13.5 MHz)
-wire clk_cpu;           // the SH-4: 76.5, 108.3, 118.2 or 130 MHz by the OSD (cpu_clk.sv), set while the machine is held
+wire clk_cpu;           // the SH-4: 79.4, 112.5, 122.7 or 135 MHz by the OSD (cpu_clk.sv), set while the machine is held
 wire pll_locked;
 
 pll pll
@@ -152,7 +152,7 @@ pll pll
 );
 
 wire       cpu_clk_busy;
-wire [7:0] cpu_pclk;    // the timers' tick: cpu_pclk / 26 of the CPU's clocks
+wire [7:0] cpu_pclk;    // the timers' tick: cpu_pclk / 27 of the CPU's clocks
 (* preserve *) reg hold = 1'b1;
 // hold again, in a register of its own for the loader's bus request (aw_sys rst_ld): hold has a fan-out of 1,319 and its
 // routing came first in the system clock's worst path (hold -> nv_own -> m_we[12] -> arbiter -> tex, seed 2 of 55bc5a3,
@@ -394,7 +394,7 @@ wire [191:0] dbg2;
 wire [31:0] dbg3;
 wire        hdr_ok;
 wire signed [15:0] audio_l, audio_r;
-// the timers' 50 MHz against the CPU's clock: divider / 26 of it (cpu_clk.sv)
+// the timers' 50 MHz against the CPU's clock: divider / 27 of it (cpu_clk.sv)
 // the end-of-list interrupts from the list builder, as before 2026-12-10: status bit 13 in a debug build (no OSD line);
 // DDR3 writes that do not wait for the reads in flight (aw_sys.sv's ddr_wovr): status bits 17:16 in a debug build, on
 // in the others since build 20261210m (off before). At 101 MHz it holds (debug build 20261210a_dbg, four games' attract loops 16 times each way, no stop;
@@ -411,7 +411,7 @@ wire signed [15:0] audio_l, audio_r;
 `define AW_TA_LATE 1'b0
 `define AW_DDR_WOVR 3'b011
 `endif
-aw_sys #(.PCLK_NUM(17), .PCLK_DEN(26), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
+aw_sys #(.PCLK_NUM(17), .PCLK_DEN(27), .PCLK_RT(1), .CLK_HZ(81_000_000)) u_sys
 (
 	.clk_cpu(clk_cpu), .clk(clk_sys), .rst_mem(rst_mem), .rst(hold), .rst_ld(hold_ld), .hdr_ok(hdr_ok), .pclk_num(cpu_pclk),
 	.pad(pad), .pad_present(4'b0011), .coin(coin), .gun_aim(gun_aim), .gun_trig(gun_trig), .pad_axis(pad_axis), .trk_take(trk_take), .tch_pos(pdl_pos[0]), .tch_on(gun_trig[0]), .hdr_flags(hdr_flags),

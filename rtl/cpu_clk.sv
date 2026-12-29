@@ -1,6 +1,6 @@
-// cpu_clk.sv: the SH-4's clock, chosen in the OSD. A PLL of its own (pll/pll_cpu.v: VCO 1300 MHz) makes all four clocks
-// at once, 1300 MHz over 17 (76.47 MHz, what timing analysis signs off), 12 (108.33), 11 (118.18) and 10 (130); one of them
-// is picked while the machine is held in reset. Everything above 76.47 MHz runs the CPU faster than the analysis
+// cpu_clk.sv: the SH-4's clock, chosen in the OSD. A PLL of its own (pll/pll_cpu.v: VCO 1350 MHz) makes all four clocks
+// at once, 1350 MHz over 17 (79.41 MHz, what timing analysis signs off), 12 (112.50), 11 (122.73) and 10 (135); one of them
+// is picked while the machine is held in reset. Everything above 79.41 MHz runs the CPU faster than the analysis
 // guarantees (docs/core.md); which a board takes is found by trying, and the choice is kept per game with the OSD's
 // other settings. (Until 2026-12-02 the PLL had one output whose divider was rewritten through MiSTer's PLL
 // reconfiguration block, sys/pll_cfg: about 600 ALMs, and the chip was full.)
@@ -9,13 +9,13 @@
 // enable on the clock's falling edge, so the clock stops and starts whole): the sequencer, on the 50 MHz reference,
 // stops the clock, waits, switches, waits, and starts it again, with `busy` up all the while and a millisecond more
 // (the machine's reset is kept until it is down). The constraints (Atomiswave.sdc) make the four clocks exclusive and
-// analyse only 76.47 MHz's paths, as before. `pclk_num`: the timers' Pphi tick is pclk_num / 26 of the CPU's clocks
-// (the divider: 50 MHz of 1300 / divider). A trial build's clocks (2026-12-28); the others have 73.64, 90, 101.25 and
+// analyse only 79.41 MHz's paths, as before. `pclk_num`: the timers' Pphi tick is pclk_num / 27 of the CPU's clocks
+// (the divider: 50 MHz of 1350 / divider). A trial build's clocks (2026-12-28); the others have 73.64, 90, 101.25 and
 // 115.71 MHz, 810 MHz over 11, 9, 8 and 7.
 `default_nettype none
 module cpu_clk (
 	input  logic       clk_50,
-	input  logic [1:0] sel,         // 0 76.47 (the default), 1 108.33, 2 118.18, 3 130 MHz (any clock: two flip-flops)
+	input  logic [1:0] sel,         // 0 79.41 (the default), 1 112.50, 2 122.73, 3 135 MHz (any clock: two flip-flops)
 	input  logic       hold,        // the machine is held in reset (another clock: through two flip-flops)
 	output logic       clk_cpu,
 	output logic       busy,        // setting a clock (this clock's)
@@ -59,7 +59,7 @@ module cpu_clk (
 	begin
 		cnt <= cnt + 17'd1;
 		case (st)
-			S_START:                        // at power-on: 76.47 MHz once the PLL has locked
+			S_START:                        // at power-on: 79.41 MHz once the PLL has locked
 				if (!lk_s2) cnt <= '0;
 				else if (cnt[6]) begin ena <= 1'b1; cnt <= '0; st <= S_ON; end
 			S_IDLE:
