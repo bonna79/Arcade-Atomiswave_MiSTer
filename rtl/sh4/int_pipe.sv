@@ -355,9 +355,11 @@ wire            idex_pred_m = &idex_pm;
 logic           idex_pstrong;
 logic   [10:0]  bt_meta_q;        //the table (bp_mlab): valid, strong, F's bit 1, F's bits 17:10
 logic   [31:1]  bt_tgt_q;         //and the target
-logic           tr_v, tr_meta_only;
-logic   [7:0]   tr_idx;
-logic   [10:0]  tr_meta;
+logic           tr_v, tr_tk, tr_ok, tr_str, tr_fold;
+logic   [17:1]  tr_pc_f, tr_pc_x;
+wire            tr_meta_only;
+wire    [7:0]   tr_idx;
+wire    [10:0]  tr_meta;
 logic   [31:1]  tr_tgt;
 logic           data_req_sent;    //MA request accepted; response still pending
 logic           ma_second_access; //MEM_MAC second read or MEM_RMW write phase
@@ -4345,30 +4347,56 @@ assign  o_I_SQUASH = fetch_drop;
 //"taken" makes a strong entry weak and removes a weak one (the target stays). RTE is left out.
 always_ff @(posedge i_CLK or negedge i_RST_n) begin
     if(!i_RST_n) begin
-        tr_v         <= 1'b0;
-        tr_meta_only <= 1'b0;
-        tr_idx       <= 8'd0;
-        tr_meta      <= 11'd0;
-        tr_tgt       <= '0;
+        tr_v     <= 1'b0;
+        tr_tk    <= 1'b0;
+        tr_ok    <= 1'b0;
+        tr_str   <= 1'b0;
+        tr_fold  <= 1'b0;
+        tr_pc_f  <= '0;
+        tr_pc_x  <= '0;
+        tr_tgt   <= '0;
     end
     else begin if(cen) begin
-        //every clock, only tr_v with the advance (its enable was the operand cache's hit, in front of 50 registers)
-        tr_v <= (branch_redirect && !idex.event_rte) || (ex_advance && ex_repair);
-        if(idex.branch_op != BR_NONE && branch_taken && !idex.event_rte) begin
-            tr_meta_only <= 1'b0;
-            tr_idx       <= branch_delayed ? ifid.pc[9:2] : idex.pc[9:2];
-            tr_meta      <= {1'b1, pred_ok_nd || pred_go_d,   //(a wrong target, tr_neq, clears it at the write)
-                             branch_delayed ? ifid.pc[1] : (idex.pc[1] || idex.fold),
-                             branch_delayed ? ifid.pc[17:10] : idex.pc[17:10]};
-            tr_tgt       <= branch_target[31:1];
-        end
-        else begin
-            tr_meta_only <= 1'b1;
-            tr_idx       <= idex.pc[9:2];
-            tr_meta      <= {idex_pstrong, 1'b0, idex.pc[1] || idex.fold, idex.pc[17:10]};
-        end
+        //every clock, only tr_v with the advance (its enable was the operand cache's hit, in front of 50 registers).
+        //Both addresses (2026-12-29): the branch's T chooses behind the registers, not in front of them.
+        tr_v     <= (branch_redirect && !idex.event_rte) || (ex_advance && ex_repair);
+        tr_tk    <= idex.branch_op != BR_NONE && branch_taken && !idex.event_rte;
+        tr_ok    <= pred_ok_nd || pred_go_d;               //(a wrong target, tr_neq, clears it at the write)
+        tr_str   <= idex_pstrong;
+        tr_fold  <= idex.fold;
+        tr_pc_f  <= ifid.pc[17:1];                         //a delayed branch's slot
+        tr_pc_x  <= idex.pc[17:1];
+        tr_tgt   <= branch_target[31:1];
     end end
 end
+wire            tr_slot  = tr_tk && tr_dbr;
+wire    [17:1]  tr_pc    = tr_slot ? tr_pc_f : tr_pc_x;
+assign  tr_meta_only     = !tr_tk;
+assign  tr_idx           = tr_pc[9:2];
+assign  tr_meta          = {tr_tk || tr_str, tr_tk && tr_ok, tr_pc[1] || (!tr_slot && tr_fold), tr_pc[17:10]};
+// synthesis translate_off
+//as it was made until 2026-12-29
+logic           trr_mo;
+logic   [7:0]   trr_idx;
+logic   [10:0]  trr_meta;
+logic   [31:1]  trr_tgt;
+always_ff @(posedge i_CLK) if(cen && i_RST_n) begin
+    if(idex.branch_op != BR_NONE && branch_taken && !idex.event_rte) begin
+        trr_mo   <= 1'b0;
+        trr_idx  <= branch_delayed ? ifid.pc[9:2] : idex.pc[9:2];
+        trr_meta <= {1'b1, pred_ok_nd || pred_go_d, branch_delayed ? ifid.pc[1] : (idex.pc[1] || idex.fold),
+                     branch_delayed ? ifid.pc[17:10] : idex.pc[17:10]};
+        trr_tgt  <= branch_target[31:1];
+    end
+    else begin
+        trr_mo   <= 1'b1;
+        trr_idx  <= idex.pc[9:2];
+        trr_meta <= {idex_pstrong, 1'b0, idex.pc[1] || idex.fold, idex.pc[17:10]};
+    end
+    if(tr_v && (tr_meta_only !== trr_mo || tr_idx !== trr_idx || tr_meta !== trr_meta || (!trr_mo && tr_tgt !== trr_tgt)))
+        $fatal(1, "the branch table's training packet differs");
+end
+// synthesis translate_on
 `ifdef BP_CHAOS
 //Simulation only: false entries for the addresses about to be fetched (any instruction becomes "the last before a
 //target" somewhere near), so the checks in EX and the fetch side's ways out are exercised all the time.
