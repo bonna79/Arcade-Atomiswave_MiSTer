@@ -131,35 +131,43 @@ assign  o_LMMIO_HIT_LIVE = !L_BUS.req_fetch &&
                            (L_BUS.req_addr == ADDR_TRA    || L_BUS.req_addr == ADDR_EXPEVT ||
                             L_BUS.req_addr == ADDR_INTEVT || L_BUS.req_addr == ADDR_TEA);
 
-//Resolve-cycle hit + read select, PRE-LATCHED at the request edge from the live compares
+//Resolve-cycle hit, PRE-LATCHED at the request edge from the live compares
 //above (registering the live twin == the old registered-ADDRESS decode, term for term).
 //The old form re-ran the 32-bit compares off a latched mmio_addr_q DURING the resolve
 //cycle - that decode headed every rsp_rdata -> ld_word -> dsp/idex wall (fit6 worst
 //class). Now the resolve cone starts at 1-bit flops; mmio_addr_q itself is deleted.
-logic   [3:0]   lmmio_sel_q;       //registered one-hot read select {TEA,INTEVT,EXPEVT,TRA}
 wire            lmmio_rst_n = i_POR_n & i_RST_n;
 always_ff @(posedge i_CLK or negedge lmmio_rst_n) begin
-    if(!lmmio_rst_n) begin
-        o_LMMIO_HIT <= 1'b0;
-        lmmio_sel_q <= 4'd0;
-    end
-    else if(i_CEN) begin
-        o_LMMIO_HIT <= o_LMMIO_HIT_LIVE;
-        lmmio_sel_q <= {L_BUS.req_addr == ADDR_TEA,
-                        L_BUS.req_addr == ADDR_INTEVT,
-                        L_BUS.req_addr == ADDR_EXPEVT,
-                        L_BUS.req_addr == ADDR_TRA};
-    end
+    if(!lmmio_rst_n) o_LMMIO_HIT <= 1'b0;
+    else if(i_CEN) o_LMMIO_HIT <= o_LMMIO_HIT_LIVE;
 end
 
-//One-hot AND-OR (literals are non-overlapping); garbage select on a non-hit cycle is
-//never consumed (the cache gates the rdata leg on o_LMMIO_HIT), same as the old case.
-always_comb begin
-    o_LMMIO_RDATA = ({32{lmmio_sel_q[0]}} & o_TRA    ) |
-                    ({32{lmmio_sel_q[1]}} & o_EXPEVT ) |
-                    ({32{lmmio_sel_q[2]}} & o_INTEVT ) |
-                    ({32{lmmio_sel_q[3]}} & o_TEA    );
+//The register read is taken at the request's edge too (2026-12-28: the four of them and their select were in front of the
+//load's aligner in the resolve clock, up to 0.5 ns past the other paths into WB's data). Address bits [3:2] pick it; on a
+//non-hit cycle it is garbage and not consumed (the cache gates the rdata leg on o_LMMIO_HIT). A register written at that
+//very edge is an event's: it flushes the access.
+logic   [31:0]  lmmio_rdata_q;
+always_ff @(posedge i_CLK) if(i_CEN) begin
+    unique case(L_BUS.req_addr[3:2])
+        ADDR_TRA[3:2]:    lmmio_rdata_q <= o_TRA;
+        ADDR_EXPEVT[3:2]: lmmio_rdata_q <= o_EXPEVT;
+        ADDR_INTEVT[3:2]: lmmio_rdata_q <= o_INTEVT;
+        ADDR_TEA[3:2]:    lmmio_rdata_q <= o_TEA;
+    endcase
 end
+assign  o_LMMIO_RDATA = lmmio_rdata_q;
+// synthesis translate_off
+//against the register as it is in the resolve clock, but for an event at the request's edge
+logic   [1:0]   lmmio_a_q;
+logic           lmmio_ev_q;
+always @(posedge i_CLK) if(i_CEN) begin
+    lmmio_a_q  <= L_BUS.req_addr[3:2];
+    lmmio_ev_q <= !i_RST_n || general_reset_like || i_PIPE_EXC_VALID || i_PIPE_TRAPA_VALID || nmi_accept || int_accept;
+    if(i_POR_n && i_RST_n && o_LMMIO_HIT && !lmmio_ev_q && lmmio_rdata_q !=
+       (lmmio_a_q == 2'd0 ? o_TRA : lmmio_a_q == 2'd1 ? o_EXPEVT : lmmio_a_q == 2'd2 ? o_INTEVT : o_TEA))
+        $fatal(1, "exc_handler: the register read at the request's edge is not the resolve clock's");
+end
+// synthesis translate_on
 
 ///////////////////////////////////////////////////////////
 //////  Event Selection
