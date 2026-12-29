@@ -258,7 +258,7 @@ end
     IF, ID, EX, MA, and WB follow the five-stage model in inst_pipe.md.
 */
 
-ifid_t  ifid;
+(* dont_retime *) ifid_t  ifid;   //(trial: the pick in front of it stays there)
 idex_t  idex, id_decode;
 //2026-12-16 (115.7 MHz): the adder's T (ADDC, SUBC, NEGC, ADDV, SUBV, DT) goes into the running T a clock after it
 //leaves EX (arq_*, below), like an FCMP's; a T reader waits in ID while one is in EX. ar_late: EX holds one.
