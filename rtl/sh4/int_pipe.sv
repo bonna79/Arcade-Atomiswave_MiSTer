@@ -1032,20 +1032,22 @@ wire    [31:0]  wb_f    = wb_mvw ? {wb_fmov ? mv_srf[31] : wb_fm == 4'h4 && !mv_
                           wb_fm == 4'h0 ? fpul_r : wb_fm == 4'h9 ? 32'h3F80_0000 : 32'd0;
 //WB's words into the halves this clock, as the write below takes them, from the packet's registered fields (wb_he,
 //wb_ho say whether; no commit in it: a WB the redirect drops takes its readers with it): for the units' operands
-logic   [3:0]   wbf_ea, wbf_oa;
+//(2026-12-29: the entry and the word's kind come with the packet, fw_wa and fw_dat; they were FPSCR.FR and fpu_op in front
+//of the operands' compares)
+wire    [3:0]   wbf_ea = mawb.fw_wa, wbf_oa = mawb.fw_wa;
 logic   [31:0]  wbf_ed, wbf_od;
 always_comb begin
-    if(mawb.fpu_op == FOP_DATA) begin
-        wbf_ea = {wb_fr ^ mawb.fpu_dst[4], mawb.fpu_dst[3:1]}; wbf_ed = mawb.gpr0_data; wbf_od = mawb.gpr0_data;
-    end
-    else if(wb_pair) begin
-        wbf_ea = {wb_fr ^ wb_fn[0], wb_fn[3:1]}; wbf_ed = fr_mv_e; wbf_od = fr_mv_o;
-    end
-    else begin
-        wbf_ea = {wb_fr, wb_fn[3:1]}; wbf_ed = wb_f; wbf_od = wb_f;     //(wb_f: as wb_v_e, wb_v_o have it with PR = 0)
-    end
-    wbf_oa = wbf_ea;
+    if(mawb.fw_dat)  begin wbf_ed = mawb.gpr0_data; wbf_od = mawb.gpr0_data; end
+    else if(wb_pair) begin wbf_ed = fr_mv_e; wbf_od = fr_mv_o; end
+    else             begin wbf_ed = wb_f; wbf_od = wb_f; end       //(wb_f: as wb_v_e, wb_v_o have it with PR = 0)
 end
+// synthesis translate_off
+always @(posedge i_CLK) if(cen && i_RST_n && (mawb.fw_he || mawb.fw_ho) &&
+    (mawb.fw_dat !== (mawb.fpu_op == FOP_DATA) ||
+     mawb.fw_wa !== (mawb.fpu_op == FOP_DATA ? {wb_fr ^ mawb.fpu_dst[4], mawb.fpu_dst[3:1]} :
+                     {wb_fr ^ (wb_pair && wb_fn[0]), wb_fn[3:1]})))
+    $fatal(1, "WB's FPU register entry is not its packet's: inst %04x", mawb.inst);
+// synthesis translate_on
 //The halves' write ports: WB's word where its packet holds the half (wb_he, wb_ho: registered), else the background's
 //(they never meet in a half: bg_free). Address and data are chosen by those registered fields alone; the commit's late
 //terms (the interrupt redirect, cen) reach only the two write enables, not every MLAB copy's 36 address and data inputs
@@ -4603,6 +4605,7 @@ always_comb begin
     //What it makes ID wait for in WB (hz_wb); the FPU's by fpu_op as it is here, read without a fault only
     ma_result.fpu_wm  = ma_result.fpu_op == FOP_NONE ? 10'd0 : exma.fpu_wm;
     ma_result.hz_fsr  = exma.hz_fsr;
+    ma_result.fw_dat  = ma_result.fpu_op == FOP_DATA;
     ma_result.hz_fld  = ma_result.fpu_op == FOP_DATA && !exma.fpu_dst[5];
     ma_result.hz_sr   = exma.hz_sr  && !exma.fault;
     ma_result.hz_ctl  = exma.hz_ctl && !exma.fault;
@@ -4626,6 +4629,8 @@ always_comb begin
     //SH-4 port: WB's FPU register writes and move port entry decoded as the packet leaves MA, FR, SZ and PR as WB will
     //have them (fw_fr, fw_sz, fw_pr)
     ma_result.fw_mva  = mv_entry(exma.inst, fw_fr, fw_sz);
+    ma_result.fw_wa   = ma_result.fw_dat ? {fw_fr ^ exma.fpu_dst[4], exma.fpu_dst[3:1]} :
+                        {fw_fr ^ (exma.inst[3:0] == 4'hC && fw_sz && exma.inst[8]), exma.inst[11:9]};
     ma_result.fw_pair = exma.inst[3:0] == 4'hC && fw_sz;
     ma_result.fw_ie   = fwi_half(exma.inst, fw_sz, fw_pr, 1'b0);
     ma_result.fw_io   = fwi_half(exma.inst, fw_sz, fw_pr, 1'b1);
