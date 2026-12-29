@@ -354,6 +354,7 @@ typedef struct packed {
     logic   [3:0]   fpu_fra;        //FPU arithmetic, from inst: its first operand's register (FRm; FTRC's is in the n field)
     logic   [3:0]   fpu_opc;        //and sh4_fpu's operation
     logic           fschg;          //FSCHG: SZ as ID sees it (id_sz)
+    logic           hz_fsr;         //writes FPSCR, not an FSCHG
 
     //Serialized events handled by the future CPU-state controller
     logic           event_trapa;
@@ -424,6 +425,19 @@ typedef struct packed {
     logic   [9:0]   fpu_wm;             //what it writes, against pd.frd_pairs / frd_ul (int_pipe.sv, fpu_wmask)
     logic           fpu_first;
     logic           fschg;          //FSCHG: SZ as ID sees it (id_sz)
+    //What it makes ID wait for, by class, decoded in EX (2026-12-29; int_pipe.sv, hz_ma). Without a fault only, but for
+    //hz_rte and hz_tsm.
+    logic           hz_sr;          //writes SR
+    logic           hz_rte;
+    logic           hz_ctl;         //writes GBR, VBR, SSR, SPC, SGR or DBR
+    logic           hz_pr;          //loads PR
+    logic           hz_mac;         //MACH, MACL
+    logic           hz_cmp;         //an FCMP
+    logic           hz_rmw;
+    logic           hz_tsm;         //writes T, S, M or Q
+    logic           hz_fsr;         //FPSCR, not an FSCHG
+    logic           hz_fld;         //an FR from a load's (or a transfer's) word
+    logic           hz_fwb;         //what an arithmetic takes from WB (exma_wbfwd)
     logic           arith;          //FPU arithmetic without a fault: fpu_op == FOP_ARITH, one bit
     logic   [3:0]   fpu_fra;        //(as in the EX packet)
     logic   [3:0]   fpu_opc;
@@ -503,6 +517,14 @@ typedef struct packed {
     logic   [5:0]   fpu_dst;
     logic           fpu_first;
     logic           fschg;          //FSCHG: SZ as ID sees it (id_sz)
+    logic   [9:0]   fpu_wm;         //(as in the MA packet, 2026-12-29)
+    logic           hz_sr;          //what it makes ID wait for (as in the MA packet)
+    logic           hz_rte;
+    logic           hz_ctl;
+    logic           hz_mac;
+    logic           hz_tsm;
+    logic           hz_fsr;
+    logic           hz_fld;
     //SH-4 port: WB's writes into the FPU register halves, decoded as the packet leaves MA (int_pipe.sv, timing)
     logic           fw_pair;        //FMOV FRm,FRn with SZ = 1
     logic           fw_ie, fw_io;   //a FOP_INT move's even / odd half
