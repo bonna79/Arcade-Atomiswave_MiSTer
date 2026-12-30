@@ -30,6 +30,8 @@ module aw2d_scanout #(
 	input  logic        dpar,           // 240p: the row parity to show; taken at a frame's start
 	input  logic        flip,           // the picture turned 180 degrees; taken at a frame's start
 	output logic        vbl_start,      // one clock, at a field's first vblank line
+	output logic        vb_open,        // from there to the last vblank line but one, where the next field is settled:
+	                                    // a drawing that starts meanwhile is as good as one started at vbl_start
 	output logic        fld,            // the field shown now (480i), 0 in 240p
 	output logic        flt,            // the field shown now is filtered
 	output logic        late,
@@ -111,7 +113,8 @@ module aw2d_scanout #(
 				else
 					vc <= vc + 10'd1;
 				if (vc == 10'(VACT - 1))
-					vbl_start <= 1'b1;
+					begin vbl_start <= 1'b1; vb_open <= 1'b1; end
+				if (vc == vtot - 10'd3) vb_open <= 1'b0;
 				// the buffer is taken on the last vblank line, before line 0 is fetched; the fetches start over
 				if (vc == vtot - 10'd2)
 				begin
@@ -183,6 +186,7 @@ module aw2d_scanout #(
 		begin
 			hc <= 10'd0;
 			vc <= 10'd0;
+			vb_open <= 1'b0;
 			fld <= 1'b0;
 			il <= 1'b1;
 			par <= 1'b0;

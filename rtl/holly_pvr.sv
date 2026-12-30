@@ -265,11 +265,11 @@ module holly_pvr
 	end
 
 	// ---------------------------------------------------------------- the scan-out and the sync generator
-	logic        vbl_start, fld, sc_late, sc_flt, dpar, wpar;
+	logic        vbl_start, vb_open, fld, sc_late, sc_flt, dpar, wpar;
 	logic        built_p240;
 	logic [24:0] sc_addr;
 	aw2d_scanout u_scan (
-		.clk, .rst(rst_video), .fb_base(25'd0), .p240(built_p240), .swap, .filt, .flip, .dpar, .vbl_start, .fld, .late(sc_late),
+		.clk, .rst(rst_video), .fb_base(25'd0), .p240(built_p240), .swap, .filt, .flip, .dpar, .vbl_start, .vb_open, .fld, .late(sc_late),
 		.flt(sc_flt), .ce_pix, .hblank, .vblank, .hsync, .vsync, .field, .rgb(sc_rgb),
 		.mem_rd(m_rd[0]), .mem_addr(sc_addr), .mem_burst(m_burst[0]), .mem_busy(m_busy[0]), .mem_rvalid(m_rvalid[0]),
 		.mem_rdata(m_rdata)
@@ -1118,16 +1118,30 @@ module holly_pvr
 	logic       copy_d;
 	logic [7:0] pic;                    // the shown picture's number (one on at each swap)
 	logic [7:0] dpic [0:1];             // 480i: the picture a parity's rows were last drawn from
-	wire  swap_now = vbl_start && !rendering && have_pend && tst != T_SHOW && !snap_busy && !pal_busy;   // the waiting picture becomes the shown one
+	// A blank that finds the textures' copy (vram_snap) or the palette's still running: the swap and the drawing wait for
+	// its end, as long as the vertical blank lasts (vb_open: 20 lines, 103,000 clocks; a pass takes 65,600 and 75 more a
+	// block). Until 2026-12-30 they waited for the next blank: a game that hands a picture over every field, each time in
+	// the last 5% of it, never had one shown (Dolphin Blue's submarine on the board: the same picture for up to 23 fields,
+	// one parity of it drawn, a hand-over in every field).
+	wire        blk = snap_busy || pal_busy || snap_req;   // (snap_req: the copy asked for is busy from the next clock on)
+	logic       vb_late;
+	wire        vgo = vbl_start || (vb_late && vb_open);
+	always_ff @(posedge clk)
+	begin
+		if (vbl_start) vb_late <= !rendering && blk && !copy_mode && (have_pend || (have_shown && need != 2'b00));
+		else if (go_v || rendering || !vb_open) vb_late <= 1'b0;
+		if (rst) vb_late <= 1'b0;
+	end
+	wire  swap_now = vgo && !rendering && have_pend && tst != T_SHOW && !blk;   // the waiting picture becomes the shown one
 	wire  [1:0] need_v = swap_now ? 2'b11 : (have_shown ? need : 2'b00);
 	wire  [7:0] pic_v = swap_now ? pic + 8'd1 : pic;
 	wire        cpar = fld ^ swap ^ flip;   // the coming field's parity (flipped: the other rows)
 	wire  [7:0] age_c = pic_v - dpic[cpar];
 	wire  [7:0] age_o = pic_v - dpic[!cpar];
 	wire  par_v = (need_v[!cpar] && (!need_v[cpar] || age_o > age_c)) ? !cpar : cpar;
-	wire  go_v = vbl_start && !rendering && need_v != 2'b00 && !copy_mode && !snap_busy && !pal_busy;
+	wire  go_v = vgo && !rendering && need_v != 2'b00 && !copy_mode && !blk;
 	// a render to texture's parity: between blanks, before a parity left over
-	wire  go_r = !vbl_start && !rendering && !c_start && rtt_need != 2'b00 && !snap_busy && !pal_busy;
+	wire  go_r = !vgo && !rendering && !c_start && rtt_need != 2'b00 && !snap_busy && !pal_busy;
 	// The parity left over is drawn between blanks only if it ends before the next one: a drawing that runs over a
 	// blank holds back the swap, so a picture ready by then waited a whole field more (Hokuto no Ken's cut scenes on
 	// the board, 2026-12-22: 55 to 85% of a field a parity, every second one ran over). A first parity starts at a
@@ -1136,7 +1150,7 @@ module holly_pvr
 	// about a field or more (1,310,720) it starts at once as before: that one ran over the blank already, and waiting
 	// for another left most pictures with one parity (tb_pvr -loop2, Dolphin Blue's heaviest scene with a slow memory).
 	logic       half_long;
-	wire  go_m = !vbl_start && !rendering && !c_start && !built_p240 && have_shown && !have_pend && need != 2'b00
+	wire  go_m = !vgo && !rendering && !c_start && !built_p240 && have_shown && !have_pend && need != 2'b00
 		&& !half_long && !copy_mode && !snap_busy && !pal_busy && !go_r;                    // between blanks: the parity left over
 	assign rtt_held = rtt_need != 2'b00 || rtt_job || rtt_new;
 	logic [3:0] rtts;                   // render to texture parities drawn (debug)
