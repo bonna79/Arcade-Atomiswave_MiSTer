@@ -576,7 +576,12 @@ module sh4_l2 #(
 		if (!cpu_rst_n)
 		begin
 			// (a request the bridge has not taken is dropped here; a read it has is answered all the same)
+			// (with a second fill asked, `sent`, the request waiting is the second's: the first's answers are owed all the same)
+`ifdef XP
+			if ((bk_act || (st == S_RSP && !r_write)) && (sent || !(f_valid && !B.req_ready)) && !(b_rsp && fill_last)) drain <= 1'b1;
+`else
 			if ((bk_act || (st == S_RSP && !r_write)) && !(f_valid && !B.req_ready) && !(b_rsp && fill_last)) drain <= 1'b1;
+`endif
 `ifdef XP
 			// (two fills owed: one after the other; the first over, or its last answer now, the second alone)
 			if (sent && !(f_valid && !B.req_ready))
