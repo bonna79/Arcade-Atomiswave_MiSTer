@@ -371,16 +371,20 @@ module holly_pvr
 	end
 	// how far the counter is past SPG_VBLANK.vstart (modulo the lines)
 	always_comb dvb = (scanline >= spg_vblank[9:0]) ? scanline - spg_vblank[9:0] : scanline + spg_load[25:16] + 10'd1 - spg_vblank[9:0];
-	wire in_step = (dvb <= 10'd4) || (dvb >= spg_load[25:16] - 10'd3);
+	wire in_step = dvb >= spg_load[25:16] - 10'd3;    // one to four lines before it
 	always_ff @(posedge clk)
 	begin
 		ev_spg <= 3'd0;
-		// the scan-out's vertical blank: its fields are 263 and 262 lines, the counter's 262.5, so a field may be half a
-		// line off; more than four counts off (a game's other SPG_LOAD, or after reset) it is set to the line before
-		// SPG_VBLANK.vstart, so the next step reaches it and raises what is there
+		// the scan-out's vertical blank: its fields are 263 and 262 lines, the counter's 262.5, so in the 31 kHz mode the
+		// counter's place at the blank changes by a line from one field to the next. SPG_VBLANK.vstart, where the
+		// vblank-in interrupt comes, has to fall on the same side of the blank in every field: right at it, STARTRENDER
+		// (written in that interrupt) came after one blank and before the next, two between two blanks and then none,
+		// and every second picture of a 60 a second game was never shown, for as long as it ran (half of the starts,
+		// Dolphin Blue on the board, 2026-12-30). So the counter is kept one to four lines before vstart, else it is
+		// set to three before it.
 		if (vbl_start && !in_step && !spg_fast)
 		begin
-			scanline <= (spg_vblank[9:0] == 10'd0) ? spg_load[25:16] : spg_vblank[9:0] - 10'd1;
+			scanline <= (spg_vblank[9:0] < 10'd3) ? spg_vblank[9:0] + spg_load[25:16] - 10'd2 : spg_vblank[9:0] - 10'd3;
 			spx <= line_len - 11'd1;
 		end
 		else if (ce_pix)
