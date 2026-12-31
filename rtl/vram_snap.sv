@@ -33,7 +33,7 @@ module vram_snap #(
 	output logic        busy,           // a pass is owed or running
 	output logic        merge,          // a pass that takes both sets is owed or running: it copies writes made after the
 	                                    // last STARTRENDER too (holly_pvr holds that picture's render done back meanwhile)
-	output logic [23:0] dbg,            // {state, owed, something marked, the set written, both sets, 1'b0, the block}
+	output logic [23:0] dbg,            // {state, owed, something marked, the set written, both sets, 2'b00, the block being copied}
 	// DDR3 master
 	output logic        m_rd,
 	output logic        m_we,
@@ -90,8 +90,9 @@ module vram_snap #(
 	wire         we1 = (w_hit && g) || (clr && (sb || ss)) || rc_go1;
 	wire  [14:0] wa0 = (w_hit && !g) ? w_d[19:5] : (clr && (sb || !ss)) ? idx : rc_i;
 	wire  [14:0] wa1 = (w_hit && g) ? w_d[19:5] : (clr && (sb || ss)) ? idx : rc_i;
+	genvar k;                           // (declared here: Quartus 17 does not take it inside the for)
 	generate
-		for (genvar k = 0; k < 4; k++)
+		for (k = 0; k < 4; k = k + 1)
 		begin : bk
 			(* ramstyle = "M10K, no_rw_check" *) logic mark0 [0:8191];
 			(* ramstyle = "M10K, no_rw_check" *) logic mark1 [0:8191];
