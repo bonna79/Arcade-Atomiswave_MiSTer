@@ -298,6 +298,13 @@ module holly_pvr
 	logic        vbi_pend, vbo_pend, ev_off;
 	logic [1:0]  vbi_n;
 	logic [13:0] vbo_q;                 // a vblank-out held behind the vblank-in: clocks until it follows
+	// The blanks merged into a waiting vblank-in are owed, and raised one by one behind it (2026-12-31). Demolish Fist
+	// counts the interrupts, two a picture: a picture ready 2.0 fields after the last one got one interrupt for two
+	// blanks, did not go on, and stood for the next blank, a third field (the board's log: the CPU in its wait loop at
+	// the second blank in 354 of 534 pictures of three fields).
+	logic [1:0]  vbi_owe;
+	// (its synchronous model and the numbers: a picture of 2.0 to 2.15 fields of work took 3.0, now 2.0 to 2.2)
+	wire  owe_go = (vbo_q == 14'd1) && !vbo_pend && !vbi_pend && vbi_owe != 2'd0;
 	wire  ev_quiet = (ev_q == '0);
 	wire  ev_open;
 	always_comb nxt = (scanline == spg_load[25:16]) ? 10'd0 : scanline + 10'd1;
@@ -374,6 +381,8 @@ module holly_pvr
 	wire in_step = dvb >= spg_load[25:16] - 10'd3;    // one to four lines before it
 	always_ff @(posedge clk)
 	begin
+		logic [1:0] owe_n;
+		owe_n = vbi_owe;
 		ev_spg <= 3'd0;
 		// the scan-out's vertical blank: its fields are 263 and 262 lines, the counter's 262.5, so in the 31 kHz mode the
 		// counter's place at the blank changes by a line from one field to the next. SPG_VBLANK.vstart, where the
@@ -398,15 +407,18 @@ module holly_pvr
 					if (vbi_pend)
 					begin
 						vbi_n <= vbi_n + 2'd1;
-						if (vbi_n == 2'd2) begin ev_spg[0] <= 1'b1; vbi_pend <= 1'b0; ev_off <= 1'b1; if (vbo_pend) vbo_q <= '1; end
+						if (!(&vbi_owe)) owe_n = owe_n + 2'd1;
+						if (vbi_n == 2'd2) begin ev_spg[0] <= 1'b1; vbi_pend <= 1'b0; ev_off <= 1'b1; vbo_q <= '1; end
 					end
+					// (the owed ones still going out: this one behind them)
+					else if (vbi_owe != 2'd0) begin if (!(&vbi_owe)) owe_n = owe_n + 2'd1; end
 					else if (elastic && !ev_quiet && !ev_off) begin vbi_pend <= 1'b1; vbi_n <= 2'd0; end
 					else ev_spg[0] <= 1'b1;
 				end
 				if (nxt == spg_vblank_int[25:16])
 				begin
 					if (vbi_pend) vbo_pend <= 1'b1;
-					else begin ev_spg[1] <= 1'b1; vbo_q <= '0; vbo_pend <= 1'b0; end
+					else begin ev_spg[1] <= 1'b1; vbo_q <= (vbi_owe != 2'd0) ? '1 : '0; vbo_pend <= 1'b0; end
 				end
 				if (nxt == spg_vblank[9:0]) vflag <= 1'b1;
 				if (nxt == spg_vblank[25:16]) vflag <= 1'b0;
@@ -422,17 +434,23 @@ module holly_pvr
 		if (vbi_pend && (ev_quiet || !elastic))
 		begin
 			ev_spg[0] <= 1'b1; vbi_pend <= 1'b0;
-			if (vbo_pend) vbo_q <= '1;
+			if (vbo_pend || vbi_owe != 2'd0) vbo_q <= '1;
 		end
-		if (vbo_q != '0)
+		else if (vbo_q != '0)
 		begin
 			vbo_q <= vbo_q - 14'd1;
-			if (vbo_q == 14'd1) begin ev_spg[1] <= 1'b1; vbo_pend <= 1'b0; end
+			if (vbo_q == 14'd1)
+			begin
+				if (vbo_pend) begin ev_spg[1] <= 1'b1; vbo_pend <= 1'b0; end
+				else if (owe_go) begin ev_spg[0] <= 1'b1; owe_n = owe_n - 2'd1; end
+				if (vbi_owe > (vbo_pend ? 2'd0 : 2'd1)) vbo_q <= '1;
+			end
 		end
+		vbi_owe <= owe_n;
 		if (rst)
 		begin
 			scanline <= '0; spx <= '0; fieldnum <= 1'b0; vflag <= 1'b0;
-			ev_q <= '0; vbi_pend <= 1'b0; vbo_pend <= 1'b0; ev_off <= 1'b0; vbi_n <= '0; vbo_q <= '0;
+			ev_q <= '0; vbi_pend <= 1'b0; vbo_pend <= 1'b0; ev_off <= 1'b0; vbi_n <= '0; vbo_q <= '0; vbi_owe <= '0;
 		end
 	end
 
