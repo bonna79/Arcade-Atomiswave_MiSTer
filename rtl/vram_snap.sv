@@ -45,9 +45,9 @@ module vram_snap #(
 	input  logic        m_rvalid,
 	input  logic [63:0] m_rdata
 );
-	// the marks: one bit a block of 32 words, 32768 blocks, in two sets
-	(* ramstyle = "M10K, no_rw_check" *) logic mark0 [0:32767];
-	(* ramstyle = "M10K, no_rw_check" *) logic mark1 [0:32767];
+	// the marks: one bit a block of 32 words, 32768 blocks, in two sets; four banks a set (the block's low bits), so that
+	// a pass looks at four blocks a clock: 8,192 clocks over all the marks (65,536 until 2026-12-31, one block every
+	// other clock: 4.9% of a field in which a hand-over found the blank with the copy running)
 	wire  [25:0] w_d = w_word - VRAM_BASE;
 	wire         w_hit = w_take && (w_d[25:20] == 6'd0);
 	logic        g;                     // the set writes mark
@@ -60,11 +60,16 @@ module vram_snap #(
 	logic        fpend;                 // a `flip` came with the last picture's pass still owed or running: the sets
 	                                    // change when that pass is over (the writes meanwhile are in this picture too)
 
-	typedef enum logic [2:0] { S_IDLE, S_SCAN, S_TEST, S_RD, S_RDW, S_WR } st_t;
+	typedef enum logic [2:0] { S_IDLE, S_SCAN, S_TEST, S_RD, S_RDW, S_WR, S_PICK } st_t;
 	st_t         st;
-	logic [15:0] idx;                   // the block being looked at (bit 15: past the last)
-	logic        mq0, mq1;
-	wire         mq = sb ? (mq0 || mq1) : ss ? mq1 : mq0;
+	logic [14:0] idx;                   // the block being copied
+	logic [13:0] rp;                    // the group of four blocks whose marks are read in this clock (bit 13: past the last)
+	logic [12:0] grp;                   // ... and the last one read, whose marks mq holds
+	logic        rv;                    // mq holds a group's marks, not looked at yet
+	logic [3:0]  left;                  // the group's marked blocks still to copy
+	logic [3:0]  mq0, mq1;
+	wire  [3:0]  mq = sb ? (mq0 | mq1) : ss ? mq1 : mq0;
+	wire  [1:0]  low = left[0] ? 2'd0 : left[1] ? 2'd1 : left[2] ? 2'd2 : 2'd3;
 	logic        clr;
 	(* ramstyle = "MLAB, no_rw_check" *) logic [63:0] buf_m [0:31];
 	logic [5:0]  n;
@@ -81,21 +86,28 @@ module vram_snap #(
 	logic [14:0] rc_i;
 	wire         rc_go0 = rc_p && !rc_s && !(w_hit && !g) && !(clr && (sb || !ss));
 	wire         rc_go1 = rc_p && rc_s && !(w_hit && g) && !(clr && (sb || ss));
-	always_ff @(posedge clk)
-	begin
-		if (w_hit && !g) mark0[w_d[19:5]] <= 1'b1;
-		else if (clr && (sb || !ss)) mark0[idx[14:0]] <= 1'b0;
-		else if (rc_go0) mark0[rc_i] <= 1'b0;
-		if (w_hit && g) mark1[w_d[19:5]] <= 1'b1;
-		else if (clr && (sb || ss)) mark1[idx[14:0]] <= 1'b0;
-		else if (rc_go1) mark1[rc_i] <= 1'b0;
-		mq0 <= mark0[idx[14:0]];
-		mq1 <= mark1[idx[14:0]];
-	end
+	wire         we0 = (w_hit && !g) || (clr && (sb || !ss)) || rc_go0;
+	wire         we1 = (w_hit && g) || (clr && (sb || ss)) || rc_go1;
+	wire  [14:0] wa0 = (w_hit && !g) ? w_d[19:5] : (clr && (sb || !ss)) ? idx : rc_i;
+	wire  [14:0] wa1 = (w_hit && g) ? w_d[19:5] : (clr && (sb || ss)) ? idx : rc_i;
+	generate
+		for (genvar k = 0; k < 4; k++)
+		begin : bk
+			(* ramstyle = "M10K, no_rw_check" *) logic mark0 [0:8191];
+			(* ramstyle = "M10K, no_rw_check" *) logic mark1 [0:8191];
+			always_ff @(posedge clk)
+			begin
+				if (we0 && wa0[1:0] == 2'(k)) mark0[wa0[14:2]] <= w_hit && !g;
+				if (we1 && wa1[1:0] == 2'(k)) mark1[wa1[14:2]] <= w_hit && g;
+				mq0[k] <= mark0[rp[12:0]];
+				mq1[k] <= mark1[rp[12:0]];
+			end
+		end
+	endgenerate
 	always_ff @(posedge clk)
 	begin
 		if (rc_go0 || rc_go1 || (w_hit && w_d[19:5] == rc_i && g == rc_s)) rc_p <= 1'b0;
-		if (st == S_RD && !m_busy && !(w_hit && w_d[19:5] == idx[14:0])) begin rc_p <= 1'b1; rc_i <= idx[14:0]; rc_s <= g; end
+		if (st == S_RD && !m_busy && !(w_hit && w_d[19:5] == idx)) begin rc_p <= 1'b1; rc_i <= idx; rc_s <= g; end
 		if (rst) rc_p <= 1'b0;
 	end
 	always_ff @(posedge clk)
@@ -106,10 +118,10 @@ module vram_snap #(
 
 	assign busy = owed || rpend || (st != S_IDLE);
 	assign merge = late || fpend || (st != S_IDLE && sb);
-	assign dbg = {st, owed, |any, g, sb, 1'b0, idx};
+	assign dbg = {st, owed, |any, g, sb, 1'b0, 1'b0, idx};
 	assign m_rd = (st == S_RD);
 	assign m_we = (st == S_WR);
-	assign m_addr = ((st == S_WR) ? SNAP_BASE : VRAM_BASE) + {6'd0, idx[14:0], 5'd0};
+	assign m_addr = ((st == S_WR) ? SNAP_BASE : VRAM_BASE) + {6'd0, idx, 5'd0};
 	assign m_burst = 8'd32;
 	assign m_wdata = bq;
 	assign m_be = 8'hFF;
@@ -126,21 +138,23 @@ module vram_snap #(
 					sb <= late; ss <= !g;
 					if (late ? (any != 2'b00) : any[!g])
 					begin
-						st <= S_SCAN; idx <= 16'd0;
+						st <= S_SCAN; rp <= 14'd0; rv <= 1'b0;
 						if (late) any <= 2'b00; else any[!g] <= 1'b0;
 					end
 				end
-			S_SCAN:                             // the marks of idx are read in this clock
-				if (idx[15]) st <= S_IDLE;
-				else st <= S_TEST;
-			S_TEST:
-				if (clr)                        // the mark is being cleared (or the clearing waits for a write's mark)
-				begin
-					if (w_hit) clr <= 1'b1;
-					else st <= S_RD;
-				end
-				else if (mq) clr <= 1'b1;
-				else begin idx <= idx + 16'd1; st <= S_SCAN; end
+			S_SCAN:                             // four marks a clock, looked at the clock after they are read
+				if (rv && mq != 4'd0) begin left <= mq; rp <= {1'b0, grp} + 14'd1; rv <= 1'b0; st <= S_PICK; end
+				else if (rp[13]) begin rv <= 1'b0; st <= S_IDLE; end
+				else begin grp <= rp[12:0]; rv <= 1'b1; rp <= rp + 14'd1; end
+			S_PICK:                             // the group's next marked block: its mark goes, then it is read
+			begin
+				idx <= {grp, low}; left[low] <= 1'b0;
+				clr <= 1'b1;
+				st <= S_TEST;
+			end
+			S_TEST:                             // the mark is being cleared (or the clearing waits for a write's mark)
+				if (w_hit) clr <= 1'b1;
+				else st <= S_RD;
 			S_RD:
 				if (!m_busy) begin n <= 6'd0; st <= S_RDW; end
 			S_RDW:
@@ -153,7 +167,7 @@ module vram_snap #(
 				if (!m_busy)
 				begin
 					n <= n + 6'd1;
-					if (n == 6'd31) begin idx <= idx + 16'd1; st <= S_SCAN; end
+					if (n == 6'd31) st <= (left != 4'd0) ? S_PICK : S_SCAN;
 				end
 			default: st <= S_IDLE;
 		endcase

@@ -1119,7 +1119,7 @@ module holly_pvr
 	logic [7:0] pic;                    // the shown picture's number (one on at each swap)
 	logic [7:0] dpic [0:1];             // 480i: the picture a parity's rows were last drawn from
 	// A blank that finds the textures' copy (vram_snap) or the palette's still running: the swap and the drawing wait for
-	// its end, as long as the vertical blank lasts (vb_open: 20 lines, 103,000 clocks; a pass takes 65,600 and 75 more a
+	// its end, as long as the vertical blank lasts (vb_open: 20 lines, 103,000 clocks; a pass takes 8,200 and 75 more a
 	// block). Until 2026-12-30 they waited for the next blank: a game that hands a picture over every field, each time in
 	// the last 5% of it, never had one shown (Dolphin Blue's submarine on the board: the same picture for up to 23 fields,
 	// one parity of it drawn, a hand-over in every field).
