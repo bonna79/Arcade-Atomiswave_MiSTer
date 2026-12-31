@@ -303,6 +303,7 @@ module holly_pvr
 	// blanks, did not go on, and stood for the next blank, a third field (the board's log: the CPU in its wait loop at
 	// the second blank in 354 of 534 pictures of three fields).
 	logic [1:0]  vbi_owe;
+	logic        ev_owed;               // this vblank-in is an owed one: the light gun's aim is not taken back by it
 	// (its synchronous model and the numbers: a picture of 2.0 to 2.15 fields of work took 3.0, now 2.0 to 2.2)
 	wire  owe_go = (vbo_q == 14'd1) && !vbo_pend && !vbi_pend && vbi_owe != 2'd0;
 	wire  ev_quiet = (ev_q == '0);
@@ -348,7 +349,7 @@ module holly_pvr
 			lg_tline <= lg_line; lg_tpos <= lg_hpos;
 			lg_on <= 1'b0; lg_pend <= 1'b0; lg_mdclr <= 1'b1;
 		end
-		if (ev_spg[0] && lg_pend) begin lg_pend <= 1'b0; lg_mdclr <= 1'b1; end
+		if (ev_spg[0] && !ev_owed && lg_pend) begin lg_pend <= 1'b0; lg_mdclr <= 1'b1; end
 		if (lg_calc == 2'd2)
 		begin
 			lg_px <= 20'(lg_dx) * (lg_t[1] ? 20'd1024 : lg_t[0] ? (lg_xl ? 20'd1067 : 20'd889) : (lg_xl ? 20'd915 : 20'd1018));
@@ -384,6 +385,7 @@ module holly_pvr
 		logic [1:0] owe_n;
 		owe_n = vbi_owe;
 		ev_spg <= 3'd0;
+		ev_owed <= 1'b0;
 		// the scan-out's vertical blank: its fields are 263 and 262 lines, the counter's 262.5, so in the 31 kHz mode the
 		// counter's place at the blank changes by a line from one field to the next. SPG_VBLANK.vstart, where the
 		// vblank-in interrupt comes, has to fall on the same side of the blank in every field: right at it, STARTRENDER
@@ -442,8 +444,8 @@ module holly_pvr
 			if (vbo_q == 14'd1)
 			begin
 				if (vbo_pend) begin ev_spg[1] <= 1'b1; vbo_pend <= 1'b0; end
-				else if (owe_go) begin ev_spg[0] <= 1'b1; owe_n = owe_n - 2'd1; end
-				if (vbi_owe > (vbo_pend ? 2'd0 : 2'd1)) vbo_q <= '1;
+				else if (owe_go) begin ev_spg[0] <= 1'b1; ev_owed <= 1'b1; owe_n = owe_n - 2'd1; end
+				if (owe_n != 2'd0) vbo_q <= '1;
 			end
 		end
 		vbi_owe <= owe_n;
